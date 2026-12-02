@@ -22,7 +22,7 @@ import { SourceBadge, SourceHint } from "@/components/source-badge"
 import { StrategyManageDialog } from "@/components/strategy-manage-dialog"
 import { TodayStats } from "@/components/today-stats"
 import {
-  lastNTradingDays,
+  lastTwoMonthsTradingRange,
   matchRangePreset,
   thisMonthTradingRange,
   todayISO,
@@ -157,7 +157,7 @@ type ChartRow = {
 export default function MetricsChart() {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
-  const defaultRange = lastNTradingDays(20)
+  const defaultRange = lastTwoMonthsTradingRange()
   const from = parseDateParam(searchParams.get("from")) ?? defaultRange.from
   const to = parseDateParam(searchParams.get("to")) ?? defaultRange.to
   const urlStrategy = parseStrategyParam(searchParams.get("strategy_id"))
@@ -206,18 +206,13 @@ export default function MetricsChart() {
   const activePreset = matchRangePreset(from, to, existingDates)
 
   function applyPreset(preset: RangePreset) {
-    if (preset === "5") {
-      const r = lastNTradingDays(5)
-      patchParams({ from: r.from, to: r.to })
-      return
-    }
-    if (preset === "20") {
-      const r = lastNTradingDays(20)
-      patchParams({ from: r.from, to: r.to })
-      return
-    }
     if (preset === "month") {
       const r = thisMonthTradingRange()
+      patchParams({ from: r.from, to: r.to })
+      return
+    }
+    if (preset === "2months") {
+      const r = lastTwoMonthsTradingRange()
       patchParams({ from: r.from, to: r.to })
       return
     }
@@ -225,7 +220,7 @@ export default function MetricsChart() {
       patchParams({ from: existingDates[0], to: existingDates[existingDates.length - 1] })
       return
     }
-    const r = lastNTradingDays(20)
+    const r = lastTwoMonthsTradingRange()
     patchParams({ from: r.from, to: r.to })
   }
 
@@ -243,6 +238,23 @@ export default function MetricsChart() {
     if (d) q.set("date", d)
     setSearchParams(q, { replace: true })
   }
+
+  const rangeSynced = useRef(false)
+  useEffect(() => {
+    if (rangeSynced.current) return
+    const urlFrom = parseDateParam(searchParams.get("from"))
+    const urlTo = parseDateParam(searchParams.get("to"))
+    if (urlFrom && urlTo) {
+      rangeSynced.current = true
+      return
+    }
+    rangeSynced.current = true
+    const r = lastTwoMonthsTradingRange()
+    const q = new URLSearchParams(searchParams)
+    q.set("from", urlFrom ?? r.from)
+    q.set("to", urlTo ?? r.to)
+    setSearchParams(q, { replace: true })
+  }, [searchParams, setSearchParams])
 
   useEffect(() => {
     listStrategies()
@@ -372,9 +384,8 @@ export default function MetricsChart() {
           <div className="flex items-center gap-1">
             {(
               [
-                ["5", "近 5 日"],
-                ["20", "近 20 日"],
                 ["month", "本月"],
+                ["2months", "近两月"],
                 ["all", "全部"],
               ] as const
             ).map(([key, label]) => (

@@ -110,17 +110,6 @@ export function previousTradingDay(iso: string): string {
   return lastTradingDayOnOrBefore(shiftISO(iso, -1))
 }
 
-export function lastNTradingDays(n: number, end = todayISO()): { from: string; to: string } {
-  const to = lastTradingDayOnOrBefore(end)
-  let from = to
-  let count = 1
-  for (let i = 0; i < 4000 && count < n; i++) {
-    from = shiftISO(from, -1)
-    if (isTradingDay(from)) count += 1
-  }
-  return { from, to }
-}
-
 export function thisMonthTradingRange(today = todayISO()): { from: string; to: string } {
   const to = lastTradingDayOnOrBefore(today)
   const month = today.slice(0, 7)
@@ -132,17 +121,29 @@ export function thisMonthTradingRange(today = todayISO()): { from: string; to: s
   return { from, to }
 }
 
-export type RangePreset = "5" | "20" | "month" | "all"
+export function lastTwoMonthsTradingRange(today = todayISO()): { from: string; to: string } {
+  const to = lastTradingDayOnOrBefore(today)
+  const start = parseISO(today)
+  start.setDate(1)
+  start.setMonth(start.getMonth() - 1)
+  const month = `${start.getFullYear()}-${pad(start.getMonth() + 1)}`
+  let from = `${month}-01`
+  for (let i = 0; i < 32 && from.slice(0, 7) === month; i++) {
+    if (isTradingDay(from)) break
+    from = shiftISO(from, 1)
+  }
+  return { from, to }
+}
+
+export type RangePreset = "month" | "2months" | "all"
 
 export function matchRangePreset(
   from: string,
   to: string,
   existingDates: string[]
 ): RangePreset | null {
-  const last5 = lastNTradingDays(5)
-  if (from === last5.from && to === last5.to) return "5"
-  const last20 = lastNTradingDays(20)
-  if (from === last20.from && to === last20.to) return "20"
+  const twoMonths = lastTwoMonthsTradingRange()
+  if (from === twoMonths.from && to === twoMonths.to) return "2months"
   const month = thisMonthTradingRange()
   if (from === month.from && to === month.to) return "month"
   if (existingDates.length > 0) {
