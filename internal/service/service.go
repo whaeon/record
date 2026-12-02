@@ -24,6 +24,7 @@ var ErrStrategyRequired = errors.New("strategy_id is required")
 var ErrNameConflict = errors.New("strategy name already exists")
 var ErrNotFound = errors.New("not found")
 var ErrDeleteConfirmRequired = errors.New("confirm=true is required")
+var ErrReorderInvalid = errors.New("ids must list every strategy exactly once")
 
 type MetricConflictError struct {
 	Existing *model.StrategyMetric
@@ -166,6 +167,34 @@ func (s *Service) SetStrategyActive(ctx context.Context, id int64, active bool) 
 		return nil, err
 	}
 	return st, nil
+}
+
+func (s *Service) ReorderStrategies(ctx context.Context, ids []int64) error {
+	list, err := s.strategies.List(ctx)
+	if err != nil {
+		return err
+	}
+	if len(ids) != len(list) {
+		return ErrReorderInvalid
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	known := make(map[int64]struct{}, len(list))
+	for _, st := range list {
+		known[st.ID] = struct{}{}
+	}
+	for _, id := range ids {
+		if id <= 0 {
+			return ErrReorderInvalid
+		}
+		if _, ok := known[id]; !ok {
+			return ErrReorderInvalid
+		}
+		if _, dup := seen[id]; dup {
+			return ErrReorderInvalid
+		}
+		seen[id] = struct{}{}
+	}
+	return s.strategies.Reorder(ctx, ids)
 }
 
 func (s *Service) DeleteStrategy(ctx context.Context, id int64, confirm bool) error {

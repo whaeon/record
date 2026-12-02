@@ -5,6 +5,7 @@ type Strategy struct {
 	Name          string `json:"name"`
 	CurrentDetail string `json:"current_detail"`
 	IsActive      bool   `json:"is_active"`
+	SortOrder     int    `json:"sort_order"`
 	CreatedAt     string `json:"created_at"`
 	UpdatedAt     string `json:"updated_at"`
 }

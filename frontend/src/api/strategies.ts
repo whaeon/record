@@ -5,6 +5,7 @@ export type Strategy = {
   name: string
   current_detail: string
   is_active: boolean
+  sort_order: number
   created_at: string
   updated_at: string
 }
@@ -67,4 +68,15 @@ export async function updateStrategy(
 export async function listRevisions(id: number): Promise<StrategyRevision[]> {
   const res = await apiFetch(`/api/strategies/${id}/revisions`)
   return parseJson<StrategyRevision[]>(res)
+}
+
+export async function reorderStrategies(ids: number[]): Promise<void> {
+  const res = await apiFetch("/api/strategies/reorder", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  })
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res))
+  }
 }

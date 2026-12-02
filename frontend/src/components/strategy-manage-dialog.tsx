@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react"
-import { ClipboardList, History, Search } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react"
+import { ClipboardList, GripVertical, History, Search } from "lucide-react"
 import { toast } from "sonner"
 import {
   createStrategy,
   deleteStrategy,
   listRevisions,
   listStrategies,
+  reorderStrategies,
   setStrategyActive,
   updateStrategy,
   type Strategy,
@@ -49,6 +50,14 @@ function summarize(text: string, max = 48): string {
   return `${t.slice(0, max)}...`
 }
 
+function moveItem(list: Strategy[], from: number, to: number): Strategy[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return list
+  const next = [...list]
+  const [item] = next.splice(from, 1)
+  next.splice(to, 0, item)
+  return next
+}
+
 export function StrategyManageDialog({
   open,
   onOpenChange,
@@ -60,6 +69,8 @@ export function StrategyManageDialog({
 }) {
   const [strategies, setStrategies] = useState<Strategy[]>([])
   const [loading, setLoading] = useState(false)
+  const [reordering, setReordering] = useState(false)
+  const dragFrom = useRef<number | null>(null)
   const [name, setName] = useState("")
   const [detail, setDetail] = useState("")
   const [creating, setCreating] = useState(false)
@@ -78,6 +89,8 @@ export function StrategyManageDialog({
   const [loadingRevisions, setLoadingRevisions] = useState(false)
 
   const empty = strategies.length === 0
+  const searching = strategySearch.trim() !== ""
+  const canDrag = !searching && strategies.length > 1 && !reordering
   const filteredStrategies = useMemo(() => {
     const q = strategySearch.trim().toLowerCase()
     if (!q) return strategies
@@ -230,6 +243,46 @@ export function StrategyManageDialog({
     }
   }
 
+  async function persistOrder(list: Strategy[]) {
+    setReordering(true)
+    try {
+      await reorderStrategies(list.map((s) => s.id))
+      onChanged?.()
+    } catch (err) {
+      toastApiError(err, "调整顺序失败", () => void persistOrder(list))
+      await refreshStrategies()
+    } finally {
+      setReordering(false)
+    }
+  }
+
+  function onDragStart(e: DragEvent<HTMLButtonElement>, index: number) {
+    if (!canDrag) {
+      e.preventDefault()
+      return
+    }
+    dragFrom.current = index
+    e.dataTransfer.effectAllowed = "move"
+    e.dataTransfer.setData("text/plain", String(strategies[index]?.id ?? ""))
+  }
+
+  function onDragOver(e: DragEvent<HTMLLIElement>) {
+    if (!canDrag) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = "move"
+  }
+
+  function onDrop(e: DragEvent<HTMLLIElement>, toIndex: number) {
+    e.preventDefault()
+    const from = dragFrom.current
+    dragFrom.current = null
+    if (!canDrag || from == null) return
+    const next = moveItem(strategies, from, toIndex)
+    if (next === strategies) return
+    setStrategies(next)
+    void persistOrder(next)
+  }
+
   async function onConfirmDelete() {
     if (!pendingDelete) return
     setDeleting(true)
@@ -248,12 +301,12 @@ export function StrategyManageDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
+        <DialogContent className="flex! h-[min(90vh,44rem)] max-h-[90vh] flex-col overflow-hidden sm:max-w-2xl">
+          <DialogHeader className="shrink-0">
             <DialogTitle>管理交易策略</DialogTitle>
           </DialogHeader>
-          <div className="grid gap-6">
-            <form className="grid gap-4" onSubmit={onCreate}>
+          <div className="flex min-h-0 flex-1 flex-col gap-6">
+            <form className="grid shrink-0 gap-4" onSubmit={onCreate}>
               <div className="grid gap-2">
                 <Label htmlFor="strategy-name">名称</Label>
                 <Input
@@ -278,8 +331,8 @@ export function StrategyManageDialog({
               </Button>
             </form>
 
-            <div className="grid gap-3">
-              <h3 className="text-sm font-medium">已有交易策略</h3>
+            <div className="flex min-h-0 flex-1 flex-col gap-3">
+              <h3 className="shrink-0 text-sm font-medium">已有交易策略</h3>
               {loading ? (
                 <ListSkeleton />
               ) : empty ? (
@@ -290,7 +343,7 @@ export function StrategyManageDialog({
                 />
               ) : (
                 <>
-                  <div className="grid gap-2">
+                  <div className="grid shrink-0 gap-2">
                     <Label htmlFor="strategy-search">搜索</Label>
                     <Input
                       id="strategy-search"
@@ -298,6 +351,9 @@ export function StrategyManageDialog({
                       onChange={(e) => setStrategySearch(e.target.value)}
                       placeholder="按名称搜索"
                     />
+                    <p className="text-xs text-muted-foreground">
+                      拖拽可调整策略顺序{searching ? "（搜索时不可拖）" : ""}
+                    </p>
                   </div>
                   {filteredStrategies.length === 0 ? (
                     <EmptyState
@@ -306,23 +362,41 @@ export function StrategyManageDialog({
                       description="换个关键词试试，或清空搜索查看全部。"
                     />
                   ) : (
-                    <ul className="grid gap-3">
-                      {filteredStrategies.map((s) => (
+                    <ul className="grid min-h-0 flex-1 gap-3 overflow-y-auto overscroll-contain pr-1">
+                      {filteredStrategies.map((s, index) => (
                         <li
                           key={s.id}
                           className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3"
+                          onDragOver={onDragOver}
+                          onDrop={(e) => onDrop(e, index)}
                         >
-                          <div className="min-w-0 flex-1 grid gap-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-medium">{s.name}</span>
-                              {!s.is_active ? (
-                                <span className="text-xs text-muted-foreground">已停用</span>
-                              ) : null}
+                          <div className="flex min-w-0 flex-1 gap-2">
+                            {canDrag ? (
+                              <button
+                                type="button"
+                                className="mt-0.5 shrink-0 cursor-grab text-muted-foreground active:cursor-grabbing"
+                                draggable
+                                aria-label={`拖拽调整 ${s.name} 的顺序`}
+                                onDragStart={(e) => onDragStart(e, index)}
+                                onDragEnd={() => {
+                                  dragFrom.current = null
+                                }}
+                              >
+                                <GripVertical className="size-4" />
+                              </button>
+                            ) : null}
+                            <div className="min-w-0 flex-1 grid gap-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-medium">{s.name}</span>
+                                {!s.is_active ? (
+                                  <span className="text-xs text-muted-foreground">已停用</span>
+                                ) : null}
+                              </div>
+                              <p className="text-sm text-muted-foreground">{summarize(s.current_detail)}</p>
+                              <p className="text-xs text-muted-foreground">
+                                创建 {formatDateTime(s.created_at)} · 最后修改 {formatDateTime(s.updated_at)}
+                              </p>
                             </div>
-                            <p className="text-sm text-muted-foreground">{summarize(s.current_detail)}</p>
-                            <p className="text-xs text-muted-foreground">
-                              创建 {formatDateTime(s.created_at)} · 最后修改 {formatDateTime(s.updated_at)}
-                            </p>
                           </div>
                           <div className="flex w-full flex-wrap gap-2 md:w-auto">
                             <Button

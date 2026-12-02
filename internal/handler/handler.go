@@ -34,6 +34,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	}
 	api.GET("/strategies", h.ListStrategies)
 	api.POST("/strategies", h.CreateStrategy)
+	api.PUT("/strategies/reorder", h.ReorderStrategies)
 	api.GET("/strategies/:id/revisions", h.ListRevisions)
 	api.GET("/strategies/:id", h.GetStrategy)
 	api.PUT("/strategies/:id/active", h.SetStrategyActive)
@@ -63,6 +64,10 @@ type strategyRequest struct {
 
 type strategyActiveRequest struct {
 	IsActive *bool `json:"is_active"`
+}
+
+type strategyReorderRequest struct {
+	IDs []int64 `json:"ids"`
 }
 
 type metricRequest struct {
@@ -98,6 +103,19 @@ func (h *Handler) CreateStrategy(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, st)
+}
+
+func (h *Handler) ReorderStrategies(c *gin.Context) {
+	var req strategyReorderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.svc.ReorderStrategies(c.Request.Context(), req.IDs); err != nil {
+		writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (h *Handler) GetStrategy(c *gin.Context) {
@@ -327,7 +345,8 @@ func writeError(c *gin.Context, err error) {
 		errors.Is(err, service.ErrInvalidID),
 		errors.Is(err, service.ErrNameRequired),
 		errors.Is(err, service.ErrDetailRequired),
-		errors.Is(err, service.ErrStrategyRequired):
+		errors.Is(err, service.ErrStrategyRequired),
+		errors.Is(err, service.ErrReorderInvalid):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

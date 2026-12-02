@@ -298,11 +298,11 @@ export default function MetricsChart() {
   }, [from, to, reloadTick])
 
   const groups = useMemo(() => {
-    return selectedIds
-      .map((id) => {
-        const strategy = strategies.find((s) => s.id === id)
+    return strategies
+      .filter((s) => selectedIds.includes(s.id))
+      .map((strategy) => {
         const data: ChartRow[] = rows
-          .filter((r) => r.strategy_id === id)
+          .filter((r) => r.strategy_id === strategy.id)
           .map((r) => ({
             date: r.date,
             source: r.source,
@@ -312,9 +312,8 @@ export default function MetricsChart() {
             seal_rate: r.seal_rate * 100,
             break_rate: r.break_rate * 100,
           }))
-        return strategy ? { strategy, data } : null
+        return { strategy, data }
       })
-      .filter((g): g is { strategy: Strategy; data: ChartRow[] } => g !== null)
   }, [selectedIds, strategies, rows])
 
   const visibleGroups = groups.filter((g) => g.data.length > 0)
@@ -338,9 +337,8 @@ export default function MetricsChart() {
   function toggleStrategy(id: number) {
     setSelectedIds((prev) => {
       const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-      const ordered = strategies.filter((s) => next.includes(s.id)).map((s) => s.id)
-      patchParams({ strategy_id: notesStrategy(ordered) })
-      return ordered
+      patchParams({ strategy_id: notesStrategy(next) })
+      return next
     })
   }
 

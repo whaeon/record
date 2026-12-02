@@ -6,6 +6,7 @@
 
 ## 2026-12
 
+- 2026-12-02 ｜ T-38：策略图表可调整顺序 ｜ docs/SPEC.md、internal/{db/schema.sql,model,repository,service,handler}、frontend/src/{api/strategies.ts,components/strategy-manage-dialog.tsx,pages/MetricsChart.tsx} ｜ 验收通过 ｜ 本环境不能删除文件，frontend/src/lib/strategy-order.ts 已掏空且无引用 ｜ strategies 增加 sort_order；新增 PUT /api/strategies/reorder；GET /api/strategies 按 sort_order、id 升序并返回 sort_order
 - 2026-12-02 ｜ T-37：图表区间本月 / 近两月 / 全部 ｜ frontend/src/{lib/date.ts,pages/MetricsChart.tsx}、docs/SPEC.md ｜ 验收通过 ｜ 无 ｜ 无 API 路径/参数变更、无数据结构变更；快捷项改为本月/近两月/全部，无 URL 时默认近两月出图
 
 ## 2026-11
