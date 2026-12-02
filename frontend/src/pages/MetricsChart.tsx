@@ -104,6 +104,7 @@ const chartConfig = {
 const SEAL_THRESHOLD_KEY = "chart.sealRateThreshold"
 const DEFAULT_SEAL_THRESHOLD = 60
 const STRATEGY_METRICS_KEY = "chart.strategyMetrics"
+const GLOBAL_METRICS_KEY = "chart.globalMetrics"
 
 type StoredStrategyMetrics = Record<string, MetricKey[]>
 
@@ -170,6 +171,26 @@ function saveStrategyMetrics(map: StoredStrategyMetrics) {
   }
 }
 
+function loadGlobalMetrics(): MetricKey[] {
+  try {
+    const raw = localStorage.getItem(GLOBAL_METRICS_KEY)
+    if (raw === null) return defaultMetricKeys()
+    const parsed = JSON.parse(raw) as unknown
+    const keys = sanitizeMetricKeys(parsed)
+    return keys === undefined ? defaultMetricKeys() : keys
+  } catch {
+    return defaultMetricKeys()
+  }
+}
+
+function saveGlobalMetrics(keys: MetricKey[]) {
+  try {
+    localStorage.setItem(GLOBAL_METRICS_KEY, JSON.stringify(keys))
+  } catch {
+    return
+  }
+}
+
 function metricsForStrategy(stored: StoredStrategyMetrics, id: number): MetricKey[] {
   const key = String(id)
   if (!Object.prototype.hasOwnProperty.call(stored, key)) return defaultMetricKeys()
@@ -180,29 +201,10 @@ function orderMetricKeys(keys: MetricKey[]): MetricKey[] {
   return METRIC_OPTIONS.filter((m) => keys.includes(m.key)).map((m) => m.key)
 }
 
-function metricSetLabel(keys: MetricKey[], mixed = false): string {
-  if (keys.length === 0) return mixed ? "指标" : "选择指标"
+function metricSetLabel(keys: MetricKey[]): string {
+  if (keys.length === 0) return "选择指标"
   if (keys.length === 1) return METRIC_OPTIONS.find((m) => m.key === keys[0])?.label ?? "1 项指标"
   return `${keys.length} 项指标`
-}
-
-function commonStrategyMetrics(stored: StoredStrategyMetrics, ids: number[]): MetricKey[] {
-  if (ids.length === 0) return defaultMetricKeys()
-  let common = metricsForStrategy(stored, ids[0])
-  for (const id of ids.slice(1)) {
-    const cur = metricsForStrategy(stored, id)
-    common = common.filter((k) => cur.includes(k))
-  }
-  return common
-}
-
-function strategyMetricsMixed(stored: StoredStrategyMetrics, ids: number[]): boolean {
-  if (ids.length <= 1) return false
-  const first = metricsForStrategy(stored, ids[0])
-  return ids.slice(1).some((id) => {
-    const cur = metricsForStrategy(stored, id)
-    return cur.length !== first.length || cur.some((k, i) => k !== first[i])
-  })
 }
 
 function MetricPicker({
@@ -211,14 +213,12 @@ function MetricPicker({
   onOpenChange,
   onToggle,
   compact = false,
-  mixed = false,
 }: {
   selected: MetricKey[]
   open: boolean
   onOpenChange: (open: boolean) => void
   onToggle: (key: MetricKey) => void
   compact?: boolean
-  mixed?: boolean
 }) {
   return (
     <Popover open={open} onOpenChange={onOpenChange} modal>
@@ -235,7 +235,7 @@ function MetricPicker({
               : "max-w-36 justify-between font-normal"
           }
         >
-          <span className="truncate">{metricSetLabel(selected, mixed)}</span>
+          <span className="truncate">{metricSetLabel(selected)}</span>
           <ChevronsUpDown className={compact ? "size-3 opacity-50" : "size-4 opacity-50"} />
         </Button>
       </PopoverTrigger>
@@ -311,14 +311,13 @@ export default function MetricsChart() {
   const [statsTick, setStatsTick] = useState(0)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [strategyMetrics, setStrategyMetrics] = useState<StoredStrategyMetrics>(loadStrategyMetrics)
+  const [globalMetrics, setGlobalMetrics] = useState<MetricKey[]>(loadGlobalMetrics)
   const [strategyPickerOpen, setStrategyPickerOpen] = useState(false)
   const [globalMetricOpen, setGlobalMetricOpen] = useState(false)
   const [gridPickerId, setGridPickerId] = useState<number | null>(null)
   const [overviewPickerId, setOverviewPickerId] = useState<number | null>(null)
   const [overviewOpen, setOverviewOpen] = useState(false)
-  const allStrategyIds = strategies.map((s) => s.id)
-  const commonMetrics = commonStrategyMetrics(strategyMetrics, allStrategyIds)
-  const metricsMixed = strategyMetricsMixed(strategyMetrics, allStrategyIds)
+
 
   function openEntry(date?: string) {
     setEntryDate(date ?? focusDate ?? todayISO())
@@ -489,10 +488,15 @@ export default function MetricsChart() {
   }
 
   function toggleGlobalMetric(key: MetricKey) {
+    const add = !globalMetrics.includes(key)
+    const nextGlobal = orderMetricKeys(
+      add ? [...globalMetrics, key] : globalMetrics.filter((k) => k !== key)
+    )
+    setGlobalMetrics(nextGlobal)
+    saveGlobalMetrics(nextGlobal)
+
     const ids = strategies.map((s) => s.id)
     setStrategyMetrics((prev) => {
-      const common = commonStrategyMetrics(prev, ids)
-      const add = !common.includes(key)
       const map = { ...prev }
       for (const id of ids) {
         const current = metricsForStrategy(prev, id)
@@ -613,8 +617,7 @@ export default function MetricsChart() {
             </PopoverContent>
           </Popover>
           <MetricPicker
-            selected={commonMetrics}
-            mixed={metricsMixed}
+            selected={globalMetrics}
             open={globalMetricOpen}
             onOpenChange={setGlobalMetricOpen}
             onToggle={toggleGlobalMetric}
@@ -871,22 +874,27 @@ function ChartGrid({
   onChartClick: (state: unknown) => void
   tall?: boolean
 }) {
+  const columns = isMobile ? [groups] : [groups.filter((_, i) => i % 2 === 0), groups.filter((_, i) => i % 2 === 1)]
   return (
-    <div className="grid auto-rows-min items-start gap-4 md:grid-cols-2">
-      {groups.map((group) => (
-        <ChartGroup
-          key={group.strategy.id}
-          group={group}
-          selected={metricsForStrategy(strategyMetrics, group.strategy.id)}
-          pickerOpen={pickerOpenId === group.strategy.id}
-          onPickerOpenChange={(open) => onPickerOpenChange(open ? group.strategy.id : null)}
-          onToggleMetric={(key) => onToggleMetric(group.strategy.id, key)}
-          sealThreshold={sealThreshold}
-          isMobile={isMobile}
-          focusDate={focusDate}
-          onChartClick={onChartClick}
-          tall={tall}
-        />
+    <div className={isMobile ? "grid gap-4" : "grid grid-cols-2 items-start gap-4"}>
+      {columns.map((column, ci) => (
+        <div key={ci} className="grid min-w-0 content-start gap-4">
+          {column.map((group) => (
+            <ChartGroup
+              key={group.strategy.id}
+              group={group}
+              selected={metricsForStrategy(strategyMetrics, group.strategy.id)}
+              pickerOpen={pickerOpenId === group.strategy.id}
+              onPickerOpenChange={(open) => onPickerOpenChange(open ? group.strategy.id : null)}
+              onToggleMetric={(key) => onToggleMetric(group.strategy.id, key)}
+              sealThreshold={sealThreshold}
+              isMobile={isMobile}
+              focusDate={focusDate}
+              onChartClick={onChartClick}
+              tall={tall}
+            />
+          ))}
+        </div>
       ))}
     </div>
   )
