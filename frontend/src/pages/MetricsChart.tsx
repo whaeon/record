@@ -10,7 +10,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
-import { ChevronsUpDown, Expand, LineChart as LineChartIcon } from "lucide-react"
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronsUpDown,
+  Expand,
+  LineChart as LineChartIcon,
+  Minus,
+} from "lucide-react"
 import { listMetricDates, listMetrics, type StrategyMetric } from "@/api/metrics"
 import { listNotes } from "@/api/notes"
 import { listStrategies, type Strategy } from "@/api/strategies"
@@ -31,6 +38,7 @@ import {
   subscribeCalendar,
   thisMonthTradingRange,
   todayISO,
+  weekdayLabel,
   type RangePreset,
 } from "@/lib/date"
 import {
@@ -789,6 +797,57 @@ export default function MetricsChart() {
   )
 }
 
+function formatChartPercent(n: number): string {
+  return `${n.toFixed(1)}%`
+}
+
+function barDateLabel(iso: string): string {
+  if (iso.length < 10) return iso
+  return `${iso.slice(0, 4)}.${Number(iso.slice(5, 7))}.${Number(iso.slice(8, 10))} ${weekdayLabel(iso)}`
+}
+
+function SealTrend({ mean, latest }: { mean: number | null; latest: number | null }) {
+  if (mean === null || latest === null) return null
+  const diff = Math.round((mean - latest) * 10) / 10
+  if (diff > 0) return <ArrowUp className="size-3 text-[#dc2626]" aria-label="均值高于今日" />
+  if (diff < 0) return <ArrowDown className="size-3 text-[#16a34a]" aria-label="均值低于今日" />
+  return <Minus className="size-3 text-muted-foreground" aria-label="均值等于今日" />
+}
+
+function strategySealMean(data: ChartRow[]): number | null {
+  let limit = 0
+  let failed = 0
+  for (const r of data) {
+    limit += r.limit_up_count
+    failed += r.failed_limit_count
+  }
+  const touch = limit + failed
+  if (touch === 0) return null
+  return (limit / touch) * 100
+}
+
+function thresholdDayCounts(
+  data: ChartRow[],
+  threshold: number
+): { above: number; equal: number; below: number } {
+  let above = 0
+  let equal = 0
+  let below = 0
+  for (const r of data) {
+    const v = Math.round(r.seal_rate * 10) / 10
+    if (v > threshold) above += 1
+    else if (v === threshold) equal += 1
+    else below += 1
+  }
+  return { above, equal, below }
+}
+
+function chartActiveDate(state: unknown): string | null {
+  if (!state || typeof state !== "object") return null
+  const payload = (state as { activePayload?: { payload?: { date?: string } }[] }).activePayload
+  return payload?.[0]?.payload?.date ?? null
+}
+
 function ChartGrid({
   groups,
   strategyMetrics,
@@ -814,51 +873,118 @@ function ChartGrid({
 }) {
   return (
     <div className="grid auto-rows-min items-start gap-4 md:grid-cols-2">
-      {groups.map((group) => {
-        const selected = metricsForStrategy(strategyMetrics, group.strategy.id)
-        const metrics = METRIC_OPTIONS.filter((m) => selected.includes(m.key))
-        return (
-          <section key={group.strategy.id} className="grid h-fit min-w-0 content-start gap-1 self-start">
-            <h3 className="flex min-h-5 min-w-0 items-center gap-1">
-              <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                <span className="min-w-0 truncate text-xs font-medium">
-                  {group.strategy.is_active
-                    ? group.strategy.name
-                    : `${group.strategy.name}（已停用）`}
-                </span>
-                {group.strategy.current_detail.trim() ? (
-                  <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">
-                    {group.strategy.current_detail.trim().replace(/\s+/g, " ")}
-                  </span>
-                ) : null}
-              </span>
-              <MetricPicker
-                selected={selected}
-                open={pickerOpenId === group.strategy.id}
-                onOpenChange={(open) => onPickerOpenChange(open ? group.strategy.id : null)}
-                onToggle={(key) => onToggleMetric(group.strategy.id, key)}
-                compact
-              />
-            </h3>
-            <div className="grid gap-2">
-              {metrics.map((metric) => (
-                <MiniChart
-                  key={metric.key}
-                  title={metric.label}
-                  data={group.data}
-                  metric={metric}
-                  sealThreshold={sealThreshold}
-                  isMobile={isMobile}
-                  focusDate={focusDate}
-                  onChartClick={onChartClick}
-                  tall={tall}
-                />
-              ))}
-            </div>
-          </section>
-        )
-      })}
+      {groups.map((group) => (
+        <ChartGroup
+          key={group.strategy.id}
+          group={group}
+          selected={metricsForStrategy(strategyMetrics, group.strategy.id)}
+          pickerOpen={pickerOpenId === group.strategy.id}
+          onPickerOpenChange={(open) => onPickerOpenChange(open ? group.strategy.id : null)}
+          onToggleMetric={(key) => onToggleMetric(group.strategy.id, key)}
+          sealThreshold={sealThreshold}
+          isMobile={isMobile}
+          focusDate={focusDate}
+          onChartClick={onChartClick}
+          tall={tall}
+        />
+      ))}
     </div>
+  )
+}
+
+function ChartGroup({
+  group,
+  selected,
+  pickerOpen,
+  onPickerOpenChange,
+  onToggleMetric,
+  sealThreshold,
+  isMobile,
+  focusDate,
+  onChartClick,
+  tall,
+}: {
+  group: { strategy: Strategy; data: ChartRow[] }
+  selected: MetricKey[]
+  pickerOpen: boolean
+  onPickerOpenChange: (open: boolean) => void
+  onToggleMetric: (key: MetricKey) => void
+  sealThreshold: number
+  isMobile: boolean
+  focusDate: string | null
+  onChartClick: (state: unknown) => void
+  tall: boolean
+}) {
+  const [hoverDate, setHoverDate] = useState<string | null>(null)
+  const today = todayISO()
+  const metrics = METRIC_OPTIONS.filter((m) => selected.includes(m.key))
+  const name = group.strategy.is_active
+    ? group.strategy.name
+    : `${group.strategy.name}（已停用）`
+  const detail = group.strategy.current_detail.trim().replace(/\s+/g, " ")
+  const latestDate = group.data.reduce(
+    (acc, r) => (r.date > acc ? r.date : acc),
+    group.data[0]?.date ?? today
+  )
+  const barDate = hoverDate ?? latestDate
+  const row = group.data.find((r) => r.date === barDate)
+  const latestRow = group.data.find((r) => r.date === latestDate)
+  const mean = strategySealMean(group.data)
+  const days = thresholdDayCounts(group.data, sealThreshold)
+  const totalDays = group.data.length
+  const dash = "—"
+  return (
+    <section
+      className="grid h-fit min-w-0 content-start gap-1 self-start"
+      onMouseLeave={() => setHoverDate(null)}
+    >
+      <h3 className="flex min-h-5 min-w-0 items-center gap-1">
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+          <span className="max-w-full shrink-0 truncate text-xs font-medium">{name}</span>
+          {detail ? (
+            <span className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground">{detail}</span>
+          ) : null}
+        </span>
+        <MetricPicker
+          selected={selected}
+          open={pickerOpen}
+          onOpenChange={onPickerOpenChange}
+          onToggle={onToggleMetric}
+          compact
+        />
+      </h3>
+      <div className="flex min-w-0 items-center justify-between gap-2 pr-2.5 text-xs tabular-nums text-muted-foreground">
+        <span className="shrink-0" title="日期">{barDateLabel(barDate)}</span>
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5">
+          <span title="涨停">{`涨停 ${row ? row.limit_up_count : dash}`}</span>
+          <span title="炸板">{`炸板 ${row ? row.failed_limit_count : dash}`}</span>
+          <span className="inline-flex items-center gap-0.5" title="封板率 当日·区间均值">
+            <span>{`封板率 ${row ? formatChartPercent(row.seal_rate) : dash}·均 ${mean === null ? dash : formatChartPercent(mean)}`}</span>
+            <SealTrend mean={mean} latest={latestRow ? latestRow.seal_rate : null} />
+          </span>
+          <span className="text-[#dc2626]" title="高于阈值天数">{`${days.above}天`}</span>
+          <span className="text-muted-foreground/70" title="等于阈值天数">{`${days.equal}天`}</span>
+          <span className="text-[#16a34a]" title="低于阈值天数">{`${days.below}天`}</span>
+          <span className="text-foreground" title="区间内有记录的天数">{`共${totalDays}天`}</span>
+        </div>
+      </div>
+      <div className="grid gap-2" onMouseLeave={() => setHoverDate(null)}>
+        {metrics.map((metric) => (
+          <MiniChart
+            key={metric.key}
+            title={metric.label}
+            data={group.data}
+            metric={metric}
+            sealThreshold={sealThreshold}
+            isMobile={isMobile}
+            focusDate={focusDate}
+            onChartClick={onChartClick}
+            onHoverDate={setHoverDate}
+            tall={tall}
+          />
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -870,6 +996,7 @@ function MiniChart({
   isMobile,
   focusDate,
   onChartClick,
+  onHoverDate,
   tall = false,
 }: {
   title: string
@@ -879,6 +1006,7 @@ function MiniChart({
   isMobile: boolean
   focusDate: string | null
   onChartClick: (state: unknown) => void
+  onHoverDate?: (date: string | null) => void
   tall?: boolean
 }) {
   const isRate = metric.kind === "rate"
@@ -898,7 +1026,16 @@ function MiniChart({
           accessibilityLayer
           data={data}
           margin={isMobile ? { left: 0, right: 8, top: 12, bottom: 0 } : { right: 12, top: 12 }}
-          onClick={onChartClick}
+          onClick={(state) => {
+            const d = chartActiveDate(state)
+            if (d) onHoverDate?.(d)
+            onChartClick(state)
+          }}
+          onMouseMove={(state) => {
+            const d = chartActiveDate(state)
+            if (d) onHoverDate?.(d)
+          }}
+          onMouseLeave={() => onHoverDate?.(null)}
         >
           <CartesianGrid vertical={false} />
           <XAxis
@@ -953,7 +1090,21 @@ function MiniChart({
           ) : null}
           <ChartTooltip
             trigger={isMobile ? "click" : "hover"}
-            content={<SingleTooltip isRate={isRate} />}
+            content={(props) => (
+              <>
+                <HoverDateReporter
+                  active={props.active}
+                  label={props.label}
+                  onDate={onHoverDate}
+                />
+                <SingleTooltip
+                  active={props.active}
+                  payload={props.payload as unknown as TooltipItem[]}
+                  label={typeof props.label === "string" ? props.label : undefined}
+                  isRate={isRate}
+                />
+              </>
+            )}
           />
           {focusDate ? (
             <ReferenceLine
@@ -975,6 +1126,22 @@ function MiniChart({
       </ChartContainer>
     </div>
   )
+}
+
+function HoverDateReporter({
+  active,
+  label,
+  onDate,
+}: {
+  active?: boolean
+  label?: string | number
+  onDate?: (date: string | null) => void
+}) {
+  useEffect(() => {
+    if (!onDate) return
+    if (active && typeof label === "string" && label) onDate(label)
+  }, [active, label, onDate])
+  return null
 }
 
 type TooltipItem = {

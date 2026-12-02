@@ -6,6 +6,7 @@
 
 ## 2026-12
 
+- 2026-12-02 ｜ T-41：策略图标题下数据条 ｜ frontend/src/pages/MetricsChart.tsx ｜ 验收通过 ｜ 无 ｜ 无 API 路径/参数变更、无数据结构变更；策略名下一行右对齐数据条（日期+周几、涨停、炸板、封板率当日·均及均值对最新日升降、高于/等于/低于阈值天数、共N天），Tooltip 激活驱动、只带动本组；名称优先显示不被说明挤占；全览同款
 - 2026-12-02 ｜ T-40：近两月改为从今天回推两个月 ｜ frontend/src/{lib/date.ts,pages/MetricsChart.tsx}、docs/SPEC.md ｜ 验收通过 ｜ 无 ｜ 无 API 路径/参数变更；近两月 from=今天减 2 自然月对齐交易日；本月/近两月有记录则收束到窗口内首尾，无记录仍用日历区间；全部无记录时为日历起点至今天
 - 2026-12-02 ｜ T-39：策略级指标勾选 ｜ frontend/src/pages/MetricsChart.tsx ｜ 验收通过 ｜ 无 ｜ 无 API 路径/参数变更、无数据结构变更；每组图自选指标，按策略 id 持久化；工具栏保留统一指标（公共勾选）；缺省封板率
 - 2026-12-02 ｜ T-38：策略图表可调整顺序 ｜ docs/SPEC.md、internal/{db/schema.sql,model,repository,service,handler}、frontend/src/{api/strategies.ts,components/strategy-manage-dialog.tsx,pages/MetricsChart.tsx} ｜ 验收通过 ｜ 本环境不能删除文件，frontend/src/lib/strategy-order.ts 已掏空且无引用 ｜ strategies 增加 sort_order；新增 PUT /api/strategies/reorder；GET /api/strategies 按 sort_order、id 升序并返回 sort_order
