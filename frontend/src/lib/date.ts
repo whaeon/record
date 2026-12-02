@@ -98,12 +98,33 @@ function shiftISO(iso: string, days: number): string {
 }
 
 export function lastTradingDayOnOrBefore(iso: string): string {
+  if (tradingDays.size === 0) return iso
   let cur = iso
   for (let i = 0; i < 4000; i++) {
     if (isTradingDay(cur)) return cur
     cur = shiftISO(cur, -1)
   }
   return iso
+}
+
+export function firstTradingDayOnOrAfter(iso: string): string {
+  if (tradingDays.size === 0) return iso
+  let cur = iso
+  for (let i = 0; i < 4000; i++) {
+    if (isTradingDay(cur)) return cur
+    cur = shiftISO(cur, 1)
+  }
+  return iso
+}
+
+function addCalendarMonths(iso: string, months: number): string {
+  const y = Number(iso.slice(0, 4))
+  const m = Number(iso.slice(5, 7)) - 1
+  const d = Number(iso.slice(8, 10))
+  const dt = new Date(y, m + months, 1)
+  const last = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate()
+  dt.setDate(Math.min(d, last))
+  return toISO(dt)
 }
 
 export function previousTradingDay(iso: string): string {
@@ -123,33 +144,56 @@ export function thisMonthTradingRange(today = todayISO()): { from: string; to: s
 
 export function lastTwoMonthsTradingRange(today = todayISO()): { from: string; to: string } {
   const to = lastTradingDayOnOrBefore(today)
-  const start = parseISO(today)
-  start.setDate(1)
-  start.setMonth(start.getMonth() - 1)
-  const month = `${start.getFullYear()}-${pad(start.getMonth() + 1)}`
-  let from = `${month}-01`
-  for (let i = 0; i < 32 && from.slice(0, 7) === month; i++) {
-    if (isTradingDay(from)) break
-    from = shiftISO(from, 1)
-  }
+  let from = firstTradingDayOnOrAfter(addCalendarMonths(today, -2))
+  if (from > to) from = to
   return { from, to }
 }
 
+export function clipRangeToExistingDates(
+  range: { from: string; to: string },
+  existingDates: string[]
+): { from: string; to: string } {
+  if (existingDates.length === 0) return range
+  let lo: string | null = null
+  let hi: string | null = null
+  for (const d of existingDates) {
+    if (d < range.from || d > range.to) continue
+    if (lo === null || d < lo) lo = d
+    if (hi === null || d > hi) hi = d
+  }
+  if (lo === null || hi === null) return range
+  return { from: lo, to: hi }
+}
+
 export type RangePreset = "month" | "2months" | "all"
+
+function rangeEquals(
+  a: { from: string; to: string },
+  from: string,
+  to: string
+): boolean {
+  return a.from === from && a.to === to
+}
+
+export function allTradingRange(existingDates: string[], today = todayISO()): { from: string; to: string } {
+  if (existingDates.length > 0) {
+    return { from: existingDates[0], to: existingDates[existingDates.length - 1] }
+  }
+  return { from: CALENDAR_FROM, to: lastTradingDayOnOrBefore(today) }
+}
 
 export function matchRangePreset(
   from: string,
   to: string,
   existingDates: string[]
 ): RangePreset | null {
-  const twoMonths = lastTwoMonthsTradingRange()
-  if (from === twoMonths.from && to === twoMonths.to) return "2months"
-  const month = thisMonthTradingRange()
-  if (from === month.from && to === month.to) return "month"
-  if (existingDates.length > 0) {
-    const allFrom = existingDates[0]
-    const allTo = existingDates[existingDates.length - 1]
-    if (from === allFrom && to === allTo) return "all"
-  }
+  const rawMonth = thisMonthTradingRange()
+  const month = clipRangeToExistingDates(rawMonth, existingDates)
+  if (rangeEquals(month, from, to) || rangeEquals(rawMonth, from, to)) return "month"
+  const rawTwo = lastTwoMonthsTradingRange()
+  const twoMonths = clipRangeToExistingDates(rawTwo, existingDates)
+  if (rangeEquals(twoMonths, from, to) || rangeEquals(rawTwo, from, to)) return "2months"
+  const all = allTradingRange(existingDates)
+  if (rangeEquals(all, from, to)) return "all"
   return null
 }

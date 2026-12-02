@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import {
@@ -22,8 +22,13 @@ import { SourceBadge, SourceHint } from "@/components/source-badge"
 import { StrategyManageDialog } from "@/components/strategy-manage-dialog"
 import { TodayStats } from "@/components/today-stats"
 import {
+  allTradingRange,
+  calendarReady,
+  clipRangeToExistingDates,
+  getCalendarVersion,
   lastTwoMonthsTradingRange,
   matchRangePreset,
+  subscribeCalendar,
   thisMonthTradingRange,
   todayISO,
   type RangePreset,
@@ -281,6 +286,11 @@ export default function MetricsChart() {
   const [rows, setRows] = useState<StrategyMetric[]>([])
   const [loading, setLoading] = useState(false)
   const [existingDates, setExistingDates] = useState<string[]>([])
+  const [datesReady, setDatesReady] = useState(false)
+  const [pinnedPreset, setPinnedPreset] = useState<RangePreset | null>(null)
+  const defaultSynced = useRef(false)
+  const calVersion = useSyncExternalStore(subscribeCalendar, getCalendarVersion, getCalendarVersion)
+  const calReady = calendarReady()
   const [noteDates, setNoteDates] = useState<Set<string>>(new Set())
   const [pendingDate, setPendingDate] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
@@ -322,24 +332,21 @@ export default function MetricsChart() {
     saveSealThreshold(next)
   }
 
-  const activePreset = matchRangePreset(from, to, existingDates)
+  const activePreset = pinnedPreset ?? matchRangePreset(from, to, existingDates)
 
   function applyPreset(preset: RangePreset) {
+    setPinnedPreset(preset)
     if (preset === "month") {
-      const r = thisMonthTradingRange()
+      const r = clipRangeToExistingDates(thisMonthTradingRange(), existingDates)
       patchParams({ from: r.from, to: r.to })
       return
     }
     if (preset === "2months") {
-      const r = lastTwoMonthsTradingRange()
+      const r = clipRangeToExistingDates(lastTwoMonthsTradingRange(), existingDates)
       patchParams({ from: r.from, to: r.to })
       return
     }
-    if (existingDates.length > 0) {
-      patchParams({ from: existingDates[0], to: existingDates[existingDates.length - 1] })
-      return
-    }
-    const r = lastTwoMonthsTradingRange()
+    const r = allTradingRange(existingDates)
     patchParams({ from: r.from, to: r.to })
   }
 
@@ -358,22 +365,22 @@ export default function MetricsChart() {
     setSearchParams(q, { replace: true })
   }
 
-  const rangeSynced = useRef(false)
   useEffect(() => {
-    if (rangeSynced.current) return
+    if (!calReady || !datesReady || defaultSynced.current) return
     const urlFrom = parseDateParam(searchParams.get("from"))
     const urlTo = parseDateParam(searchParams.get("to"))
-    if (urlFrom && urlTo) {
-      rangeSynced.current = true
+    const two = clipRangeToExistingDates(lastTwoMonthsTradingRange(), existingDates)
+    defaultSynced.current = true
+    if (!urlFrom || !urlTo) {
+      setPinnedPreset("2months")
+      const q = new URLSearchParams(searchParams)
+      q.set("from", two.from)
+      q.set("to", two.to)
+      setSearchParams(q, { replace: true })
       return
     }
-    rangeSynced.current = true
-    const r = lastTwoMonthsTradingRange()
-    const q = new URLSearchParams(searchParams)
-    q.set("from", urlFrom ?? r.from)
-    q.set("to", urlTo ?? r.to)
-    setSearchParams(q, { replace: true })
-  }, [searchParams, setSearchParams])
+    if (urlFrom === two.from && urlTo === two.to) setPinnedPreset("2months")
+  }, [calReady, calVersion, datesReady, existingDates, searchParams, setSearchParams])
 
   useEffect(() => {
     listStrategies()
@@ -388,8 +395,11 @@ export default function MetricsChart() {
       })
       .catch(() => {})
     listMetricDates()
-      .then(setExistingDates)
-      .catch(() => {})
+      .then((d) => {
+        setExistingDates(d)
+        setDatesReady(true)
+      })
+      .catch(() => setDatesReady(true))
     listNotes()
       .then((list) => setNoteDates(new Set(list.filter((n) => n.content.trim()).map((n) => n.date))))
       .catch(() => {})
@@ -538,7 +548,10 @@ export default function MetricsChart() {
               value={from}
               dates={existingDates}
               displayValue={compactDateLabel(from, to)}
-              onChange={(v) => patchParams({ from: v })}
+              onChange={(v) => {
+                setPinnedPreset(null)
+                patchParams({ from: v })
+              }}
             />
             <span className="px-0.5 text-xs text-muted-foreground" aria-hidden>
               –
@@ -550,7 +563,10 @@ export default function MetricsChart() {
               value={to}
               dates={existingDates}
               displayValue={compactDateLabel(to, from)}
-              onChange={(v) => patchParams({ to: v })}
+              onChange={(v) => {
+                setPinnedPreset(null)
+                patchParams({ to: v })
+              }}
             />
           </div>
           <Popover open={strategyPickerOpen} onOpenChange={setStrategyPickerOpen}>
