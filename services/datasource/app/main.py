@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from . import db
 from .config import load_settings
+from .providers import registry
 
 settings = load_settings()
 
@@ -26,4 +27,12 @@ def healthz() -> dict:
         "status": "ok" if ok else "degraded",
         "database": "up" if ok else "down",
         "schema": settings.datasource_schema,
+    }
+
+
+@app.get("/capabilities")
+def capabilities() -> dict:
+    return {
+        "sources": registry.names(),
+        "matrix": registry.capability_matrix(),
     }

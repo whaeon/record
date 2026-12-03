@@ -6,6 +6,7 @@
 
 ## 2026-12
 
+- 2026-12-02 ｜ T-45：Provider 端口与能力矩阵 ｜ services/datasource/app/{provider/{base,registry,__init__}.py,providers.py,main.py}、docs/SPEC.md ｜ 验收通过 ｜ 适配器尚未注册，能力矩阵暂为空 ｜ 新增 Provider 端口（name/capabilities/fetch）、ParamSpec、FetchResult、结构化错误码（unknown_dataset/unsupported_dataset/out_of_range/invalid_params/unknown_source）；ProviderRegistry 按数据集聚合与能力矩阵；新增 GET /capabilities 诊断端点；SPEC 记录端口签名与能力矩阵表；选源与回退逻辑留 T-51
 - 2026-12-02 ｜ T-44：规范数据集与运行记录表 ｜ services/datasource/app/{schema.sql,db.py}、docs/SPEC.md、docs/DATASETS.md、AGENTS.md ｜ 验收通过 ｜ 上游映射待 T-46/47/48 实测补全 ｜ 新增 datasource schema 五表（securities/daily_bars/limit_pool/free_float/fetch_runs）与 11 索引，幂等建表；SPEC 补全五表字段与约束；新建 docs/DATASETS.md 字段字典+上游映射+变更记录（各数据集 schema_version 1 起）；AGENTS 索引收录 DATASETS
 - 2026-12-02 ｜ T-43：数据源服务骨架与 SPEC 登记 ｜ services/datasource/**（app/config、app/db、app/main、requirements.txt、.python-version、run.sh、Dockerfile、.gitignore）、docs/SPEC.md、docker-compose.yml、README.md ｜ 验收通过 ｜ 系统 Python 3.11.2 低于最新 akshare 要求（≥3.11.5），改用 uv 安装 CPython 3.14.10 建独立 venv ｜ 新增独立 datasource 服务（FastAPI + akshare，端口 8090），独立于 Go 主应用；Python 3.14.10 + akshare 1.20.73 + fastapi 0.165.0 + uvicorn 0.55.0 + pydantic 2.14.4 + psycopg 3.3.9；新增 GET /healthz；新增 datasource schema（全局共享，主应用只读）；compose 新增 datasource 服务
 - 2026-12-02 ｜ T-42：网格补齐与工具栏批量写指标 ｜ frontend/src/pages/MetricsChart.tsx ｜ 验收通过 ｜ 无 ｜ 无 API 路径/参数变更、无数据结构变更；桌面两列各自独立向下排、矮侧不再留白；工具栏指标改为独立持久状态 chart.globalMetrics，只批量写入全部策略，不随分组回写；删除交集/mixed 逻辑

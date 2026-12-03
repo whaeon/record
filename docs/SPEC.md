@@ -222,6 +222,30 @@ src/pages, src/components, src/api
 - raw_payload TEXT　—— 原始响应（截断）
 - 索引：idx_fetch_runs_dataset_started (dataset, started_at)、idx_fetch_runs_status (status)
 
+### Provider 端口与能力矩阵［已实现］
+数据源适配统一走 Provider 端口（`services/datasource/app/provider`）。新增/替换源只加一个 adapter 并在注册表注册，不改服务编排与对外契约。
+
+- 规范数据集常量：`securities` / `daily_bars` / `limit_pool` / `free_float`。
+- 端口协议 `Provider`：
+  - `name: str`　—— 内部源标识（如 `akshare`），用于路由与运行记录；不得出现在对外数据集 API。
+  - `capabilities() -> dict[dataset, list[ParamSpec]]`　—— 该源实际支持的数据集及各数据集接受的参数；未列出的数据集视为不支持。
+  - `fetch(dataset, params) -> FetchResult`　—— 采集并归一化为规范行集；`FetchResult` 含 `dataset/source/rows/raw/schema_version/meta`。上游异常必须抛结构化错误，不得 panic。
+- 参数契约 `ParamSpec`：`name` / `required` / `description` / `example`。未知参数或缺失必选参数返回 `invalid_params`。
+- 注册表 `ProviderRegistry`：按数据集聚合可用源；`capability_matrix()` 覆盖全部规范数据集并标出每个源的支持/缺失。
+- 选源与回退是独立路由组件，端口本身不含优先级逻辑（优先级与回退在 T-51 落地）。
+- 结构化错误码：`unknown_dataset` / `unsupported_dataset` / `out_of_range` / `invalid_params` / `unknown_source`，统一 `{code, message, dataset, source}`。
+
+**能力矩阵**
+
+各源对规范数据集的支持情况（随适配任务落地更新）：
+
+| 源 | securities | daily_bars | limit_pool | free_float | 备注 |
+|---|---|---|---|---|---|
+| akshare | T-46 | T-46 | T-47 | — | 自由流通市值不由 akshare 提供 |
+| free_float 独立源 | — | — | — | T-48 | HTTP 优先，CSV 兜底 |
+
+实时能力以服务 `GET /capabilities` 返回为准；调用方不应假设上表固定。
+
 ## API 契约
 
 ### 策略
@@ -258,9 +282,10 @@ src/pages, src/components, src/api
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）
 - GET /api/export/notes.md ［已实现］　当前用户 schema 全部复盘，zip（每日一个 .md）
 
-### 数据源服务（datasource，独立端口 8090）［待实现，路径在 T-49 定稿］
-对外按数据集命名，不暴露上游源名。以下为契约占位：
+### 数据源服务（datasource，独立端口 8090）［部分实现，/datasets 在 T-49 定稿］
+对外按数据集命名，不暴露上游源名。以下为契约：
 - GET  /healthz　［已实现］　返回服务与数据库连通状态 `{status, database, schema}`
+- GET  /capabilities　［已实现］　诊断用：返回 `{sources, matrix}`，列出源与各数据集支持情况
 - GET  /datasets　［待实现］　可用数据集与能力摘要
 - GET  /datasets/{name}　［待实现］　读规范数据，参数按数据集定义
 - POST /datasets/{name}/fetch　［待实现］　触发采集，body 只含数据集参数
