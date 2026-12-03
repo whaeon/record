@@ -28,11 +28,14 @@ services:
       INITIAL_PASSWORD: ${INITIAL_PASSWORD:?set INITIAL_PASSWORD}
       SESSION_SECRET: ${SESSION_SECRET:-compose-session-secret}
       BACKUP_DIR: /backups
+      DATASOURCE_URL: http://datasource:8090
     volumes:
       - ./backups:/backups
     depends_on:
       db:
         condition: service_healthy
+      datasource:
+        condition: service_started
     ports:
       - "8080:8080"
     healthcheck:

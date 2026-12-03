@@ -54,6 +54,8 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	api.GET("/export/notes.md", h.ExportNotesZip)
 
 	api.GET("/calendar", h.ListCalendar)
+
+	h.registerDatasource(api)
 }
 
 type strategyRequest struct {

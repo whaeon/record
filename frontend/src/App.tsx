@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { LineChart, LogOut, Menu, NotebookPen } from "lucide-react"
+import { Database, LineChart, LogOut, Menu, NotebookPen } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { ExportMenu } from "@/components/export-menu"
@@ -18,10 +18,12 @@ import { loadCalendar } from "@/lib/date"
 import MetricsChart from "@/pages/MetricsChart"
 import { Login } from "@/pages/Login"
 import ReviewNotes from "@/pages/ReviewNotes"
+import DatasourcePage from "@/pages/Datasource"
 
 const navItems = [
   { to: "/", label: "策略回顾", icon: LineChart, end: true },
   { to: "/notes", label: "复盘记录", icon: NotebookPen, end: false },
+  { to: "/datasource", label: "数据源", icon: Database, end: false },
 ] as const
 
 function ChartRedirect() {
@@ -196,6 +198,7 @@ function App() {
             <Route path="/" element={<MetricsChart />} />
             <Route path="/chart" element={<ChartRedirect />} />
             <Route path="/notes" element={<ReviewNotes />} />
+            <Route path="/datasource" element={<DatasourcePage />} />
           </Routes>
         </div>
       </main>

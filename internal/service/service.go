@@ -38,15 +38,19 @@ type Service struct {
 	strategies *repository.StrategyRepository
 	metrics    *repository.MetricRepository
 	notes      *repository.NoteRepository
+	datasource *DatasourceService
 }
 
 func New(
 	strategies *repository.StrategyRepository,
 	metrics *repository.MetricRepository,
 	notes *repository.NoteRepository,
+	datasource *DatasourceService,
 ) *Service {
-	return &Service{strategies: strategies, metrics: metrics, notes: notes}
+	return &Service{strategies: strategies, metrics: metrics, notes: notes, datasource: datasource}
 }
+
+func (s *Service) Datasource() *DatasourceService { return s.datasource }
 
 func (s *Service) ListStrategies(ctx context.Context) ([]model.Strategy, error) {
 	return s.strategies.List(ctx)

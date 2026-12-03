@@ -330,6 +330,15 @@ src/pages, src/components, src/api
   - 调试钉源：仅当 `DATASOURCE_ALLOW_PIN_SOURCE=1` 时接受 body 里的 `source`（调试专用，绕过回退与熔断，正式读取路径不使用）；未开启时携带 `source` 返回 400
 - 错误体统一 `{error, code}`；未知数据集 404，参数非法 400，无可用源 503，上游失败/校验未通过/全源失败 502
 
+#### 主应用代理（Go，`/api/datasource/*`）［已实现］
+主应用只做只读镜像与代理，不选源、不改写数据集契约。配置项 `DATASOURCE_URL`（后端环境变量，如 `http://datasource:8090`）；为空时相关接口统一返回 503 `datasource_unavailable`，不阻断主应用其余功能。
+- GET  /api/datasource/capabilities　［已实现］　透传服务 `/capabilities`
+- GET  /api/datasource/routing　［已实现］　透传服务 `/routing`
+- GET  /api/datasource/datasets　［已实现］　透传服务 `/datasets`
+- GET  /api/datasource/runs　［已实现］　读 `datasource.fetch_runs`，查询参数 `dataset`（可选）/ `limit`（默认 50，上限 200）；返回运行记录数组（含 `attempts`、`raw_payload`）
+- POST /api/datasource/test　［已实现］　body `{dataset, params}`，转发服务 `/datasets/{name}/fetch`，返回 `{dataset, ok, status, elapsed_ms, sample, count, schema_version, attempts, error, error_code, raw}`；上游非 200 作为结构化失败返回（`ok:false`），非桥接错误
+- 代理层错误：服务不可达/非 200 → 503 `datasource_unavailable`
+
 ### 通用约定
 - 错误响应统一为 `{ "error": "...", "code": "..." }`
 - 冲突响应（409）需在 body 中携带足够前端做决策的上下文（如已有记录的 id 与关键数字）

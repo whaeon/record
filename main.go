@@ -54,6 +54,7 @@ func main() {
 		repository.NewStrategyRepository(database),
 		repository.NewMetricRepository(database),
 		repository.NewNoteRepository(database),
+		service.NewDatasourceService(os.Getenv("DATASOURCE_URL"), repository.NewDatasourceRepository(database)),
 	)
 
 	backup.Start(dsn)

@@ -37,3 +37,20 @@ type ReviewNote struct {
 	Content   string `json:"content"`
 	UpdatedAt string `json:"updated_at"`
 }
+
+// FetchRun is one datasource collection run record (read-only mirror of
+// datasource.fetch_runs). Attempts is the raw JSON fallback chain.
+type FetchRun struct {
+	ID          int64  `json:"id"`
+	Dataset     string `json:"dataset"`
+	Params      string `json:"params"`
+	Source      string `json:"source"`
+	StartedAt   string `json:"started_at"`
+	FinishedAt  string `json:"finished_at"`
+	Status      string `json:"status"`
+	RowsFetched int    `json:"rows_fetched"`
+	ErrorCode   string `json:"error_code"`
+	ErrorDetail string `json:"error_detail"`
+	Attempts    string `json:"attempts"`
+	RawPayload  string `json:"raw_payload"`
+}
