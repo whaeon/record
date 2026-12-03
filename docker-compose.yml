@@ -29,6 +29,10 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-compose-session-secret}
       BACKUP_DIR: /backups
       DATASOURCE_URL: http://datasource:8090
+      TZ: ${TZ:-Asia/Shanghai}
+      SCHEDULE_ENABLED: ${SCHEDULE_ENABLED:-true}
+      SCHEDULE_TIME: ${SCHEDULE_TIME:-15:10}
+      SCHEDULE_DATASETS: ${SCHEDULE_DATASETS:-securities,daily_bars,limit_pool,free_float}
     volumes:
       - ./backups:/backups
     depends_on:
@@ -70,6 +74,9 @@ services:
       DATASOURCE_PORT: "8090"
       DATASOURCE_SCHEMA: datasource
       FREE_FLOAT_CSV_DIR: /app/data/free_float
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./services/datasource/data:/app/data
     depends_on:
       db:
         condition: service_healthy

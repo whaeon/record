@@ -22,6 +22,17 @@ import (
 // collects before computing picks. securities is a snapshot (no date).
 var defaultScheduleDatasets = []string{"securities", "daily_bars", "limit_pool", "free_float"}
 
+// marketLocation is the timezone the schedule is evaluated in. It is fixed so a
+// container defaulting to UTC still fires at the configured Beijing time.
+var marketLocation = loadMarketLocation()
+
+func loadMarketLocation() *time.Location {
+	if loc, err := time.LoadLocation("Asia/Shanghai"); err == nil {
+		return loc
+	}
+	return time.FixedZone("CST", 8*60*60)
+}
+
 // ErrSchedulerBusy is returned when another execution is already in progress.
 var ErrSchedulerBusy = fmt.Errorf("scheduler is busy")
 
@@ -111,9 +122,9 @@ func (s *SchedulerService) Config() map[string]any {
 func (s *SchedulerService) tickLoop() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
-	s.maybeFire(time.Now())
+	s.maybeFire(time.Now().In(marketLocation))
 	for range ticker.C {
-		s.maybeFire(time.Now())
+		s.maybeFire(time.Now().In(marketLocation))
 	}
 }
 
