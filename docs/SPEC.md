@@ -242,7 +242,8 @@ src/pages, src/components, src/api
 | 源 | securities | daily_bars | limit_pool | free_float | 备注 |
 |---|---|---|---|---|---|
 | akshare | 已实现 | 已实现 | 已实现 | — | securities 走交易所列表接口；daily_bars 新浪主/东财备；limit_pool 东财涨停池/炸板池；自由流通市值不由 akshare 提供 |
-| free_float 独立源 | — | — | — | T-48 | HTTP 优先，CSV 兜底 |
+| eastmoney_ff（HTTP） | — | — | — | 已实现 | 东财 F10 自由流通股本 + 当日收盘派生市值；单交易日快照 |
+| csv_free_float（兜底） | — | — | — | 已实现 | 目录 CSV（`date,code,free_float_shares`）区间导入；只产股本，不产市值 |
 
 实时能力以服务 `GET /capabilities` 返回为准；调用方不应假设上表固定。
 
@@ -257,6 +258,12 @@ src/pages, src/components, src/api
 - 炸板池 `stock_zt_pool_zbgc_em(date)`：有 `涨停价`、无连板数；连板数留空。
 - 涨停价判定集中在 `limit_price(pre_close, board)`：主板 10%、创业板/科创板 20%、北交所 30%，四舍五入到分；供日线派生与涨停池共用。
 - 限制：上游仅覆盖近期交易日；空结果按 `out_of_range` 处理，不当作有效空数据。实测 2026-12-02 涨停 85 + 炸板 29，连板数与上游逐一比对一致。
+
+**free_float 适配（T-48）数据来源与限制**
+- HTTP（`eastmoney_ff`，优先）：东财 F10 `RPT_F10_EH_EQUITY` 取自由流通股本 `FREELIQCI_SHARES`（`IS_USE=1`，取 `END_DATE<=date` 的最新一条）；当日收盘价取 `RPT_VALUEANALYSIS_DET` 的 `CLOSE_PRICE`（`TRADE_DATE=date`）。自由流通市值 = 自由流通股本 × 当日收盘。单交易日快照，只覆盖当日有收盘价的可交易标的。
+- CSV（`csv_free_float`，兜底）：目录 `FREE_FLOAT_CSV_DIR`（默认 `data/free_float`）下 `*.csv`，列 `date,code,free_float_shares`；按 `start/end` 区间返回，`free_float_mktcap` 留空。
+- 口径：`free_float_shares` 为自由流通口径（东财 `FREELIQCI_SHARES`），严格小于普通流通/总股本，禁止用普通流通市值冒充。实测 600000 自由流通 12.44B vs 总股本 33.3B。
+- 限制：非交易日或超范围（无当日收盘）抛 `out_of_range`；行数低于健全下限（500）也判 `out_of_range`，避免写入残缺快照。上游异常统一结构化错误。样本：`docs/archive/datasets/free_float-2026-12-02.json`。
 
 ## API 契约
 

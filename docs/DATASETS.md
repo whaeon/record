@@ -103,15 +103,19 @@
 
 **用途**：提供「自由流通市值 20–100 亿」条件所需字段。
 **更新频率**：每日或按需刷新。
-**范围限制**：akshare 不覆盖，独立源（HTTP 优先，CSV 兜底，见 T-48）。
+**范围限制**：akshare 不覆盖；采用独立源，HTTP 优先（东财 F10），CSV/手工导入兜底。
 **口径要求**：`free_float_*` 指自由流通口径，禁止用普通流通市值冒充。
+
+**两种来源的口径差异**
+- HTTP（东财 F10，`eastmoney_ff`）：单交易日快照。自由流通股本取 `FREELIQCI_SHARES`（东财 F10 自由流通股本口径，`IS_USE=1`，取 `END_DATE<=date` 的最新一条）；自由流通市值 = 自由流通股本 × 当日收盘价（`RPT_VALUEANALYSIS_DET` 的 `CLOSE_PRICE`）。只覆盖当日有收盘价的可交易标的。
+- CSV（`csv_free_float`）：区间导入，列 `date,code,free_float_shares`。只提供自由流通股本，`free_float_mktcap` 留空（无收盘价即不臆造市值）。适合源不可用时补齐股本。
 
 | 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
 |---|---|---|---|---|---|
-| date | TEXT | 交易日 | —— | 待 T-48 定稿 | 归一 YYYY-MM-DD |
-| code | TEXT | 证券代码 | —— | 待 T-48 定稿 | 6 位去前缀 |
-| free_float_shares | BIGINT | 自由流通股本 | 股 | 待 T-48 定稿（HTTP / CSV） | 原样；股本单位统一为股 |
-| free_float_mktcap | DOUBLE | 自由流通市值 | 元 | 待 T-48 定稿 | 原样或 shares×close |
+| date | TEXT | 交易日 | —— | 请求参数（非上游列） | 归一 YYYY-MM-DD |
+| code | TEXT | 证券代码 | —— | `SECURITY_CODE` / CSV `code` | 6 位去前后缀 |
+| free_float_shares | BIGINT | 自由流通股本 | 股 | HTTP `FREELIQCI_SHARES`；CSV `free_float_shares` | 原样；单位统一为股 |
+| free_float_mktcap | DOUBLE | 自由流通市值 | 元 | HTTP 派生；CSV 留空 | `free_float_shares × 当日 close`，四舍五入 2 位 |
 | schema_version | INTEGER | 字典版本 | —— | 派生 | 当前版本 |
 | fetched_at | TEXT | 采集时间 | —— | 派生 | ISO8601 |
 
@@ -119,7 +123,8 @@
 
 | 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
 |---|---|---|---|---|---|---|
-| 2026-12-02 | 1 | 初始定义 | 全部 | —— | 依据 T-44 定稿；上游映射待 T-48 实测 | T-44 |
+| 2026-12-02 | 2 | 上游字段变更 | 全部 | 上游来源由「待定稿」→ 东财 F10 自由流通股本（HTTP）+ CSV 股本导入（兜底）；明确 free_float_mktcap=shares×close，CSV 不产出市值 | 实测见 `docs/archive/datasets/free_float-2026-12-02.json`（600000 自由流通 12.44B vs 总股本 33.3B） | T-48 |
+| 2026-12-02 | 1 | 初始定义 | 全部 | —— | 依据 T-44 定稿 | T-44 |
 
 ---
 

@@ -66,6 +66,7 @@ services:
       DATABASE_URL: postgres://record:record@db:5432/record?sslmode=disable
       DATASOURCE_PORT: "8090"
       DATASOURCE_SCHEMA: datasource
+      FREE_FLOAT_CSV_DIR: /app/data/free_float
     depends_on:
       db:
         condition: service_healthy

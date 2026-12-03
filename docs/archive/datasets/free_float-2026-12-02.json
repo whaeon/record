@@ -1,0 +1,44 @@
+{
+  "source": "eastmoney_ff",
+  "endpoints": {
+    "shares": "RPT_F10_EH_EQUITY (FREELIQCI_SHARES, IS_USE=1, END_DATE<=date, latest per code)",
+    "close": "RPT_VALUEANALYSIS_DET (TRADE_DATE=date, CLOSE_PRICE)"
+  },
+  "notes": "free_float_shares = FREELIQCI_SHARES (free-float, < total/ordinary shares); free_float_mktcap = shares x close; 600000 free-float 12.44B vs total 33.3B",
+  "counts": {
+    "rows": 5545,
+    "date": "2026-12-02",
+    "codes_with_close": 5582,
+    "codes_with_shares": 5545
+  },
+  "normalized_sample": [
+    {
+      "date": "2026-12-02",
+      "code": "600000",
+      "free_float_shares": 12436400717,
+      "free_float_mktcap": 127597471356.42,
+      "schema_version": 2
+    },
+    {
+      "date": "2026-12-02",
+      "code": "000001",
+      "free_float_shares": 8160565553,
+      "free_float_mktcap": 98824448846.83,
+      "schema_version": 2
+    },
+    {
+      "date": "2026-12-02",
+      "code": "300750",
+      "free_float_shares": 2820523187,
+      "free_float_mktcap": 600207334193.6,
+      "schema_version": 2
+    },
+    {
+      "date": "2026-12-02",
+      "code": "688981",
+      "free_float_shares": 1809225739,
+      "free_float_mktcap": 238980627864.51,
+      "schema_version": 2
+    }
+  ]
+}

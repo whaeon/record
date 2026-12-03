@@ -17,3 +17,6 @@ frontend/.vite/
 
 .DS_Store
 Thumbs.db
+
+# Free-float CSV imports (manual data, not committed)
+services/datasource/data/

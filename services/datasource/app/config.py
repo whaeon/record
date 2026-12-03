@@ -5,6 +5,7 @@ DEFAULT_DATABASE_URL = "postgres://record:record@127.0.0.1:5432/record?sslmode=d
 DEFAULT_SCHEMA = "datasource"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8090
+DEFAULT_FREE_FLOAT_CSV_DIR = "data/free_float"
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,7 @@ class Settings:
     datasource_schema: str
     host: str
     port: int
+    free_float_csv_dir: str
 
 
 def load_settings() -> Settings:
@@ -21,4 +23,5 @@ def load_settings() -> Settings:
         datasource_schema=os.getenv("DATASOURCE_SCHEMA", DEFAULT_SCHEMA),
         host=os.getenv("DATASOURCE_HOST", DEFAULT_HOST),
         port=int(os.getenv("DATASOURCE_PORT", str(DEFAULT_PORT))),
+        free_float_csv_dir=os.getenv("FREE_FLOAT_CSV_DIR", DEFAULT_FREE_FLOAT_CSV_DIR),
     )
