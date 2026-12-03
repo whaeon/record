@@ -1,0 +1,112 @@
+{
+  "source": "akshare",
+  "endpoints": [
+    "stock_zt_pool_em(date='YYYYMMDD')",
+    "stock_zt_pool_zbgc_em(date='YYYYMMDD')"
+  ],
+  "upstream_columns": {
+    "zt_pool": [
+      "序号",
+      "代码",
+      "名称",
+      "涨跌幅",
+      "最新价",
+      "成交额",
+      "流通市值",
+      "总市值",
+      "换手率",
+      "封板资金",
+      "首次封板时间",
+      "最后封板时间",
+      "炸板次数",
+      "涨停统计",
+      "连板数",
+      "所属行业"
+    ],
+    "zbgc_pool": [
+      "序号",
+      "代码",
+      "名称",
+      "涨跌幅",
+      "最新价",
+      "涨停价",
+      "成交额",
+      "流通市值",
+      "总市值",
+      "换手率",
+      "涨速",
+      "首次封板时间",
+      "炸板次数",
+      "涨停统计",
+      "振幅",
+      "所属行业"
+    ]
+  },
+  "notes": "zt_pool has 连板数 not 涨停价 (derive from pct/close); zbgc_pool has 涨停价 not 连板数; empty for non-recent dates means out_of_range",
+  "counts": {
+    "limit_up": 85,
+    "failed": 29
+  },
+  "normalized_sample": [
+    {
+      "date": "2026-12-02",
+      "code": "002026",
+      "status": "limit_up",
+      "limit_price": 14.2,
+      "close": 14.2,
+      "pct": 9.992254257202148,
+      "consecutive_count": 1,
+      "schema_version": 1
+    },
+    {
+      "date": "2026-12-02",
+      "code": "000716",
+      "status": "limit_up",
+      "limit_price": 6.65,
+      "close": 6.66,
+      "pct": 10.082645416259766,
+      "consecutive_count": 3,
+      "schema_version": 1
+    },
+    {
+      "date": "2026-12-02",
+      "code": "603687",
+      "status": "limit_up",
+      "limit_price": 15.73,
+      "close": 15.73,
+      "pct": 10.0,
+      "consecutive_count": 1,
+      "schema_version": 1
+    },
+    {
+      "date": "2026-12-02",
+      "code": "002105",
+      "status": "failed",
+      "limit_price": 5.64,
+      "close": 5.15,
+      "pct": 0.3898635506629944,
+      "consecutive_count": null,
+      "schema_version": 1
+    },
+    {
+      "date": "2026-12-02",
+      "code": "002186",
+      "status": "failed",
+      "limit_price": 9.1,
+      "close": 8.74,
+      "pct": 5.683192253112793,
+      "consecutive_count": null,
+      "schema_version": 1
+    },
+    {
+      "date": "2026-12-02",
+      "code": "000889",
+      "status": "failed",
+      "limit_price": 5.38,
+      "close": 5.02,
+      "pct": 2.658486843109131,
+      "consecutive_count": null,
+      "schema_version": 1
+    }
+  ]
+}

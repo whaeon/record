@@ -25,7 +25,10 @@ from .base import (
     ProviderError,
 )
 
-SCHEMA_VERSION = 2
+# Per-dataset schema versions (tracked independently in docs/DATASETS.md).
+SECURITIES_SCHEMA_VERSION = 2
+DAILY_BARS_SCHEMA_VERSION = 2
+LIMIT_POOL_SCHEMA_VERSION = 1
 CALL_TIMEOUT = 30.0
 
 
@@ -105,6 +108,24 @@ def exchange_prefix(code: str) -> str:
     return "bj"
 
 
+def limit_ratio(board: str) -> float:
+    """Daily limit percentage by board: 20% for STAR/GEM, 30% for BSE, else 10%."""
+    if board in ("star", "gem"):
+        return 0.20
+    if board == "bse":
+        return 0.30
+    return 0.10
+
+
+def limit_price(pre_close: float, board: str) -> float:
+    """Compute the limit-up price from previous close and board. Centralized so
+    daily-bar derivation and the limit pool share one rule. Rounds to 2 decimals
+    (exchange rounding is to the cent)."""
+    if pre_close is None or pre_close <= 0:
+        raise ValueError("pre_close must be positive")
+    return round(pre_close * (1 + limit_ratio(board)), 2)
+
+
 def _to_float(value: Any) -> float | None:
     try:
         if value is None:
@@ -115,6 +136,13 @@ def _to_float(value: Any) -> float | None:
     if math.isnan(f) or math.isinf(f):
         return None
     return f
+
+
+def _to_int(value: Any) -> int | None:
+    f = _to_float(value)
+    if f is None:
+        return None
+    return int(f)
 
 
 class AkshareProvider:
@@ -130,6 +158,9 @@ class AkshareProvider:
                 ParamSpec("start", required=False, description="区间起始日 YYYY-MM-DD"),
                 ParamSpec("end", required=False, description="区间结束日 YYYY-MM-DD"),
                 ParamSpec("codes", required=False, description="限定代码列表；缺省为全市场"),
+            ],
+            "limit_pool": [
+                ParamSpec("date", required=True, description="交易日 YYYY-MM-DD（上游仅覆盖近期）"),
             ],
         }
 
@@ -149,7 +180,7 @@ class AkshareProvider:
                 "board": board,
                 "list_date": self._norm_date(list_date),
                 "is_st": is_st_name(name),
-                "schema_version": SCHEMA_VERSION,
+                "schema_version": SECURITIES_SCHEMA_VERSION,
             }
 
         collectors = [
@@ -188,7 +219,7 @@ class AkshareProvider:
             source=self.name,
             rows=list(rows.values()),
             raw="\n".join(raw_parts),
-            schema_version=SCHEMA_VERSION,
+            schema_version=SECURITIES_SCHEMA_VERSION,
             meta={"partial_errors": errors} if errors else {},
         )
 
@@ -246,7 +277,7 @@ class AkshareProvider:
             source=self.name,
             rows=rows,
             raw="\n".join(raw_parts),
-            schema_version=SCHEMA_VERSION,
+            schema_version=DAILY_BARS_SCHEMA_VERSION,
             meta={"codes_requested": len(codes), "partial_errors": errors[:50]},
         )
 
@@ -365,10 +396,101 @@ class AkshareProvider:
                     "volume": item.get("volume"),
                     "amount": item.get("amount"),
                     "turnover": item.get("turnover"),
-                    "schema_version": SCHEMA_VERSION,
+                    "schema_version": DAILY_BARS_SCHEMA_VERSION,
                 }
             )
         return rows
+
+    # ---- limit_pool -------------------------------------------------------
+    def _fetch_limit_pool(self, params: dict[str, Any]) -> FetchResult:
+        import akshare as ak
+
+        date = self._norm_date(params.get("date"))
+        if not date:
+            raise ProviderError(
+                "invalid_params",
+                "limit_pool requires date (YYYY-MM-DD)",
+                dataset="limit_pool",
+                source=self.name,
+            )
+        upstream_date = date.replace("-", "")
+
+        raw_parts: list[str] = []
+        rows: list[dict[str, Any]] = []
+        errors: list[str] = []
+
+        def add(df: Any, status: str, label: str) -> None:
+            raw_parts.append(f"[{label}] cols={list(df.columns)} rows={len(df)}")
+            for _, r in df.iterrows():
+                code = normalize_code(r.get("代码"))
+                if not code:
+                    continue
+                board = board_from_prefix(code)
+                close = _to_float(r.get("最新价"))
+                lp = _to_float(r.get("涨停价")) if "涨停价" in df.columns else None
+                if lp is None:
+                    # Derive from pct where explicit limit price is absent.
+                    pct = _to_float(r.get("涨跌幅"))
+                    if close is not None and pct is not None:
+                        pre_close = close / (1 + pct / 100) if pct != -100 else None
+                        if pre_close:
+                            try:
+                                lp = limit_price(pre_close, board)
+                            except ValueError:
+                                lp = None
+                consecutive = (
+                    _to_int(r.get("连板数")) if "连板数" in df.columns else None
+                )
+                rows.append(
+                    {
+                        "date": date,
+                        "code": code,
+                        "status": status,
+                        "limit_price": lp,
+                        "close": close,
+                        "pct": _to_float(r.get("涨跌幅")),
+                        "consecutive_count": consecutive,
+                        "schema_version": LIMIT_POOL_SCHEMA_VERSION,
+                    }
+                )
+
+        for status, label, fn in (
+            ("limit_up", "zt_pool", lambda: ak.stock_zt_pool_em(date=upstream_date)),
+            ("failed", "zbgc_pool", lambda: ak.stock_zt_pool_zbgc_em(date=upstream_date)),
+        ):
+            try:
+                df = _run_with_timeout(fn)
+            except Exception as exc:  # noqa: BLE001
+                err = _classify_exception(exc)
+                if err.code == "rate_limited":
+                    raise err
+                errors.append(f"{label}: {err.code} {err.message}")
+                continue
+            if df is None or getattr(df, "empty", True):
+                raw_parts.append(f"[{label}] empty")
+                continue
+            add(df, status, label)
+
+        if not rows:
+            # Upstream only keeps recent dates; empty means out of range or a
+            # non-trading day. Never treat as valid empty data.
+            raise OutOfRange(
+                "limit_pool",
+                source=self.name,
+                detail=f"no limit pool for {date}; upstream only covers recent trading days",
+            )
+
+        deduped: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in rows:
+            deduped[(r["code"], r["status"])] = r
+        return FetchResult(
+            dataset="limit_pool",
+            source=self.name,
+            rows=list(deduped.values()),
+            raw="\n".join(raw_parts),
+            schema_version=LIMIT_POOL_SCHEMA_VERSION,
+            meta={"partial_errors": errors} if errors else {},
+        )
 
     # ---- helpers ----------------------------------------------------------
     @staticmethod
@@ -405,6 +527,8 @@ class AkshareProvider:
             return self._fetch_securities()
         if dataset == "daily_bars":
             return self._fetch_daily_bars(params)
+        if dataset == "limit_pool":
+            return self._fetch_limit_pool(params)
         from .base import UnsupportedDataset
 
         raise UnsupportedDataset(dataset, source=self.name)

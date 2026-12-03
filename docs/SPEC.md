@@ -241,7 +241,7 @@ src/pages, src/components, src/api
 
 | 源 | securities | daily_bars | limit_pool | free_float | 备注 |
 |---|---|---|---|---|---|
-| akshare | 已实现 | 已实现 | T-47 | — | securities 走交易所列表接口；daily_bars 新浪主/东财备；自由流通市值不由 akshare 提供 |
+| akshare | 已实现 | 已实现 | 已实现 | — | securities 走交易所列表接口；daily_bars 新浪主/东财备；limit_pool 东财涨停池/炸板池；自由流通市值不由 akshare 提供 |
 | free_float 独立源 | — | — | — | T-48 | HTTP 优先，CSV 兜底 |
 
 实时能力以服务 `GET /capabilities` 返回为准；调用方不应假设上表固定。
@@ -251,6 +251,12 @@ src/pages, src/components, src/api
 - daily_bars：优先新浪 `stock_zh_a_hist_sina`（历史深、较少限流），失败回退东财 `stock_zh_a_hist_em`。request 带 30s 超时并重试一次。新浪无昨收列，pre_close 由区间前一日 close 链式推导，pct_chg 据此计算；东财 volume（手）换算为股，turnover（%）直取；新浪 volume 为股、turnover 为小数需×100。
 - 限制：东财 push2 行情接口存在 IP 限流（`rate_limited`），故默认走新浪；请求范围无数据抛 `out_of_range`，不返回空数据；上游异常统一结构化错误并附原始摘要。
 - 上游响应样本存档：`docs/archive/datasets/`。
+
+**akshare 适配（T-47）limit_pool 字段来源与限制**
+- 涨停池 `stock_zt_pool_em(date)`：有 `连板数`、无涨停价；涨停价由 `limit_price(pre_close, board)` 反推（pre_close = close / (1 + 涨跌幅/100)）。
+- 炸板池 `stock_zt_pool_zbgc_em(date)`：有 `涨停价`、无连板数；连板数留空。
+- 涨停价判定集中在 `limit_price(pre_close, board)`：主板 10%、创业板/科创板 20%、北交所 30%，四舍五入到分；供日线派生与涨停池共用。
+- 限制：上游仅覆盖近期交易日；空结果按 `out_of_range` 处理，不当作有效空数据。实测 2026-12-02 涨停 85 + 炸板 29，连板数与上游逐一比对一致。
 
 ## API 契约
 
