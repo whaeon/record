@@ -40,6 +40,7 @@ type Service struct {
 	metrics    *repository.MetricRepository
 	notes      *repository.NoteRepository
 	datasource *DatasourceService
+	selection  *SelectionService
 }
 
 func New(
@@ -47,11 +48,25 @@ func New(
 	metrics *repository.MetricRepository,
 	notes *repository.NoteRepository,
 	datasource *DatasourceService,
+	dsRepo *repository.DatasourceRepository,
 ) *Service {
-	return &Service{strategies: strategies, metrics: metrics, notes: notes, datasource: datasource}
+	return &Service{
+		strategies: strategies,
+		metrics:    metrics,
+		notes:      notes,
+		datasource: datasource,
+		selection:  NewSelectionService(datasource, dsRepo, metrics),
+	}
 }
 
 func (s *Service) Datasource() *DatasourceService { return s.datasource }
+
+func (s *Service) Selection() *SelectionService { return s.selection }
+
+// RunAutoMetrics screens strategies for a date and writes source='auto' metrics.
+func (s *Service) RunAutoMetrics(ctx context.Context, req AutoMetricsRequest) ([]model.SelectionResult, error) {
+	return s.selection.RunAutoMetrics(ctx, req, s.ListStrategies)
+}
 
 func (s *Service) ListStrategies(ctx context.Context) ([]model.Strategy, error) {
 	return s.strategies.List(ctx)

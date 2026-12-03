@@ -229,14 +229,14 @@ func NewMetricRepository(db *sql.DB) *MetricRepository {
 	return &MetricRepository{db: db}
 }
 
-const metricSelect = `SELECT m.id, m.date, m.strategy_id, s.name, m.total_picks, m.limit_up_count, m.failed_limit_count, m.source
+const metricSelect = `SELECT m.id, m.date, m.strategy_id, s.name, m.total_picks, m.limit_up_count, m.failed_limit_count, m.source, COALESCE(m.provenance,'')
 	FROM strategy_metrics m JOIN strategies s ON s.id = m.strategy_id`
 
 func scanMetric(scanner interface {
 	Scan(dest ...any) error
 }) (model.StrategyMetric, error) {
 	var m model.StrategyMetric
-	err := scanner.Scan(&m.ID, &m.Date, &m.StrategyID, &m.StrategyName, &m.TotalPicks, &m.LimitUpCount, &m.FailedLimitCount, &m.Source)
+	err := scanner.Scan(&m.ID, &m.Date, &m.StrategyID, &m.StrategyName, &m.TotalPicks, &m.LimitUpCount, &m.FailedLimitCount, &m.Source, &m.Provenance)
 	return m, err
 }
 

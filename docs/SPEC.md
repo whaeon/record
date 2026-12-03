@@ -147,10 +147,12 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - limit_up_count INTEGER NOT NULL DEFAULT 0
 - failed_limit_count INTEGER NOT NULL DEFAULT 0
 - source TEXT NOT NULL DEFAULT 'manual'　—— manual / auto，区分手动录入与自动计算
+- provenance TEXT NOT NULL DEFAULT ''　—— auto 行的来源留痕（JSON：`{strategy_id, strategy_updated, datasets:[{name, schema_version, rows}]}`）；manual 行留空
 - UNIQUE(date, strategy_id)
 - 索引：idx_metrics_date_strategy (date, strategy_id)
 - 规则：只存 strategy_id，展示时 JOIN strategies 取当前名称；策略改名后历史指标显示新名称（已确认接受）
 - 规则：PUT 更新时若原 source 为 auto，更新后置为 manual
+- 规则：自动写入（source=auto）按 (date, strategy_id) 幂等；已存在的 manual 行不被覆盖，保留原值
 
 ### review_notes（复盘记录）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -309,6 +311,25 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/metrics ［待实现］　date+strategy_id 冲突 409 + 已有记录体（含 id）
 - PUT  /api/metrics/:id ［待实现］
 - GET  /api/metrics/dates ［待实现］　已有指标日期，升序去重
+
+### 自动选股（selection）［已实现］
+主应用只读 `datasource` schema，按策略结构化参数（strategies.params）对指定交易日做全市场筛选，把结果写为 `strategy_metrics` 的 `source='auto'` 行。数据源服务不可用时不计算、不写库，返回 503 `datasource_unavailable`。
+- 输入装配：以 `daily_bars(date)` 为主表（缺失或为空返回 422 `no_data`，不写脏数据），按 code 左连 `securities`（name/board/list_date/is_st）、`limit_pool(date)`（status、consecutive_count）、`free_float(date)`（自由流通市值）。
+- 十项条件判定（对应 strategies.params 字段；字段为 null 表示不启用）：
+  1. 振幅：`(high-low)/pre_close*100`，落入 `[amplitude_min, amplitude_max]`（含端点，边界为 null 不限）
+  2. 排除 ST：`exclude_st` 且 securities.is_st 为真则剔除
+  3. 排除次新：`exclude_new` 且 list_date 距今 < 60 天剔除；无 list_date 视为非次新
+  4. 仅主板：`main_board_only` 且 board != 'main' 剔除
+  5. 最高价高于昨收比例：`high > pre_close * high_over_preclose`
+  6. 开盘非涨停：`open_not_limit` 且 open >= 涨停价（涨停价 = pre_close × 板别涨幅：主板 1.10 / 创业板·科创板 1.20 / 北交所 1.30，按分取整）剔除
+  7. 自由流通市值区间：以亿元计（元 / 1e8），落入 `[free_float_mktcap_min, free_float_mktcap_max]`；缺 free_float 数据时若设了区间则剔除
+  8. 连板数上限：`max_consecutive`，连板数 >= 该值剔除；缺 limit_pool 数据时连板数按 0
+  9. 涨幅下限：`pct_chg > min_pct`
+  10. 价格上限：`close <= max_price`
+- 统计口径：total_picks = 通过全部条件的代码数；limit_up_count / failed_limit_count 为 picks 中命中 `limit_pool` 对应状态的数量。
+- 写库与幂等：按 (date, strategy_id) upsert 到 `strategy_metrics`，写 `source='auto'` 及 provenance；重复执行同参数结果为 update，不产生重复行；若目标行已是 `manual`，保留原值并返回 `kept_manual`。
+- POST /api/selection/run　［已实现］　body `{date, strategy_ids?}`；无 strategy_ids 时对全部启用策略计算。返回 `{date, results:[SelectionResult]}`；`SelectionResult` 含 date、strategy_id、strategy_name、status（computed / written / kept_manual）、total_picks、limit_up_count、failed_limit_count、picks、datasets（各数据集 schema_version / rows 版本快照）。错误：date 非法 400 `invalid_params`；`daily_bars` 缺失 422 `no_data`；无启用策略 422 `no_active_strategies`；数据源服务不可用 503 `datasource_unavailable`。
+- POST /api/strategies/:id/auto　［已实现］　body `{date}`；对单个策略计算并写库，返回单个 `SelectionResult`；策略不存在 404。错误码同上。
 
 ### 复盘
 - GET /api/notes/:date ［已实现］　不存在返回 200 + 空 content

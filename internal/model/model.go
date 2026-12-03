@@ -64,8 +64,66 @@ type StrategyMetric struct {
 	LimitUpCount     int     `json:"limit_up_count"`
 	FailedLimitCount int     `json:"failed_limit_count"`
 	Source           string  `json:"source"`
+	Provenance       string  `json:"provenance,omitempty"`
 	SealRate         float64 `json:"seal_rate"`
 	BreakRate        float64 `json:"break_rate"`
+}
+
+// SelectionBar is one code's joined market row for a date, assembled from the
+// read-only datasource datasets. Pointers are nil when the source row is
+// absent (e.g. no free-float snapshot or not in the limit pool).
+type SelectionBar struct {
+	Code             string
+	Name             string
+	Board            string
+	ListDate         string
+	IsST             bool
+	Open             float64
+	High             float64
+	Low              float64
+	Close            float64
+	PreClose         float64
+	PctChg           float64
+	FreeFloatMktcap  *float64
+	ConsecutiveCount *int
+	IsLimitUp        bool
+	IsFailedLimit    bool
+}
+
+// Pick is a code that passed all screening conditions.
+type Pick struct {
+	Code             string  `json:"code"`
+	Name             string  `json:"name"`
+	Board            string  `json:"board"`
+	Close            float64 `json:"close"`
+	PctChg           float64 `json:"pct_chg"`
+	Amplitude        float64 `json:"amplitude"`
+	FreeFloatMktcap  float64 `json:"free_float_mktcap"`
+	ConsecutiveCount int     `json:"consecutive_count"`
+	IsLimitUp        bool    `json:"is_limit_up"`
+	IsFailedLimit    bool    `json:"is_failed_limit"`
+}
+
+// DatasetVersion records the source dataset provenance for a computed metric.
+type DatasetVersion struct {
+	Name          string `json:"name"`
+	SchemaVersion int    `json:"schema_version"`
+	FetchedAt     string `json:"fetched_at"`
+	Rows          int    `json:"rows"`
+}
+
+// SelectionResult is the outcome of screening one strategy for one date.
+type SelectionResult struct {
+	Date             string           `json:"date"`
+	StrategyID       int64            `json:"strategy_id"`
+	StrategyName     string           `json:"strategy_name"`
+	Status           string           `json:"status"` // computed / written / kept_manual / no_data / no_strategy
+	TotalPicks       int              `json:"total_picks"`
+	LimitUpCount     int              `json:"limit_up_count"`
+	FailedLimitCount int              `json:"failed_limit_count"`
+	Message          string           `json:"message,omitempty"`
+	Picks            []Pick           `json:"picks,omitempty"`
+	Datasets         []DatasetVersion `json:"datasets,omitempty"`
 }
 
 type ReviewNote struct {

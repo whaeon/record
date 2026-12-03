@@ -50,11 +50,13 @@ func main() {
 		log.Fatalf("bootstrap: %v", err)
 	}
 
+	dsRepo := repository.NewDatasourceRepository(database)
 	svc := service.New(
 		repository.NewStrategyRepository(database),
 		repository.NewMetricRepository(database),
 		repository.NewNoteRepository(database),
-		service.NewDatasourceService(os.Getenv("DATASOURCE_URL"), repository.NewDatasourceRepository(database)),
+		service.NewDatasourceService(os.Getenv("DATASOURCE_URL"), dsRepo),
+		dsRepo,
 	)
 
 	backup.Start(dsn)

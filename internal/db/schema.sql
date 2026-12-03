@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_metrics (
 	FOREIGN KEY (strategy_id) REFERENCES __SCHEMA__.strategies(id) ON DELETE CASCADE
 );
 ALTER TABLE __SCHEMA__.strategy_metrics ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE __SCHEMA__.strategy_metrics ADD COLUMN IF NOT EXISTS provenance TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_metrics_date_strategy ON __SCHEMA__.strategy_metrics(date, strategy_id);
 CREATE TABLE IF NOT EXISTS __SCHEMA__.review_notes (
 	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
