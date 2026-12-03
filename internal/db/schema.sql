@@ -37,6 +37,19 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_metrics (
 ALTER TABLE __SCHEMA__.strategy_metrics ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual';
 ALTER TABLE __SCHEMA__.strategy_metrics ADD COLUMN IF NOT EXISTS provenance TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_metrics_date_strategy ON __SCHEMA__.strategy_metrics(date, strategy_id);
+CREATE TABLE IF NOT EXISTS __SCHEMA__.schedule_runs (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	date TEXT NOT NULL,
+	trigger TEXT NOT NULL DEFAULT 'auto',
+	status TEXT NOT NULL,
+	started_at TEXT NOT NULL,
+	finished_at TEXT NOT NULL DEFAULT '',
+	steps TEXT NOT NULL DEFAULT '[]',
+	error TEXT NOT NULL DEFAULT '',
+	retry_of INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_schedule_runs_date ON __SCHEMA__.schedule_runs (date, started_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_schedule_runs_auto_once ON __SCHEMA__.schedule_runs (date) WHERE trigger = 'auto';
 CREATE TABLE IF NOT EXISTS __SCHEMA__.review_notes (
 	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	date TEXT NOT NULL UNIQUE,

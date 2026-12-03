@@ -135,6 +135,31 @@ type ReviewNote struct {
 
 // FetchRun is one datasource collection run record (read-only mirror of
 // datasource.fetch_runs). Attempts is the raw JSON fallback chain.
+// ScheduleStep is one stage of a scheduled job (a dataset collection or the
+// selection computation). Status is success / failed / skipped.
+type ScheduleStep struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+	Rows   int    `json:"rows,omitempty"`
+	RunID  int64  `json:"run_id,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// ScheduleRun is one scheduled/manual execution record. Trigger is auto /
+// manual / retry; Status is running / success / failed / skipped.
+type ScheduleRun struct {
+	ID         int64          `json:"id"`
+	Date       string         `json:"date"`
+	Trigger    string         `json:"trigger"`
+	Status     string         `json:"status"`
+	StartedAt  string         `json:"started_at"`
+	FinishedAt string         `json:"finished_at"`
+	Steps      []ScheduleStep `json:"steps"`
+	Error      string         `json:"error"`
+	RetryOf    *int64         `json:"retry_of,omitempty"`
+}
+
 type FetchRun struct {
 	ID          int64  `json:"id"`
 	Dataset     string `json:"dataset"`

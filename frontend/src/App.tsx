@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { Database, History, LineChart, LogOut, Menu, NotebookPen, TableProperties } from "lucide-react"
+import { CalendarClock, Database, History, LineChart, LogOut, Menu, NotebookPen, TableProperties } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { ExportMenu } from "@/components/export-menu"
@@ -21,6 +21,7 @@ import ReviewNotes from "@/pages/ReviewNotes"
 import DatasourcePage from "@/pages/Datasource"
 import DatasourceRunsPage from "@/pages/DatasourceRuns"
 import DatasourceDataPage from "@/pages/DatasourceData"
+import SchedulerPage from "@/pages/Scheduler"
 
 const navItems = [
   { to: "/", label: "策略回顾", icon: LineChart, end: true },
@@ -28,6 +29,7 @@ const navItems = [
   { to: "/datasource", label: "数据源", icon: Database, end: false },
   { to: "/datasource/runs", label: "运行记录", icon: History, end: false },
   { to: "/datasource/data", label: "数据浏览", icon: TableProperties, end: false },
+  { to: "/schedule", label: "定时调度", icon: CalendarClock, end: false },
 ] as const
 
 function ChartRedirect() {
@@ -205,6 +207,7 @@ function App() {
             <Route path="/datasource" element={<DatasourcePage />} />
             <Route path="/datasource/runs" element={<DatasourceRunsPage />} />
             <Route path="/datasource/data" element={<DatasourceDataPage />} />
+            <Route path="/schedule" element={<SchedulerPage />} />
           </Routes>
         </div>
       </main>

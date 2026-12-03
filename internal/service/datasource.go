@@ -191,6 +191,47 @@ func (s *DatasourceService) sampleRows(ctx context.Context, dataset string, para
 	return payload.Rows
 }
 
+// FetchResult is a parsed successful/failed collection response.
+type FetchResult struct {
+	RunID         int64 `json:"run_id"`
+	RowsWritten   int   `json:"rows_written"`
+	SchemaVersion int   `json:"schema_version"`
+}
+
+// Fetch triggers a dataset collection through the datasource service and parses
+// the run metadata. Non-200 responses are returned as errors so the scheduler
+// can record the failure; unreachable service yields ErrDatasourceUnavailable.
+func (s *DatasourceService) Fetch(ctx context.Context, dataset string, params map[string]any) (FetchResult, error) {
+	var res FetchResult
+	body, err := json.Marshal(params)
+	if err != nil {
+		return res, err
+	}
+	raw, status, err := s.post(ctx, "/datasets/"+dataset+"/fetch", body)
+	if err != nil {
+		return res, err
+	}
+	if status != http.StatusOK {
+		var payload struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		_ = json.Unmarshal(raw, &payload)
+		msg := payload.Error
+		if msg == "" {
+			msg = fmt.Sprintf("fetch status %d", status)
+		}
+		if payload.Code != "" {
+			msg = payload.Code + ": " + msg
+		}
+		return res, fmt.Errorf("%s", msg)
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
 // ListRuns mirrors recent fetch runs from the datasource schema.
 func (s *DatasourceService) ListRuns(ctx context.Context, filter repository.RunFilter) ([]model.FetchRun, error) {
 	return s.runs.ListRuns(ctx, filter)

@@ -57,6 +57,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 
 	h.registerDatasource(api)
 	h.registerSelection(api)
+	h.registerScheduler(api)
 }
 
 type strategyRequest struct {

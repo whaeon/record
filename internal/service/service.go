@@ -41,6 +41,7 @@ type Service struct {
 	notes      *repository.NoteRepository
 	datasource *DatasourceService
 	selection  *SelectionService
+	scheduler  *SchedulerService
 }
 
 func New(
@@ -48,20 +49,48 @@ func New(
 	metrics *repository.MetricRepository,
 	notes *repository.NoteRepository,
 	datasource *DatasourceService,
-	dsRepo *repository.DatasourceRepository,
+	selection *SelectionService,
+	scheduler *SchedulerService,
 ) *Service {
 	return &Service{
 		strategies: strategies,
 		metrics:    metrics,
 		notes:      notes,
 		datasource: datasource,
-		selection:  NewSelectionService(datasource, dsRepo, metrics),
+		selection:  selection,
+		scheduler:  scheduler,
 	}
 }
 
 func (s *Service) Datasource() *DatasourceService { return s.datasource }
 
 func (s *Service) Selection() *SelectionService { return s.selection }
+
+func (s *Service) Scheduler() *SchedulerService { return s.scheduler }
+
+// ListScheduleRuns returns recent schedule executions (newest first).
+func (s *Service) ListScheduleRuns(ctx context.Context, limit int) ([]model.ScheduleRun, error) {
+	if s.scheduler == nil {
+		return nil, ErrNotFound
+	}
+	return s.scheduler.ListRuns(ctx, limit)
+}
+
+// RunSchedule triggers a manual run (trigger="manual").
+func (s *Service) RunSchedule(ctx context.Context, date, trigger string, retryOf *int64) (*model.ScheduleRun, error) {
+	if s.scheduler == nil {
+		return nil, ErrNotFound
+	}
+	return s.scheduler.Execute(ctx, date, trigger, retryOf)
+}
+
+// RetryScheduleRun re-runs a previous run's date, linking the retry to it.
+func (s *Service) RetryScheduleRun(ctx context.Context, id int64, dateOverride string) (*model.ScheduleRun, error) {
+	if s.scheduler == nil {
+		return nil, ErrNotFound
+	}
+	return s.scheduler.Retry(ctx, id, dateOverride)
+}
 
 // RunAutoMetrics screens strategies for a date and writes source='auto' metrics.
 func (s *Service) RunAutoMetrics(ctx context.Context, req AutoMetricsRequest) ([]model.SelectionResult, error) {

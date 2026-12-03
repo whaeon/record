@@ -154,6 +154,20 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 规则：PUT 更新时若原 source 为 auto，更新后置为 manual
 - 规则：自动写入（source=auto）按 (date, strategy_id) 幂等；已存在的 manual 行不被覆盖，保留原值
 
+### schedule_runs（定时调度执行记录）［已实现］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+- date TEXT NOT NULL（YYYY-MM-DD，本次执行针对的交易日）
+- trigger TEXT NOT NULL DEFAULT 'auto'　—— auto / manual / retry
+- status TEXT NOT NULL　—— running / success / failed / skipped
+- started_at TEXT NOT NULL（ISO8601）
+- finished_at TEXT NOT NULL DEFAULT ''（ISO8601，运行中为空）
+- steps TEXT NOT NULL DEFAULT '[]'　—— 步骤结果 JSON 数组，元素 `{name,status,detail?,rows?,run_id?,error?}`
+- error TEXT NOT NULL DEFAULT ''　—— 整体失败原因
+- retry_of INTEGER　—— 重试来源 run id（可空）
+- 索引：idx_schedule_runs_date (date, started_at)
+- 唯一：`idx_schedule_runs_auto_once` 对 `date` 建部分唯一索引（仅 `trigger='auto'`），保证每个交易日最多一次自动执行，重启/重复触发不重复跑
+- 规则：每次执行先插入 running 记录，结束后回写 status/steps/finished_at；失败与跳过均留痕
+
 ### review_notes（复盘记录）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - date TEXT NOT NULL UNIQUE（YYYY-MM-DD）
@@ -330,6 +344,19 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 写库与幂等：按 (date, strategy_id) upsert 到 `strategy_metrics`，写 `source='auto'` 及 provenance；重复执行同参数结果为 update，不产生重复行；若目标行已是 `manual`，保留原值并返回 `kept_manual`。
 - POST /api/selection/run　［已实现］　body `{date, strategy_ids?}`；无 strategy_ids 时对全部启用策略计算。返回 `{date, results:[SelectionResult]}`；`SelectionResult` 含 date、strategy_id、strategy_name、status（computed / written / kept_manual）、total_picks、limit_up_count、failed_limit_count、picks、datasets（各数据集 schema_version / rows 版本快照）。错误：date 非法 400 `invalid_params`；`daily_bars` 缺失 422 `no_data`；无启用策略 422 `no_active_strategies`；数据源服务不可用 503 `datasource_unavailable`。
 - POST /api/strategies/:id/auto　［已实现］　body `{date}`；对单个策略计算并写库，返回单个 `SelectionResult`；策略不存在 404。错误码同上。
+
+### 定时调度（schedule）［已实现］
+盘后对交易日执行一次「采集 + 选股」全流程，并记录每次执行。配置项（后端环境变量）：
+- `SCHEDULE_ENABLED`（缺省 true）：关闭后不启动后台循环，仍可手动触发
+- `SCHEDULE_TIME`（缺省 `15:10`，`HH:MM`）：交易日到达该时刻后触发当日自动执行
+- `SCHEDULE_DATASETS`（缺省 `securities,daily_bars,limit_pool,free_float`）：执行前按序串行采集的数据集；`securities` 为快照（无 date），其余带当日 date
+- 执行流程：按序采集各数据集（逐项记 success/failed 与行数/run_id）→ 依赖 `daily_bars` 成功才调选股引擎写 `source='auto'` 指标；数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
+- 互斥与幂等：单进程内互斥，自动/手动/重试不并发；每个交易日最多一次自动执行（部分唯一索引保证，重启与重复触发安全）；手动与重试不受该限制，但仍受互斥保护
+- 状态：success（全部步骤成功）/ failed（某步骤失败）/ skipped（数据源不可用）/ running（执行中）
+- GET  /api/schedule/config　［已实现］　返回 `{enabled, time, datasets}`
+- GET  /api/schedule/runs?limit=　［已实现］　返回最近执行记录数组（id 倒序，limit 默认 50 上限 200），每条含 date/trigger/status/started_at/finished_at/steps/error/retry_of
+- POST /api/schedule/run　［已实现］　body `{date?}`（省略取今日）；手动触发一轮，返回该 `ScheduleRun`；执行中 409 `scheduler_busy`
+- POST /api/schedule/runs/:id/retry　［已实现］　body `{date?}`（省略沿用原记录日期）；重跑并写入 `trigger='retry'`、`retry_of=原 id` 的新记录，返回该 `ScheduleRun`；记录不存在 404；执行中 409 `scheduler_busy`
 
 ### 复盘
 - GET /api/notes/:date ［已实现］　不存在返回 200 + 空 content
