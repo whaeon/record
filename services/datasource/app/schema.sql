@@ -1,0 +1,73 @@
+-- datasource schema DDL. __SCHEMA__ is replaced by a validated schema name.
+-- All statements are idempotent; safe to run on every startup.
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.securities (
+	code TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	board TEXT NOT NULL CHECK (board IN ('main', 'gem', 'star', 'bse')),
+	list_date TEXT,
+	is_st BOOLEAN NOT NULL DEFAULT FALSE,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_securities_board ON __SCHEMA__.securities (board);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.daily_bars (
+	date TEXT NOT NULL,
+	code TEXT NOT NULL,
+	open DOUBLE PRECISION NOT NULL,
+	high DOUBLE PRECISION NOT NULL,
+	low DOUBLE PRECISION NOT NULL,
+	close DOUBLE PRECISION NOT NULL,
+	pre_close DOUBLE PRECISION NOT NULL,
+	pct_chg DOUBLE PRECISION NOT NULL,
+	volume DOUBLE PRECISION NOT NULL,
+	amount DOUBLE PRECISION NOT NULL,
+	turnover DOUBLE PRECISION,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (date, code)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_bars_code_date ON __SCHEMA__.daily_bars (code, date);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.limit_pool (
+	date TEXT NOT NULL,
+	code TEXT NOT NULL,
+	status TEXT NOT NULL CHECK (status IN ('limit_up', 'failed')),
+	limit_price DOUBLE PRECISION,
+	close DOUBLE PRECISION,
+	pct DOUBLE PRECISION,
+	consecutive_count INTEGER,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (date, code)
+);
+CREATE INDEX IF NOT EXISTS idx_limit_pool_date_status ON __SCHEMA__.limit_pool (date, status);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.free_float (
+	date TEXT NOT NULL,
+	code TEXT NOT NULL,
+	free_float_shares BIGINT,
+	free_float_mktcap DOUBLE PRECISION,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (date, code)
+);
+CREATE INDEX IF NOT EXISTS idx_free_float_code_date ON __SCHEMA__.free_float (code, date);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.fetch_runs (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	dataset TEXT NOT NULL,
+	params TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT '',
+	started_at TEXT NOT NULL,
+	finished_at TEXT,
+	status TEXT NOT NULL CHECK (status IN ('running', 'success', 'invalid', 'failed')),
+	rows_fetched INTEGER NOT NULL DEFAULT 0,
+	error_code TEXT,
+	error_detail TEXT,
+	request_summary TEXT,
+	raw_payload TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_fetch_runs_dataset_started ON __SCHEMA__.fetch_runs (dataset, started_at);
+CREATE INDEX IF NOT EXISTS idx_fetch_runs_status ON __SCHEMA__.fetch_runs (status);

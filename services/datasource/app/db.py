@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Iterator
 
 import psycopg
@@ -9,6 +10,7 @@ import psycopg
 from .config import Settings
 
 _SCHEMA_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_SCHEMA_SQL = (Path(__file__).parent / "schema.sql").read_text(encoding="utf-8")
 
 
 def _safe_schema(name: str) -> str:
@@ -25,8 +27,10 @@ def connect(settings: Settings) -> Iterator[psycopg.Connection]:
 
 def ensure_schema(settings: Settings) -> None:
     schema = _safe_schema(settings.datasource_schema)
+    ddl = _SCHEMA_SQL.replace("__SCHEMA__", f'"{schema}"')
     with connect(settings) as conn:
         conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+        conn.execute(ddl)
 
 
 def check_database(settings: Settings) -> bool:

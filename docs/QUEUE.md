@@ -9,8 +9,7 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-44 | 规范数据集与运行记录表 | P1 数据源 | M | — |
-| T-45 | Provider 端口与能力矩阵 | P1 数据源 | M | T-44 |
+| T-45 | Provider 端口与能力矩阵 | P1 数据源 | M | — |
 | T-46 | akshare 适配器：证券基础与日线 | P1 数据源 | L | T-45 |
 | T-47 | akshare 适配器：涨停池与炸板 | P1 数据源 | M | T-45 |
 | T-48 | 自由流通市值数据源适配器 | P1 数据源 | L | T-45 |
@@ -33,36 +32,9 @@
 - 选源是服务内部行为：能力矩阵 + 优先级 + 回退链。仅调试入口允许临时钉源，正式读取不得指定源。
 - 稳定性兜底（服务内实现）：超时、限速、重试、熔断；空/全零/条数骤降判 invalid 不写脏数据；原始响应归档可回放；规范数据集带 `schema_version`，适配层负责升级映射；每次采集写运行记录。
 - 自由流通市值（条件 8）不在 akshare 覆盖内，由独立数据源适配（T-48）提供，优先 HTTP 源，CSV/手工导入作为保底。
-- 数据字典与映射的唯一来源是 `docs/DATASETS.md`（T-44 产出）。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
+- 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-### T-44 · 规范数据集与运行记录表
-
-**目标**：在 `datasource` schema 落地规范数据集表与运行记录表，在 SPEC 定义字段与唯一约束，并新建 `docs/DATASETS.md` 作为字段字典、上游映射与变更记录的唯一来源。
-
-**范围边界**
-- 允许修改：`services/datasource/**`、`docs/SPEC.md`、`docs/DATASETS.md`、`AGENTS.md`（文档索引）、`docs/archive/datasets/**`
-- 禁止修改：Go 主应用表结构与接口
-- 禁止操作：不得建 ORM 模型；不得在表内存上游原始字段名
-
-**关键约束**
-1. `securities`：`code` 唯一、`name`、`board`（main/gem/star/bse）、`list_date`、`is_st`、`schema_version`、`fetched_at`。
-2. `daily_bars`：`date`+`code` 唯一、`open/high/low/close/pre_close`、`pct_chg`、`volume`、`amount`、`turnover`、`schema_version`、`fetched_at`。
-3. `limit_pool`：`date`+`code` 唯一、`status`（limit_up/failed）、`limit_price`、`close`、`pct`、`consecutive_count`、`schema_version`、`fetched_at`。
-4. `free_float`：`date`+`code` 唯一、`free_float_shares`、`free_float_mktcap`、`schema_version`、`fetched_at`。
-5. `fetch_runs`：`dataset`、`params`、`source`、`started_at`、`finished_at`、`status`、`rows_fetched`、`error_code`、`error_detail`、`request_summary`、`raw_payload`（截断）；时间用 TEXT（ISO8601）。
-6. 提供幂等建表函数与索引；所有写入走参数化 SQL。
-7. `docs/DATASETS.md` 逐数据集列出每个字段的含义、单位、上游来源、转换规则、历史范围与更新限制，并为每个数据集建立「变更记录」表；初始建立即为每个数据集记一条 `初始定义` 记录（`schema_version` 从 1 起）。变更留痕规则见 WORKFLOW「数据字典与映射变更约定」。
-
-**验收标准（逐条自检并汇报）**
-1. 空库一次启动可建出五张表与索引。
-2. 重复启动不报错、不重复建。
-3. SPEC 字段、唯一约束、`schema_version` 语义齐全。
-4. 表结构不含任何上游专属字段名。
-5. `docs/DATASETS.md` 覆盖五个表全部字段，含上游映射与初始变更记录；`AGENTS.md` 索引已收录。
-
-**完成后**：停止等待验收。清理只在人工「T-44 验收通过」后按 WORKFLOW 执行。
 
 ### T-45 · Provider 端口与能力矩阵
 

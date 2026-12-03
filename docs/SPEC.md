@@ -161,14 +161,66 @@ src/pages, src/components, src/api
 - 自动化任务执行记录
 详见 QUEUE.md 想法池。
 
-### datasource schema（数据源服务，全局共享，非用户 schema）［待实现，字段细节见 T-44］
-独立于 `user_<id>`，由数据源服务独占写入，主应用只读。规范数据集按「数据集」命名，上游源差异不下沉到表结构。表清单与字段细节在 T-44 与 `docs/DATASETS.md` 定稿前为占位。
-- securities：证券基础（代码、名称、板块、上市日、是否 ST 等）
-- daily_bars：全市场日线（OHLC、昨收、涨跌幅、成交等）
-- limit_pool：涨停 / 炸板池（状态、涨停价、连板数等）
-- free_float：自由流通股本 / 市值
-- fetch_runs：采集运行记录（数据集、参数、来源、状态、错误、原始响应截断等）
-- 规则：所有表带 `schema_version` 与 `fetched_at`；时间用 TEXT（ISO8601）；字段语义与上游映射见 `docs/DATASETS.md`
+### datasource schema（数据源服务，全局共享，非用户 schema）［已实现］
+独立于 `user_<id>`，由数据源服务独占写入，主应用只读。规范数据集按「数据集」命名，上游源差异不下沉到表结构。建表 SQL 在 `services/datasource/app/schema.sql`，幂等执行；字段语义与上游映射见 `docs/DATASETS.md`。所有表带 `schema_version`（INTEGER）与 `fetched_at`（ISO8601 TEXT）。
+
+#### securities（证券基础）
+- code TEXT PRIMARY KEY　—— 证券代码（6 位）
+- name TEXT NOT NULL
+- board TEXT NOT NULL　—— `main` / `gem` / `star` / `bse`，CHECK 约束
+- list_date TEXT　—— 上市日期（YYYY-MM-DD），可空
+- is_st BOOLEAN NOT NULL DEFAULT FALSE
+- schema_version INTEGER NOT NULL
+- fetched_at TEXT NOT NULL
+- 索引：idx_securities_board (board)
+
+#### daily_bars（全市场日线）
+- date TEXT NOT NULL　—— 交易日（YYYY-MM-DD）
+- code TEXT NOT NULL
+- open / high / low / close / pre_close DOUBLE PRECISION NOT NULL
+- pct_chg DOUBLE PRECISION NOT NULL　—— 涨跌幅（%）
+- volume DOUBLE PRECISION NOT NULL
+- amount DOUBLE PRECISION NOT NULL
+- turnover DOUBLE PRECISION　—— 换手率（%），可空
+- schema_version INTEGER NOT NULL
+- fetched_at TEXT NOT NULL
+- PRIMARY KEY (date, code)；索引：idx_daily_bars_code_date (code, date)
+
+#### limit_pool（涨停 / 炸板池）
+- date TEXT NOT NULL
+- code TEXT NOT NULL
+- status TEXT NOT NULL　—— `limit_up` / `failed`，CHECK 约束
+- limit_price DOUBLE PRECISION　—— 涨停价
+- close DOUBLE PRECISION
+- pct DOUBLE PRECISION　—— 涨跌幅（%）
+- consecutive_count INTEGER　—— 连板数
+- schema_version INTEGER NOT NULL
+- fetched_at TEXT NOT NULL
+- PRIMARY KEY (date, code)；索引：idx_limit_pool_date_status (date, status)
+
+#### free_float（自由流通股本 / 市值）
+- date TEXT NOT NULL
+- code TEXT NOT NULL
+- free_float_shares BIGINT　—— 自由流通股本（股）
+- free_float_mktcap DOUBLE PRECISION　—— 自由流通市值（元）
+- schema_version INTEGER NOT NULL
+- fetched_at TEXT NOT NULL
+- PRIMARY KEY (date, code)；索引：idx_free_float_code_date (code, date)
+
+#### fetch_runs（采集运行记录）
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+- dataset TEXT NOT NULL
+- params TEXT NOT NULL DEFAULT ''
+- source TEXT NOT NULL DEFAULT ''
+- started_at TEXT NOT NULL
+- finished_at TEXT
+- status TEXT NOT NULL　—— `running` / `success` / `invalid` / `failed`，CHECK 约束
+- rows_fetched INTEGER NOT NULL DEFAULT 0
+- error_code TEXT
+- error_detail TEXT
+- request_summary TEXT
+- raw_payload TEXT　—— 原始响应（截断）
+- 索引：idx_fetch_runs_dataset_started (dataset, started_at)、idx_fetch_runs_status (status)
 
 ## API 契约
 

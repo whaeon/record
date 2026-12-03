@@ -13,6 +13,7 @@
 | docs/WORKFLOW.md | 编码规范、任务执行、冲突处理、验收清理 | 每次开工 |
 | docs/QUEUE.md | 未完成任务队列与想法池 | 每次开工 |
 | docs/CHANGELOG.md | 迭代变更记录（追加式） | 追加记录时 |
+| docs/DATASETS.md | 数据源规范数据集字段字典、上游映射与变更记录 | 涉及数据源字段/映射时 |
 
 ## 核心规则
 1. 只执行 docs/QUEUE.md 概览中第一个未完成且非 PAUSED 的任务，做完立即停止，不提前做后续任务。批次范围由人工指定，见 docs/WORKFLOW.md「批次模式」。
