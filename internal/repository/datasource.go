@@ -18,20 +18,60 @@ func NewDatasourceRepository(db *sql.DB) *DatasourceRepository {
 	return &DatasourceRepository{db: db}
 }
 
-// ListRuns returns recent fetch runs for one dataset, newest first. Empty
-// dataset returns runs across all datasets.
-func (r *DatasourceRepository) ListRuns(ctx context.Context, dataset string, limit int) ([]model.FetchRun, error) {
-	if limit <= 0 || limit > 200 {
+// RunFilter narrows a run listing. Empty fields are ignored.
+type RunFilter struct {
+	Dataset string
+	Status  string
+	From    string
+	To      string
+	Limit   int
+}
+
+const runColumns = `id, dataset, COALESCE(params,''), COALESCE(source,''), started_at,
+	COALESCE(finished_at,''), status, rows_fetched, COALESCE(error_code,''),
+	COALESCE(error_detail,''), COALESCE(attempts,''), COALESCE(raw_payload,'')`
+
+func scanRun(scanner interface{ Scan(...any) error }) (model.FetchRun, error) {
+	var run model.FetchRun
+	err := scanner.Scan(
+		&run.ID, &run.Dataset, &run.Params, &run.Source, &run.StartedAt,
+		&run.FinishedAt, &run.Status, &run.RowsFetched, &run.ErrorCode,
+		&run.ErrorDetail, &run.Attempts, &run.RawPayload,
+	)
+	return run, err
+}
+
+// ListRuns returns recent fetch runs, newest first. Filters by dataset, status
+// and started_at date range (YYYY-MM-DD, inclusive).
+func (r *DatasourceRepository) ListRuns(ctx context.Context, filter RunFilter) ([]model.FetchRun, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	query := `SELECT id, dataset, COALESCE(params,''), COALESCE(source,''), started_at,
-		COALESCE(finished_at,''), status, rows_fetched, COALESCE(error_code,''),
-		COALESCE(error_detail,''), COALESCE(attempts,''), COALESCE(raw_payload,'')
-		FROM datasource.fetch_runs`
-	args := make([]any, 0, 2)
-	if dataset != "" {
-		args = append(args, dataset)
-		query += ` WHERE dataset = $1`
+	query := `SELECT ` + runColumns + ` FROM datasource.fetch_runs`
+	args := make([]any, 0, 5)
+	clauses := make([]string, 0, 3)
+	if filter.Dataset != "" {
+		args = append(args, filter.Dataset)
+		clauses = append(clauses, fmt.Sprintf(`dataset = $%d`, len(args)))
+	}
+	if filter.Status != "" {
+		args = append(args, filter.Status)
+		clauses = append(clauses, fmt.Sprintf(`status = $%d`, len(args)))
+	}
+	if filter.From != "" {
+		args = append(args, filter.From)
+		clauses = append(clauses, fmt.Sprintf(`substr(started_at,1,10) >= $%d`, len(args)))
+	}
+	if filter.To != "" {
+		args = append(args, filter.To)
+		clauses = append(clauses, fmt.Sprintf(`substr(started_at,1,10) <= $%d`, len(args)))
+	}
+	if len(clauses) > 0 {
+		query += ` WHERE ` + clauses[0]
+		for _, c := range clauses[1:] {
+			query += ` AND ` + c
+		}
 	}
 	args = append(args, limit)
 	query += fmt.Sprintf(` ORDER BY id DESC LIMIT $%d`, len(args))
@@ -44,15 +84,17 @@ func (r *DatasourceRepository) ListRuns(ctx context.Context, dataset string, lim
 
 	list := make([]model.FetchRun, 0)
 	for rows.Next() {
-		var run model.FetchRun
-		if err := rows.Scan(
-			&run.ID, &run.Dataset, &run.Params, &run.Source, &run.StartedAt,
-			&run.FinishedAt, &run.Status, &run.RowsFetched, &run.ErrorCode,
-			&run.ErrorDetail, &run.Attempts, &run.RawPayload,
-		); err != nil {
+		run, err := scanRun(rows)
+		if err != nil {
 			return nil, err
 		}
 		list = append(list, run)
 	}
 	return list, rows.Err()
+}
+
+// GetRun returns a single run by id, or sql.ErrNoRows when missing.
+func (r *DatasourceRepository) GetRun(ctx context.Context, id int64) (model.FetchRun, error) {
+	query := `SELECT ` + runColumns + ` FROM datasource.fetch_runs WHERE id = $1`
+	return scanRun(r.db.QueryRowContext(ctx, query, id))
 }

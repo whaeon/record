@@ -359,7 +359,7 @@ function RecentRuns({ datasets }: { datasets: DatasetSummary[] }) {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const list = await listRuns(filter || undefined, 50)
+      const list = await listRuns({ dataset: filter || undefined, limit: 50 })
       setRuns(list)
     } catch (err) {
       toastApiError(err, "加载运行记录失败")

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { Database, LineChart, LogOut, Menu, NotebookPen } from "lucide-react"
+import { Database, History, LineChart, LogOut, Menu, NotebookPen, TableProperties } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { ExportMenu } from "@/components/export-menu"
@@ -19,11 +19,15 @@ import MetricsChart from "@/pages/MetricsChart"
 import { Login } from "@/pages/Login"
 import ReviewNotes from "@/pages/ReviewNotes"
 import DatasourcePage from "@/pages/Datasource"
+import DatasourceRunsPage from "@/pages/DatasourceRuns"
+import DatasourceDataPage from "@/pages/DatasourceData"
 
 const navItems = [
   { to: "/", label: "策略回顾", icon: LineChart, end: true },
   { to: "/notes", label: "复盘记录", icon: NotebookPen, end: false },
   { to: "/datasource", label: "数据源", icon: Database, end: false },
+  { to: "/datasource/runs", label: "运行记录", icon: History, end: false },
+  { to: "/datasource/data", label: "数据浏览", icon: TableProperties, end: false },
 ] as const
 
 function ChartRedirect() {
@@ -199,6 +203,8 @@ function App() {
             <Route path="/chart" element={<ChartRedirect />} />
             <Route path="/notes" element={<ReviewNotes />} />
             <Route path="/datasource" element={<DatasourcePage />} />
+            <Route path="/datasource/runs" element={<DatasourceRunsPage />} />
+            <Route path="/datasource/data" element={<DatasourceDataPage />} />
           </Routes>
         </div>
       </main>

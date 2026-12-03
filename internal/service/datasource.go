@@ -17,6 +17,17 @@ import (
 
 var ErrDatasourceUnavailable = errors.New("data source service unavailable")
 
+// DatasourceUpstreamError carries a non-200 datasource response through so the
+// handler can mirror the upstream status and error body for read endpoints.
+type DatasourceUpstreamError struct {
+	Status int
+	Body   json.RawMessage
+}
+
+func (e *DatasourceUpstreamError) Error() string {
+	return fmt.Sprintf("datasource returned status %d", e.Status)
+}
+
 // DatasourceService is a thin proxy + read facade over the standalone
 // datasource service. It never selects a source: it forwards dataset/params to
 // the service and mirrors run records from the datasource schema.
@@ -69,19 +80,27 @@ func (s *DatasourceService) post(ctx context.Context, path string, body []byte) 
 }
 
 func (s *DatasourceService) do(req *http.Request) (json.RawMessage, error) {
+	raw, status, err := s.doStatus(req)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("%w: status %d", ErrDatasourceUnavailable, status)
+	}
+	return raw, nil
+}
+
+func (s *DatasourceService) doStatus(req *http.Request) (json.RawMessage, int, error) {
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrDatasourceUnavailable, err)
+		return nil, 0, fmt.Errorf("%w: %v", ErrDatasourceUnavailable, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, err
+		return nil, resp.StatusCode, err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: status %d", ErrDatasourceUnavailable, resp.StatusCode)
-	}
-	return json.RawMessage(raw), nil
+	return json.RawMessage(raw), resp.StatusCode, nil
 }
 
 // Capabilities proxies GET /capabilities (sources + matrix).
@@ -173,6 +192,122 @@ func (s *DatasourceService) sampleRows(ctx context.Context, dataset string, para
 }
 
 // ListRuns mirrors recent fetch runs from the datasource schema.
-func (s *DatasourceService) ListRuns(ctx context.Context, dataset string, limit int) ([]model.FetchRun, error) {
-	return s.runs.ListRuns(ctx, dataset, limit)
+func (s *DatasourceService) ListRuns(ctx context.Context, filter repository.RunFilter) ([]model.FetchRun, error) {
+	return s.runs.ListRuns(ctx, filter)
+}
+
+// GetRun returns one run record by id.
+func (s *DatasourceService) GetRun(ctx context.Context, id int64) (model.FetchRun, error) {
+	return s.runs.GetRun(ctx, id)
+}
+
+// BrowseData proxies a read of one canonical dataset. Only read-compatible
+// params are forwarded; the response keeps the service contract
+// {dataset, rows, total, limit, offset}.
+func (s *DatasourceService) BrowseData(ctx context.Context, dataset string, params map[string]string) (json.RawMessage, error) {
+	if !s.Enabled() {
+		return nil, ErrDatasourceUnavailable
+	}
+	q := url.Values{}
+	for _, key := range []string{"date", "start", "end", "code", "codes", "board", "status", "limit", "offset"} {
+		if v := params[key]; v != "" {
+			q.Set(key, v)
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+"/datasets/"+dataset+"?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	raw, status, err := s.doStatus(req)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, &DatasourceUpstreamError{Status: status, Body: raw}
+	}
+	return raw, nil
+}
+
+// DayResult is the outcome of one calendar day in a backfill range.
+type DayResult struct {
+	Date        string `json:"date"`
+	OK          bool   `json:"ok"`
+	Status      int    `json:"status"`
+	RunID       any    `json:"run_id,omitempty"`
+	RowsWritten any    `json:"rows_written,omitempty"`
+	ElapsedMS   int64  `json:"elapsed_ms"`
+	Error       string `json:"error,omitempty"`
+	ErrorCode   string `json:"error_code,omitempty"`
+}
+
+// maxBackfillDays caps a single range so a typo cannot hammer upstream.
+const maxBackfillDays = 31
+
+// Backfill replays collection day by day over [from, to], serially, reusing the
+// same fetch path as the single-shot test. Each day's result is reported so the
+// UI can show per-day status and retry only the failures.
+func (s *DatasourceService) Backfill(ctx context.Context, dataset, from, to string, params map[string]any) ([]DayResult, error) {
+	days, err := dateRange(from, to)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]DayResult, 0, len(days))
+	for _, day := range days {
+		dayParams := map[string]any{}
+		for k, v := range params {
+			dayParams[k] = v
+		}
+		dayParams["date"] = day
+		body, err := json.Marshal(dayParams)
+		if err != nil {
+			return nil, err
+		}
+		start := time.Now()
+		raw, status, err := s.post(ctx, "/datasets/"+dataset+"/fetch", body)
+		elapsed := time.Since(start).Milliseconds()
+		res := DayResult{Date: day, Status: status, ElapsedMS: elapsed}
+		if err != nil {
+			res.Error = err.Error()
+			results = append(results, res)
+			continue
+		}
+		payload := map[string]any{}
+		_ = json.Unmarshal(raw, &payload)
+		res.OK = status == http.StatusOK
+		if res.OK {
+			res.RunID = payload["run_id"]
+			res.RowsWritten = payload["rows_written"]
+		} else {
+			if msg, ok := payload["error"].(string); ok {
+				res.Error = msg
+			}
+			if code, ok := payload["code"].(string); ok {
+				res.ErrorCode = code
+			}
+		}
+		results = append(results, res)
+	}
+	return results, nil
+}
+
+func dateRange(from, to string) ([]string, error) {
+	start, err := time.Parse("2006-01-02", from)
+	if err != nil {
+		return nil, fmt.Errorf("from must be YYYY-MM-DD")
+	}
+	end, err := time.Parse("2006-01-02", to)
+	if err != nil {
+		return nil, fmt.Errorf("to must be YYYY-MM-DD")
+	}
+	if end.Before(start) {
+		return nil, fmt.Errorf("to must not be before from")
+	}
+	days := make([]string, 0)
+	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
+		days = append(days, d.Format("2006-01-02"))
+		if len(days) > maxBackfillDays {
+			return nil, fmt.Errorf("date range exceeds %d days", maxBackfillDays)
+		}
+	}
+	return days, nil
 }

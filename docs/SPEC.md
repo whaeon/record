@@ -335,9 +335,12 @@ src/pages, src/components, src/api
 - GET  /api/datasource/capabilities　［已实现］　透传服务 `/capabilities`
 - GET  /api/datasource/routing　［已实现］　透传服务 `/routing`
 - GET  /api/datasource/datasets　［已实现］　透传服务 `/datasets`
-- GET  /api/datasource/runs　［已实现］　读 `datasource.fetch_runs`，查询参数 `dataset`（可选）/ `limit`（默认 50，上限 200）；返回运行记录数组（含 `attempts`、`raw_payload`）
+- GET  /api/datasource/runs　［已实现］　读 `datasource.fetch_runs`，查询参数 `dataset` / `status` / `from` / `to`（均可选，`from`/`to` 为 `YYYY-MM-DD` 含端点）/ `limit`（默认 50，上限 500）；返回运行记录数组，按 id 倒序（含 `attempts`、`raw_payload`）；`from`/`to` 非法返回 400 `invalid_params`
+- GET  /api/datasource/runs/{id}　［已实现］　读单条运行记录；非法 id 400，不存在 404
+- GET  /api/datasource/data/{dataset}　［已实现］　代理服务 `/datasets/{name}` 只读浏览，透传 `date/start/end/code/codes/board/status/limit/offset`；返回 `{dataset, rows, total, limit, offset}`；上游错误码与状态原样透传（未知数据集 404、参数非法 400）
 - POST /api/datasource/test　［已实现］　body `{dataset, params}`，转发服务 `/datasets/{name}/fetch`，返回 `{dataset, ok, status, elapsed_ms, sample, count, schema_version, attempts, error, error_code, raw}`；上游非 200 作为结构化失败返回（`ok:false`），非桥接错误
-- 代理层错误：服务不可达/非 200 → 503 `datasource_unavailable`
+- POST /api/datasource/backfill　［已实现］　body `{dataset, from, to, params?}`；按日串行回填 `[from, to]`（`YYYY-MM-DD`，最多 31 天），复用同一采集逻辑，逐日返回 `{date, ok, status, run_id, rows_written, elapsed_ms, error, error_code}`；区间非法/超限 400 `invalid_params`；不并发压上游、不新增旁路写
+- 代理层错误：服务不可达/非 200（非浏览透传）→ 503 `datasource_unavailable`
 
 ### 通用约定
 - 错误响应统一为 `{ "error": "...", "code": "..." }`

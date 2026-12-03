@@ -69,12 +69,89 @@ export async function getDatasets(): Promise<DatasetSummary[]> {
   return body.datasets ?? []
 }
 
-export async function listRuns(dataset?: string, limit = 50): Promise<FetchRun[]> {
+export type RunFilter = {
+  dataset?: string
+  status?: string
+  from?: string
+  to?: string
+  limit?: number
+}
+
+export async function listRuns(filter: RunFilter = {}): Promise<FetchRun[]> {
   const q = new URLSearchParams()
-  if (dataset) q.set("dataset", dataset)
-  q.set("limit", String(limit))
+  if (filter.dataset) q.set("dataset", filter.dataset)
+  if (filter.status) q.set("status", filter.status)
+  if (filter.from) q.set("from", filter.from)
+  if (filter.to) q.set("to", filter.to)
+  q.set("limit", String(filter.limit ?? 50))
   const res = await apiFetch(`/api/datasource/runs?${q.toString()}`)
   return parseJson<FetchRun[]>(res)
+}
+
+export async function getRun(id: number): Promise<FetchRun> {
+  const res = await apiFetch(`/api/datasource/runs/${id}`)
+  return parseJson<FetchRun>(res)
+}
+
+export type BrowseParams = {
+  date?: string
+  start?: string
+  end?: string
+  code?: string
+  codes?: string
+  board?: string
+  status?: string
+  limit?: number
+  offset?: number
+}
+
+export type BrowseResult = {
+  dataset: string
+  rows: Record<string, unknown>[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export async function browseData(dataset: string, params: BrowseParams = {}): Promise<BrowseResult> {
+  const q = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") q.set(key, String(value))
+  }
+  const res = await apiFetch(`/api/datasource/data/${dataset}?${q.toString()}`)
+  return parseJson<BrowseResult>(res)
+}
+
+export type DayResult = {
+  date: string
+  ok: boolean
+  status: number
+  run_id?: number
+  rows_written?: number
+  elapsed_ms: number
+  error?: string
+  error_code?: string
+}
+
+export type BackfillResult = {
+  dataset: string
+  from: string
+  to: string
+  results: DayResult[]
+}
+
+export async function backfill(
+  dataset: string,
+  from: string,
+  to: string,
+  params: Record<string, unknown> = {}
+): Promise<BackfillResult> {
+  const res = await apiFetch("/api/datasource/backfill", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dataset, from, to, params }),
+  })
+  return parseJson<BackfillResult>(res)
 }
 
 export async function testConnection(
