@@ -1,0 +1,51 @@
+{
+  "source": "akshare",
+  "endpoints": [
+    "stock_zh_a_hist_sina(symbol='sh600000')",
+    "fallback stock_zh_a_hist_em(symbol='600000')"
+  ],
+  "upstream_columns": {
+    "sina": [
+      "date",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume",
+      "amount",
+      "outstanding_share",
+      "turnover"
+    ]
+  },
+  "notes": "sina turnover is fraction; volume in shares; pre_close/pct_chg derived",
+  "normalized_sample": [
+    {
+      "date": "2026-12-01",
+      "code": "600000",
+      "open": 10.12,
+      "high": 10.26,
+      "low": 10.03,
+      "close": 10.26,
+      "pre_close": 10.23,
+      "pct_chg": 0.2933,
+      "volume": 73191548.0,
+      "amount": 744227664.0,
+      "turnover": 0.2198,
+      "schema_version": 1
+    },
+    {
+      "date": "2026-12-02",
+      "code": "600000",
+      "open": 10.17,
+      "high": 10.38,
+      "low": 10.1,
+      "close": 10.26,
+      "pre_close": 10.26,
+      "pct_chg": 0.0,
+      "volume": 72897662.0,
+      "amount": 749426325.0,
+      "turnover": 0.2189,
+      "schema_version": 1
+    }
+  ]
+}

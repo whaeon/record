@@ -241,10 +241,16 @@ src/pages, src/components, src/api
 
 | 源 | securities | daily_bars | limit_pool | free_float | 备注 |
 |---|---|---|---|---|---|
-| akshare | T-46 | T-46 | T-47 | — | 自由流通市值不由 akshare 提供 |
+| akshare | 已实现 | 已实现 | T-47 | — | securities 走交易所列表接口；daily_bars 新浪主/东财备；自由流通市值不由 akshare 提供 |
 | free_float 独立源 | — | — | — | T-48 | HTTP 优先，CSV 兜底 |
 
 实时能力以服务 `GET /capabilities` 返回为准；调用方不应假设上表固定。
+
+**akshare 适配（T-46）实际字段来源与限制**
+- securities：上交所 `stock_info_sh_name_code`（主板A股/科创板）、深交所 `stock_info_sz_name_code`（A股列表，带「板块」）、北交所 `stock_info_bj_name_code`。板块与上市日直接取交易所接口，ST 由名称判定。实测覆盖约 5583 支。
+- daily_bars：优先新浪 `stock_zh_a_hist_sina`（历史深、较少限流），失败回退东财 `stock_zh_a_hist_em`。request 带 30s 超时并重试一次。新浪无昨收列，pre_close 由区间前一日 close 链式推导，pct_chg 据此计算；东财 volume（手）换算为股，turnover（%）直取；新浪 volume 为股、turnover 为小数需×100。
+- 限制：东财 push2 行情接口存在 IP 限流（`rate_limited`），故默认走新浪；请求范围无数据抛 `out_of_range`，不返回空数据；上游异常统一结构化错误并附原始摘要。
+- 上游响应样本存档：`docs/archive/datasets/`。
 
 ## API 契约
 

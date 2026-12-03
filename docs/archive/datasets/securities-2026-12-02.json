@@ -1,0 +1,88 @@
+{
+  "source": "akshare",
+  "endpoints": [
+    "stock_info_sh_name_code(symbol='主板A股')",
+    "stock_info_sh_name_code(symbol='科创板')",
+    "stock_info_sz_name_code(symbol='A股列表')",
+    "stock_info_bj_name_code()"
+  ],
+  "upstream_columns": {
+    "sh": [
+      "证券代码",
+      "证券简称",
+      "证券全称",
+      "公司简称",
+      "公司全称",
+      "上市日期"
+    ],
+    "sz": [
+      "板块",
+      "A股代码",
+      "A股简称",
+      "A股上市日期",
+      "A股总股本",
+      "A股流通股本",
+      "所属行业"
+    ],
+    "bj": [
+      "证券代码",
+      "证券简称",
+      "总股本",
+      "流通股本",
+      "上市日期",
+      "所属行业",
+      "地区",
+      "报告日期"
+    ]
+  },
+  "normalized_sample": [
+    {
+      "code": "600000",
+      "name": "浦发银行",
+      "board": "main",
+      "list_date": "1999-11-10",
+      "is_st": false,
+      "schema_version": 1
+    },
+    {
+      "code": "600053",
+      "name": "*ST九鼎",
+      "board": "main",
+      "list_date": "1997-04-18",
+      "is_st": true,
+      "schema_version": 1
+    },
+    {
+      "code": "688981",
+      "name": "中芯国际",
+      "board": "star",
+      "list_date": "2020-07-16",
+      "is_st": false,
+      "schema_version": 1
+    },
+    {
+      "code": "000001",
+      "name": "平安银行",
+      "board": "main",
+      "list_date": "1991-04-03",
+      "is_st": false,
+      "schema_version": 1
+    },
+    {
+      "code": "300750",
+      "name": "宁德时代",
+      "board": "gem",
+      "list_date": "2018-06-11",
+      "is_st": false,
+      "schema_version": 1
+    },
+    {
+      "code": "920000",
+      "name": "安徽凤凰",
+      "board": "bse",
+      "list_date": "2020-12-23",
+      "is_st": false,
+      "schema_version": 1
+    }
+  ]
+}
