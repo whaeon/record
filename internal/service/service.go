@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -67,7 +68,7 @@ func (s *Service) GetStrategy(ctx context.Context, id int64) (*model.Strategy, e
 	return st, nil
 }
 
-func (s *Service) CreateStrategy(ctx context.Context, name, detail string) (*model.Strategy, error) {
+func (s *Service) CreateStrategy(ctx context.Context, name, detail string, params model.StrategyParams) (*model.Strategy, error) {
 	name = strings.TrimSpace(name)
 	detail = strings.TrimSpace(detail)
 	if name == "" {
@@ -87,12 +88,14 @@ func (s *Service) CreateStrategy(ctx context.Context, name, detail string) (*mod
 	st := &model.Strategy{
 		Name:          name,
 		CurrentDetail: detail,
+		Params:        params,
 		IsActive:      true,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
 	rev := &model.StrategyRevision{
 		Detail:    detail,
+		Params:    params,
 		Note:      "",
 		ChangedAt: now,
 	}
@@ -105,7 +108,7 @@ func (s *Service) CreateStrategy(ctx context.Context, name, detail string) (*mod
 	return st, nil
 }
 
-func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail, note string) (*model.Strategy, error) {
+func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail string, params model.StrategyParams, note string) (*model.Strategy, error) {
 	name = strings.TrimSpace(name)
 	detail = strings.TrimSpace(detail)
 	if name == "" {
@@ -131,9 +134,10 @@ func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail, no
 		}
 	}
 	now := nowISO()
-	contentChanged := detail != st.CurrentDetail
+	contentChanged := detail != st.CurrentDetail || !paramsEqual(params, st.Params)
 	st.Name = name
 	st.CurrentDetail = detail
+	st.Params = params
 	st.UpdatedAt = now
 
 	var rev *model.StrategyRevision
@@ -141,6 +145,7 @@ func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail, no
 		rev = &model.StrategyRevision{
 			StrategyID: id,
 			Detail:     detail,
+			Params:     params,
 			Note:       strings.TrimSpace(note),
 			ChangedAt:  now,
 		}
@@ -475,6 +480,17 @@ func validateDate(date string) error {
 
 func nowISO() string {
 	return time.Now().UTC().Format(time.RFC3339)
+}
+
+// paramsEqual compares two structured param sets by their JSON encoding, which
+// is stable for the fixed struct layout.
+func paramsEqual(a, b model.StrategyParams) bool {
+	ab, err1 := json.Marshal(a)
+	bb, err2 := json.Marshal(b)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return string(ab) == string(bb)
 }
 
 func summarizeRunes(text string, max int) string {

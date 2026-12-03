@@ -71,7 +71,7 @@ src/pages, src/components, src/api
 - 指标数据存在「手动录入」与「自动计算」两种来源，数据模型需能区分（见下文 source 字段）。
 - 日期体系走内置 A 股交易日历（周末 + 法定节假日对应休市），录入默认日期仍为当天自然日。
 - 导航栏右侧为工具区，未来扩展通知铃铛与任务状态，业务菜单不占右侧。
-- 策略的「人类可读说明」与「可执行策略参数」在概念上分离，后者未来另开字段或另开表，不混入 current_detail。
+- 策略的「人类可读说明」与「可执行策略参数」在概念上分离：说明存 current_detail，结构化参数存 strategies.params（JSON），互不混入。
 
 ## SQL 方言（PostgreSQL）
 - 主键：`INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY`
@@ -102,7 +102,8 @@ src/pages, src/components, src/api
 ### strategies（交易策略，可改名）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - name TEXT NOT NULL UNIQUE
-- current_detail TEXT NOT NULL　—— 仅存人类可读的策略说明；未来可执行参数另开字段/表
+- current_detail TEXT NOT NULL　—— 仅存人类可读的策略说明
+- params TEXT NOT NULL DEFAULT '{}'　—— 可执行选股参数（JSON），与 current_detail 分离；见下方「策略可执行参数」
 - is_active BOOLEAN NOT NULL DEFAULT TRUE　—— 停用后仍保留历史指标，但不出现在录入选项
 - sort_order INTEGER NOT NULL　—— 展示顺序，越小越前；创建时接到当前最大值 + 1
 - created_at TEXT NOT NULL（ISO8601）
@@ -116,10 +117,27 @@ src/pages, src/components, src/api
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - strategy_id INTEGER NOT NULL（FK strategies.id ON DELETE CASCADE）
 - detail TEXT NOT NULL　—— 该版本完整内容快照
+- params TEXT NOT NULL DEFAULT '{}'　—— 该版本结构化参数快照（与 detail 同步）
 - note TEXT NOT NULL DEFAULT ''　—— 本次改动说明（可选）
 - changed_at TEXT NOT NULL（ISO8601）
 - 索引：idx_revisions_strategy (strategy_id, changed_at)
-- 规则：创建策略时自动插入首条；只改名不改内容不生成；内容未变不生成
+- 规则：创建策略时自动插入首条；只改名不改内容不生成；内容（detail 或 params）变化即生成新版本
+
+### 策略可执行参数（strategies.params）［已实现］
+JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默认值映射自十项选股条件：
+- amplitude_min / amplitude_max（number|null）：振幅区间（%）
+- exclude_st（bool）：非 ST
+- exclude_new（bool）：非次新
+- main_board_only（bool）：仅主板
+- high_over_preclose（number|null）：最高 > 昨收 × ratio（默认 1.05）
+- open_not_limit（bool）：开盘 ≠ 涨停
+- free_float_mktcap_min / free_float_mktcap_max（number|null）：自由流通市值区间（亿元）
+- max_consecutive（number|null）：连板 < N（默认 3）
+- min_pct（number|null）：当日涨幅 > %（默认 5）
+- max_price（number|null）：股价上限（元）
+- 默认：exclude_st/exclude_new/main_board_only/open_not_limit=true，high_over_preclose=1.05，max_consecutive=3，min_pct=5，其余 null
+- 版本化：参数与 detail 一并写入 strategy_revisions 快照；任一项变化即生成新版本
+- 兼容：读取旧行（params 为空/`{}`）时回落到上述默认值；更新时省略 params 沿用当前参数，创建时省略用默认值
 
 ### strategy_metrics（策略每日指标）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -156,7 +174,6 @@ src/pages, src/components, src/api
 - 规则：本月 / 近两月快捷项在已有指标日期加载后，将区间收束到该窗口内有记录的首尾日期；窗口内无记录则仍用日历区间。全部有记录时为首尾记录日，无记录时为日历覆盖起点至今天（或之前最近交易日）
 
 ### 未来可能新增（当前不建表，仅记录方向）
-- 策略可执行参数（结构化配置）
 - 通知事件与通知规则
 - 自动化任务执行记录
 详见 QUEUE.md 想法池。
@@ -278,14 +295,14 @@ src/pages, src/components, src/api
 ## API 契约
 
 ### 策略
-- GET    /api/strategies ［已实现］　返回全部策略（含停用），含 is_active、sort_order；按 sort_order、id 升序
-- POST   /api/strategies ［待实现］　name 重复 409；current_detail 空 400；成功后同时插入首条 revision；is_active 默认 true；sort_order 接到当前最大值 + 1
-- GET    /api/strategies/:id ［待实现］
+- GET    /api/strategies ［已实现］　返回全部策略（含停用），含 is_active、sort_order、params；按 sort_order、id 升序
+- POST   /api/strategies ［已实现］　body `{name, current_detail, params?}`；name 重复 409；current_detail 空 400；省略 params 用默认值；成功后同时插入首条 revision（含 params 快照）；is_active 默认 true；sort_order 接到当前最大值 + 1
+- GET    /api/strategies/:id ［已实现］　含 params
 - PUT    /api/strategies/reorder ［已实现］　body `{ "ids": number[] }`，必须恰好为全部策略 id 的一个排列，否则 400；按数组下标写入 sort_order；不写 revision、不改 updated_at
-- PUT    /api/strategies/:id ［待实现］　改名冲突 409；内容变化插入新 revision（可带 note）；更新 updated_at
+- PUT    /api/strategies/:id ［已实现］　body `{name, current_detail, params?, note?}`；改名冲突 409；detail 或 params 变化插入新 revision（含 params 快照，可带 note）；省略 params 沿用当前参数；更新 updated_at
 - PUT    /api/strategies/:id/active ［已实现］　body `{ "is_active": true|false }`；停用不删历史数据、不生成 revision
-- DELETE /api/strategies/:id?confirm=true ［待实现］　未带 confirm 且存在关联数据 409；带 confirm 级联删除
-- GET    /api/strategies/:id/revisions ［待实现］　changed_at 倒序
+- DELETE /api/strategies/:id?confirm=true ［已实现］　未带 confirm 且存在关联数据 409；带 confirm 级联删除
+- GET    /api/strategies/:id/revisions ［已实现］　changed_at 倒序，每条含 detail 与 params 快照
 
 ### 指标
 - GET  /api/metrics?from=&to=&strategy_id= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate（当日任一条 source=auto 则聚合 source=auto）；省略或数字为单策略/未筛选明细；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source

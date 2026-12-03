@@ -3,10 +3,36 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/whaeon/record/internal/model"
 )
+
+// encodeParams serializes structured strategy params for storage. An empty
+// params value falls back to the JSON defaults so behavior stays deterministic.
+func encodeParams(p model.StrategyParams) string {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}
+
+// decodeParams parses a stored params JSON blob; malformed values fall back to
+// defaults rather than failing the read.
+func decodeParams(raw string) model.StrategyParams {
+	if raw == "" || raw == "{}" {
+		// Rows created before params existed (or saved empty) inherit the
+		// canonical screening defaults.
+		return model.DefaultStrategyParams()
+	}
+	var p model.StrategyParams
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return model.DefaultStrategyParams()
+	}
+	return p
+}
 
 type StrategyRepository struct {
 	db *sql.DB
@@ -24,10 +50,10 @@ func (r *StrategyRepository) Create(ctx context.Context, s *model.Strategy, revi
 	defer tx.Rollback()
 
 	err = tx.QueryRowContext(ctx,
-		`INSERT INTO strategies (name, current_detail, is_active, sort_order, created_at, updated_at)
-		 VALUES ($1, $2, $3, COALESCE((SELECT MAX(sort_order) FROM strategies), 0) + 1, $4, $5)
+		`INSERT INTO strategies (name, current_detail, params, is_active, sort_order, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, COALESCE((SELECT MAX(sort_order) FROM strategies), 0) + 1, $5, $6)
 		 RETURNING id, sort_order`,
-		s.Name, s.CurrentDetail, s.IsActive, s.CreatedAt, s.UpdatedAt,
+		s.Name, s.CurrentDetail, encodeParams(s.Params), s.IsActive, s.CreatedAt, s.UpdatedAt,
 	).Scan(&s.ID, &s.SortOrder)
 	if err != nil {
 		return err
@@ -35,10 +61,10 @@ func (r *StrategyRepository) Create(ctx context.Context, s *model.Strategy, revi
 	revision.StrategyID = s.ID
 
 	err = tx.QueryRowContext(ctx,
-		`INSERT INTO strategy_revisions (strategy_id, detail, note, changed_at)
-		 VALUES ($1, $2, $3, $4)
+		`INSERT INTO strategy_revisions (strategy_id, detail, params, note, changed_at)
+		 VALUES ($1, $2, $3, $4, $5)
 		 RETURNING id`,
-		revision.StrategyID, revision.Detail, revision.Note, revision.ChangedAt,
+		revision.StrategyID, revision.Detail, encodeParams(revision.Params), revision.Note, revision.ChangedAt,
 	).Scan(&revision.ID)
 	if err != nil {
 		return err
@@ -48,37 +74,41 @@ func (r *StrategyRepository) Create(ctx context.Context, s *model.Strategy, revi
 
 func (r *StrategyRepository) GetByID(ctx context.Context, id int64) (*model.Strategy, error) {
 	var s model.Strategy
+	var paramsRaw string
 	err := q(ctx, r.db).QueryRowContext(ctx,
-		`SELECT id, name, current_detail, is_active, sort_order, created_at, updated_at FROM strategies WHERE id = $1`,
+		`SELECT id, name, current_detail, params, is_active, sort_order, created_at, updated_at FROM strategies WHERE id = $1`,
 		id,
-	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
+	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	s.Params = decodeParams(paramsRaw)
 	return &s, nil
 }
 
 func (r *StrategyRepository) GetByName(ctx context.Context, name string) (*model.Strategy, error) {
 	var s model.Strategy
+	var paramsRaw string
 	err := q(ctx, r.db).QueryRowContext(ctx,
-		`SELECT id, name, current_detail, is_active, sort_order, created_at, updated_at FROM strategies WHERE name = $1`,
+		`SELECT id, name, current_detail, params, is_active, sort_order, created_at, updated_at FROM strategies WHERE name = $1`,
 		name,
-	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
+	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	s.Params = decodeParams(paramsRaw)
 	return &s, nil
 }
 
 func (r *StrategyRepository) List(ctx context.Context) ([]model.Strategy, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT id, name, current_detail, is_active, sort_order, created_at, updated_at FROM strategies ORDER BY sort_order ASC, id ASC`,
+		`SELECT id, name, current_detail, params, is_active, sort_order, created_at, updated_at FROM strategies ORDER BY sort_order ASC, id ASC`,
 	)
 	if err != nil {
 		return nil, err
@@ -88,9 +118,11 @@ func (r *StrategyRepository) List(ctx context.Context) ([]model.Strategy, error)
 	list := make([]model.Strategy, 0)
 	for rows.Next() {
 		var s model.Strategy
-		if err := rows.Scan(&s.ID, &s.Name, &s.CurrentDetail, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		var paramsRaw string
+		if err := rows.Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
+		s.Params = decodeParams(paramsRaw)
 		list = append(list, s)
 	}
 	return list, rows.Err()
@@ -104,18 +136,18 @@ func (r *StrategyRepository) Update(ctx context.Context, s *model.Strategy, revi
 	defer tx.Rollback()
 
 	_, err = tx.ExecContext(ctx,
-		`UPDATE strategies SET name = $1, current_detail = $2, is_active = $3, sort_order = $4, updated_at = $5 WHERE id = $6`,
-		s.Name, s.CurrentDetail, s.IsActive, s.SortOrder, s.UpdatedAt, s.ID,
+		`UPDATE strategies SET name = $1, current_detail = $2, params = $3, is_active = $4, sort_order = $5, updated_at = $6 WHERE id = $7`,
+		s.Name, s.CurrentDetail, encodeParams(s.Params), s.IsActive, s.SortOrder, s.UpdatedAt, s.ID,
 	)
 	if err != nil {
 		return err
 	}
 	if revision != nil {
 		err = tx.QueryRowContext(ctx,
-			`INSERT INTO strategy_revisions (strategy_id, detail, note, changed_at)
-			 VALUES ($1, $2, $3, $4)
+			`INSERT INTO strategy_revisions (strategy_id, detail, params, note, changed_at)
+			 VALUES ($1, $2, $3, $4, $5)
 			 RETURNING id`,
-			revision.StrategyID, revision.Detail, revision.Note, revision.ChangedAt,
+			revision.StrategyID, revision.Detail, encodeParams(revision.Params), revision.Note, revision.ChangedAt,
 		).Scan(&revision.ID)
 		if err != nil {
 			return err
@@ -166,7 +198,7 @@ func (r *StrategyRepository) CountRevisions(ctx context.Context, strategyID int6
 
 func (r *StrategyRepository) ListRevisions(ctx context.Context, strategyID int64) ([]model.StrategyRevision, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT id, strategy_id, detail, note, changed_at
+		`SELECT id, strategy_id, detail, params, note, changed_at
 		 FROM strategy_revisions WHERE strategy_id = $1
 		 ORDER BY changed_at DESC, id DESC`,
 		strategyID,
@@ -179,9 +211,11 @@ func (r *StrategyRepository) ListRevisions(ctx context.Context, strategyID int64
 	list := make([]model.StrategyRevision, 0)
 	for rows.Next() {
 		var rev model.StrategyRevision
-		if err := rows.Scan(&rev.ID, &rev.StrategyID, &rev.Detail, &rev.Note, &rev.ChangedAt); err != nil {
+		var paramsRaw string
+		if err := rows.Scan(&rev.ID, &rev.StrategyID, &rev.Detail, &paramsRaw, &rev.Note, &rev.ChangedAt); err != nil {
 			return nil, err
 		}
+		rev.Params = decodeParams(paramsRaw)
 		list = append(list, rev)
 	}
 	return list, rows.Err()

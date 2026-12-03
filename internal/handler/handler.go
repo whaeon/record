@@ -59,9 +59,19 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 }
 
 type strategyRequest struct {
-	Name          string `json:"name"`
-	CurrentDetail string `json:"current_detail"`
-	Note          string `json:"note"`
+	Name          string                `json:"name"`
+	CurrentDetail string                `json:"current_detail"`
+	Params        *model.StrategyParams `json:"params"`
+	Note          string                `json:"note"`
+}
+
+// paramsOrDefault keeps existing clients working: omitted params inherit the
+// current strategy params on update, or defaults on create.
+func paramsOrDefault(p *model.StrategyParams, fallback model.StrategyParams) model.StrategyParams {
+	if p == nil {
+		return fallback
+	}
+	return *p
 }
 
 type strategyActiveRequest struct {
@@ -99,7 +109,7 @@ func (h *Handler) CreateStrategy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	st, err := h.svc.CreateStrategy(c.Request.Context(), req.Name, req.CurrentDetail)
+	st, err := h.svc.CreateStrategy(c.Request.Context(), req.Name, req.CurrentDetail, paramsOrDefault(req.Params, model.DefaultStrategyParams()))
 	if err != nil {
 		writeError(c, err)
 		return
@@ -143,7 +153,12 @@ func (h *Handler) UpdateStrategy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	st, err := h.svc.UpdateStrategy(c.Request.Context(), id, req.Name, req.CurrentDetail, req.Note)
+	current, gerr := h.svc.GetStrategy(c.Request.Context(), id)
+	fallback := model.DefaultStrategyParams()
+	if gerr == nil && current != nil {
+		fallback = current.Params
+	}
+	st, err := h.svc.UpdateStrategy(c.Request.Context(), id, req.Name, req.CurrentDetail, paramsOrDefault(req.Params, fallback), req.Note)
 	if err != nil {
 		writeError(c, err)
 		return

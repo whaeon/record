@@ -9,7 +9,9 @@ import {
   reorderStrategies,
   setStrategyActive,
   updateStrategy,
+  DEFAULT_STRATEGY_PARAMS,
   type Strategy,
+  type StrategyParams,
   type StrategyRevision,
 } from "@/api/strategies"
 import { ApiError } from "@/lib/http"
@@ -20,6 +22,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { StrategyParamsEditor } from "@/components/strategy-params-editor"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -73,6 +76,7 @@ export function StrategyManageDialog({
   const dragFrom = useRef<number | null>(null)
   const [name, setName] = useState("")
   const [detail, setDetail] = useState("")
+  const [createParams, setCreateParams] = useState<StrategyParams>(DEFAULT_STRATEGY_PARAMS)
   const [creating, setCreating] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<Strategy | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -82,6 +86,7 @@ export function StrategyManageDialog({
   const [editing, setEditing] = useState<Strategy | null>(null)
   const [editName, setEditName] = useState("")
   const [editDetail, setEditDetail] = useState("")
+  const [editParams, setEditParams] = useState<StrategyParams>(DEFAULT_STRATEGY_PARAMS)
   const [editNote, setEditNote] = useState("")
   const [savingEdit, setSavingEdit] = useState(false)
   const [historyFor, setHistoryFor] = useState<Strategy | null>(null)
@@ -140,9 +145,14 @@ export function StrategyManageDialog({
     }
     setCreating(true)
     try {
-      await createStrategy({ name: trimmedName, current_detail: trimmedDetail })
+      await createStrategy({
+        name: trimmedName,
+        current_detail: trimmedDetail,
+        params: createParams,
+      })
       setName("")
       setDetail("")
+      setCreateParams(DEFAULT_STRATEGY_PARAMS)
       await refreshStrategies(true)
       toast.success("已创建交易策略")
     } catch (err) {
@@ -160,6 +170,7 @@ export function StrategyManageDialog({
     setEditing(s)
     setEditName(s.name)
     setEditDetail(s.current_detail)
+    setEditParams(s.params ?? DEFAULT_STRATEGY_PARAMS)
     setEditNote("")
   }
 
@@ -185,6 +196,7 @@ export function StrategyManageDialog({
       await updateStrategy(editing.id, {
         name: trimmedName,
         current_detail: trimmedDetail,
+        params: editParams,
         note: editNote.trim(),
       })
       setEditing(null)
@@ -326,6 +338,11 @@ export function StrategyManageDialog({
                   rows={4}
                 />
               </div>
+              <StrategyParamsEditor
+                value={createParams}
+                onChange={setCreateParams}
+                idPrefix="create"
+              />
               <Button type="submit" disabled={creating}>
                 {creating ? "创建中..." : "新建交易策略"}
               </Button>
@@ -521,6 +538,11 @@ export function StrategyManageDialog({
                 rows={6}
               />
             </div>
+            <StrategyParamsEditor
+              value={editParams}
+              onChange={setEditParams}
+              idPrefix="edit"
+            />
             <div className="grid gap-2">
               <Label htmlFor="edit-note">本次改动说明（可选）</Label>
               <Input

@@ -4,20 +4,24 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.strategies (
 	current_detail TEXT NOT NULL,
 	is_active BOOLEAN NOT NULL DEFAULT TRUE,
 	sort_order INTEGER NOT NULL DEFAULT 0,
+	params TEXT NOT NULL DEFAULT '{}',
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
 ALTER TABLE __SCHEMA__.strategies ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE __SCHEMA__.strategies ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE __SCHEMA__.strategies ADD COLUMN IF NOT EXISTS params TEXT NOT NULL DEFAULT '{}';
 UPDATE __SCHEMA__.strategies SET sort_order = id WHERE sort_order = 0;
 CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_revisions (
 	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	strategy_id INTEGER NOT NULL,
 	detail TEXT NOT NULL,
+	params TEXT NOT NULL DEFAULT '{}',
 	note TEXT NOT NULL DEFAULT '',
 	changed_at TEXT NOT NULL,
 	FOREIGN KEY (strategy_id) REFERENCES __SCHEMA__.strategies(id) ON DELETE CASCADE
 );
+ALTER TABLE __SCHEMA__.strategy_revisions ADD COLUMN IF NOT EXISTS params TEXT NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS idx_revisions_strategy ON __SCHEMA__.strategy_revisions (strategy_id, changed_at);
 CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_metrics (
 	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
