@@ -7,6 +7,7 @@ param exists solely for debugging and only when ``allow_pin_source`` is enabled.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -14,12 +15,16 @@ from fastapi.responses import JSONResponse
 
 from .catalog import MAX_LIMIT, READ_SPECS
 from .config import Settings, load_settings
+from .ingestion import run_fetch
 from .provider import ProviderError, UnsupportedDataset
 from .provider.base import DATASETS, ParamSpec, validate_params
 from .providers import registry
 from .store import read_dataset
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
+
+# Serializes collection runs so we never hammer upstream concurrently.
+_fetch_lock = asyncio.Lock()
 
 _DATE_PATTERN_HINT = "YYYY-MM-DD"
 
@@ -36,6 +41,9 @@ def _provider_error_status(exc: ProviderError) -> int:
     if exc.code == "unsupported_dataset":
         # The dataset exists but no source can serve it right now.
         return 503
+    if exc.code == "invalid_data":
+        # Upstream returned data that failed validation; nothing was written.
+        return 502
     if exc.code in ("out_of_range",):
         return 404
     if exc.code in ("rate_limited", "upstream_timeout", "upstream_error"):
@@ -199,20 +207,17 @@ async def fetch_dataset(name: str, request: Request) -> Any:
         return _error(_provider_error_status(exc), exc.code, exc.message)
 
     try:
-        result = registry.fetch(name, params, source=pinned)
+        async with _fetch_lock:
+            result = await asyncio.to_thread(
+                run_fetch, settings, name, params, source=pinned
+            )
     except UnsupportedDataset as exc:
         return _error(503, exc.code, exc.message)
     except ProviderError as exc:
         return _error(_provider_error_status(exc), exc.code, exc.message)
 
     # Response intentionally omits the provider name; only dataset data + meta.
-    return {
-        "dataset": result.dataset,
-        "rows": result.rows,
-        "count": len(result.rows),
-        "schema_version": result.schema_version,
-        "meta": result.meta,
-    }
+    return result
 
 
 def _fetch_param_specs(name: str) -> tuple[list[ParamSpec], JSONResponse | None]:

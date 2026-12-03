@@ -310,11 +310,14 @@ src/pages, src/components, src/api
   - 查询参数：`date`（精确日）/ `start` / `end`（区间，含端点）；`code`（单码）/ `codes`（逗号分隔多码）；`board`（securities 专用）/ `status`（limit_pool 专用）；`limit`（默认 200，最大 5000）/ `offset`（默认 0）
   - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；其余按 date、code 升序）
   - 日期参数须为合法 `YYYY-MM-DD`，否则 400
-- POST /datasets/{name}/fetch　［已实现］　触发采集，body 只含数据集参数（不含源名）
-  - 返回 `{dataset, rows, count, schema_version, meta}`，不含源名
+- POST /datasets/{name}/fetch　［已实现］　触发采集并写库，body 只含数据集参数（不含源名）
+  - 编排：串行执行（进程内锁，禁止并发压上游）→ 调用 Provider → 校验 → 幂等 upsert → 写 `fetch_runs`；返回 `{dataset, run_id, rows_written, schema_version, elapsed_ms, meta}`，不含源名
+  - 幂等：按各表主键 upsert（securities 按 code；其余按 date+code），重复触发不产生重复行，行内容与 `fetched_at` 更新
+  - 校验兜底：空结果、数值全零、条数相对同数据集同参数上一次 success 骤降（< 50%）判 `invalid`，只写运行记录、不写数据，接口返回 502 `invalid_data`
+  - 失败：上游/参数错误写 `failed` 运行记录并返回结构化错误；成功写 `success` 并记录 `rows_fetched`、原始响应截断（≤4000 字符）
   - 缺必选参数或未知参数返回 400；数据集无可用源返回 503
   - 调试钉源：仅当 `DATASOURCE_ALLOW_PIN_SOURCE=1` 时接受 body 里的 `source`（调试专用，正式读取路径不使用）；未开启时携带 `source` 返回 400
-- 错误体统一 `{error, code}`；未知数据集 404，参数非法 400，无可用源 503，上游失败 502
+- 错误体统一 `{error, code}`；未知数据集 404，参数非法 400，无可用源 503，上游失败/校验未通过 502
 
 ### 通用约定
 - 错误响应统一为 `{ "error": "...", "code": "..." }`

@@ -99,3 +99,74 @@ assert set(READ_SPECS) == set(DATASETS), "read catalog out of sync with DATASETS
 
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 5000
+
+
+@dataclass(frozen=True)
+class WriteSpec:
+    """How normalized rows are persisted for one dataset."""
+
+    table: str
+    columns: tuple[str, ...]
+    conflict_keys: tuple[str, ...]
+
+
+# Columns must match schema.sql column order minus fetched_at (set at write time).
+WRITE_SPECS: dict[str, WriteSpec] = {
+    "securities": WriteSpec(
+        table="securities",
+        columns=(
+            "code",
+            "name",
+            "board",
+            "list_date",
+            "is_st",
+            "schema_version",
+        ),
+        conflict_keys=("code",),
+    ),
+    "daily_bars": WriteSpec(
+        table="daily_bars",
+        columns=(
+            "date",
+            "code",
+            "open",
+            "high",
+            "low",
+            "close",
+            "pre_close",
+            "pct_chg",
+            "volume",
+            "amount",
+            "turnover",
+            "schema_version",
+        ),
+        conflict_keys=("date", "code"),
+    ),
+    "limit_pool": WriteSpec(
+        table="limit_pool",
+        columns=(
+            "date",
+            "code",
+            "status",
+            "limit_price",
+            "close",
+            "pct",
+            "consecutive_count",
+            "schema_version",
+        ),
+        conflict_keys=("date", "code"),
+    ),
+    "free_float": WriteSpec(
+        table="free_float",
+        columns=(
+            "date",
+            "code",
+            "free_float_shares",
+            "free_float_mktcap",
+            "schema_version",
+        ),
+        conflict_keys=("date", "code"),
+    ),
+}
+
+assert set(WRITE_SPECS) == set(DATASETS), "write specs out of sync with DATASETS"
