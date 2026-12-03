@@ -301,14 +301,20 @@ src/pages, src/components, src/api
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）
 - GET /api/export/notes.md ［已实现］　当前用户 schema 全部复盘，zip（每日一个 .md）
 
-### 数据源服务（datasource，独立端口 8090）［部分实现，/datasets 在 T-49 定稿］
+### 数据源服务（datasource，独立端口 8090）［已实现］
 对外按数据集命名，不暴露上游源名。以下为契约：
 - GET  /healthz　［已实现］　返回服务与数据库连通状态 `{status, database, schema}`
-- GET  /capabilities　［已实现］　诊断用：返回 `{sources, matrix}`，列出源与各数据集支持情况
-- GET  /datasets　［待实现］　可用数据集与能力摘要
-- GET  /datasets/{name}　［待实现］　读规范数据，参数按数据集定义
-- POST /datasets/{name}/fetch　［待实现］　触发采集，body 只含数据集参数
-- 错误体统一 `{error, code}`；未知数据集 404，参数非法 400
+- GET  /capabilities　［已实现］　诊断用：返回 `{sources, matrix}`，列出源与各数据集支持情况（诊断端点，非正式读取路径）
+- GET  /datasets　［已实现］　返回 `{datasets:[{name, supported, fetch_params, read_params}]}`，覆盖四个规范数据集与当前可采集/可读取参数
+- GET  /datasets/{name}　［已实现］　读规范数据
+  - 查询参数：`date`（精确日）/ `start` / `end`（区间，含端点）；`code`（单码）/ `codes`（逗号分隔多码）；`board`（securities 专用）/ `status`（limit_pool 专用）；`limit`（默认 200，最大 5000）/ `offset`（默认 0）
+  - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；其余按 date、code 升序）
+  - 日期参数须为合法 `YYYY-MM-DD`，否则 400
+- POST /datasets/{name}/fetch　［已实现］　触发采集，body 只含数据集参数（不含源名）
+  - 返回 `{dataset, rows, count, schema_version, meta}`，不含源名
+  - 缺必选参数或未知参数返回 400；数据集无可用源返回 503
+  - 调试钉源：仅当 `DATASOURCE_ALLOW_PIN_SOURCE=1` 时接受 body 里的 `source`（调试专用，正式读取路径不使用）；未开启时携带 `source` 返回 400
+- 错误体统一 `{error, code}`；未知数据集 404，参数非法 400，无可用源 503，上游失败 502
 
 ### 通用约定
 - 错误响应统一为 `{ "error": "...", "code": "..." }`

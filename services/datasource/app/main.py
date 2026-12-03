@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from . import db
+from .api_datasets import router as datasets_router
 from .config import load_settings
 from .providers import registry
 
@@ -18,6 +19,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Datasource Service", version="0.1.0", lifespan=lifespan)
+app.state.settings = settings
+app.include_router(datasets_router)
 
 
 @app.get("/healthz")
