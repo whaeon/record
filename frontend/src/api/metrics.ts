@@ -9,6 +9,11 @@ export type StrategyMetric = {
   limit_up_count: number
   failed_limit_count: number
   source?: string
+  provenance?: string
+  auto_total_picks?: number
+  auto_limit_up_count?: number
+  auto_failed_limit_count?: number
+  corrected_at?: string
   seal_rate: number
   break_rate: number
 }

@@ -357,6 +357,27 @@ func (s *Service) UpdateMetric(ctx context.Context, id int64, m *model.StrategyM
 		return nil, &MetricConflictError{Existing: dup}
 	}
 	m.ID = id
+	// A manual edit always makes the row manual. If it is being corrected from
+	// an auto row for the first time, snapshot the pre-correction auto values and
+	// timestamp so the original computation is preserved (never lost).
+	if current.Source == "auto" {
+		autoTotal := current.TotalPicks
+		autoLimit := current.LimitUpCount
+		autoFailed := current.FailedLimitCount
+		m.AutoTotalPicks = &autoTotal
+		m.AutoLimitUpCount = &autoLimit
+		m.AutoFailedLimitCount = &autoFailed
+		m.CorrectedAt = nowISO()
+		m.Source = "manual"
+	} else {
+		// Already manual (corrected before): keep the recorded original audit and
+		// the earlier correction time.
+		m.AutoTotalPicks = current.AutoTotalPicks
+		m.AutoLimitUpCount = current.AutoLimitUpCount
+		m.AutoFailedLimitCount = current.AutoFailedLimitCount
+		m.CorrectedAt = current.CorrectedAt
+		m.Source = "manual"
+	}
 	if err := s.metrics.Update(ctx, m); err != nil {
 		return nil, err
 	}

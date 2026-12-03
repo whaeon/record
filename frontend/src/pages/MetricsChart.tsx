@@ -274,6 +274,10 @@ function compactDateLabel(iso: string, peer: string): string {
 type ChartRow = {
   date: string
   source?: string
+  corrected_at?: string
+  auto_total_picks?: number
+  auto_limit_up_count?: number
+  auto_failed_limit_count?: number
   total_picks: number
   limit_up_count: number
   failed_limit_count: number
@@ -442,6 +446,10 @@ export default function MetricsChart() {
           .map((r) => ({
             date: r.date,
             source: r.source,
+            corrected_at: r.corrected_at,
+            auto_total_picks: r.auto_total_picks,
+            auto_limit_up_count: r.auto_limit_up_count,
+            auto_failed_limit_count: r.auto_failed_limit_count,
             total_picks: r.total_picks,
             limit_up_count: r.limit_up_count,
             failed_limit_count: r.failed_limit_count,
@@ -1157,7 +1165,13 @@ type TooltipItem = {
   name?: string
   value?: number | string
   color?: string
-  payload?: { source?: string }
+  payload?: {
+    source?: string
+    corrected_at?: string
+    auto_total_picks?: number
+    auto_limit_up_count?: number
+    auto_failed_limit_count?: number
+  }
 }
 
 function SingleTooltip({
@@ -1174,6 +1188,8 @@ function SingleTooltip({
   if (!active || !payload?.length) return null
   const item = payload[0]
   const source = item.payload?.source
+  const correctedAt = item.payload?.corrected_at
+  const autoTotal = item.payload?.auto_total_picks
   const key = String(item.dataKey ?? item.name ?? "")
   const cfg = chartConfig[key as keyof typeof chartConfig]
   const text = isRate ? `${Number(item.value).toFixed(1)}%` : String(item.value ?? "")
@@ -1189,6 +1205,13 @@ function SingleTooltip({
         <span>{cfg?.label ?? key}</span>
         <span className="ml-auto tabular-nums">{text}</span>
       </div>
+      {correctedAt ? (
+        <div className="mt-1 border-t pt-1 text-[10px] text-muted-foreground">
+          已人工修正
+          {typeof autoTotal === "number" ? `（原自动 total_picks=${autoTotal}）` : ""}
+          <span className="ml-1">· {correctedAt.replace("T", " ").slice(0, 16)}</span>
+        </div>
+      ) : null}
     </div>
   )
 }

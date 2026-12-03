@@ -56,17 +56,23 @@ type StrategyRevision struct {
 }
 
 type StrategyMetric struct {
-	ID               int64   `json:"id"`
-	Date             string  `json:"date"`
-	StrategyID       int64   `json:"strategy_id"`
-	StrategyName     string  `json:"strategy_name"`
-	TotalPicks       int     `json:"total_picks"`
-	LimitUpCount     int     `json:"limit_up_count"`
-	FailedLimitCount int     `json:"failed_limit_count"`
-	Source           string  `json:"source"`
-	Provenance       string  `json:"provenance,omitempty"`
-	SealRate         float64 `json:"seal_rate"`
-	BreakRate        float64 `json:"break_rate"`
+	ID               int64  `json:"id"`
+	Date             string `json:"date"`
+	StrategyID       int64  `json:"strategy_id"`
+	StrategyName     string `json:"strategy_name"`
+	TotalPicks       int    `json:"total_picks"`
+	LimitUpCount     int    `json:"limit_up_count"`
+	FailedLimitCount int    `json:"failed_limit_count"`
+	Source           string `json:"source"`
+	Provenance       string `json:"provenance,omitempty"`
+	// Correction audit: when an auto row is manually corrected these hold the
+	// pre-correction auto values and the correction time. Nil/empty otherwise.
+	AutoTotalPicks       *int    `json:"auto_total_picks,omitempty"`
+	AutoLimitUpCount     *int    `json:"auto_limit_up_count,omitempty"`
+	AutoFailedLimitCount *int    `json:"auto_failed_limit_count,omitempty"`
+	CorrectedAt          string  `json:"corrected_at,omitempty"`
+	SealRate             float64 `json:"seal_rate"`
+	BreakRate            float64 `json:"break_rate"`
 }
 
 // SelectionBar is one code's joined market row for a date, assembled from the

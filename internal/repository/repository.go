@@ -229,14 +229,29 @@ func NewMetricRepository(db *sql.DB) *MetricRepository {
 	return &MetricRepository{db: db}
 }
 
-const metricSelect = `SELECT m.id, m.date, m.strategy_id, s.name, m.total_picks, m.limit_up_count, m.failed_limit_count, m.source, COALESCE(m.provenance,'')
+const metricSelect = `SELECT m.id, m.date, m.strategy_id, s.name, m.total_picks, m.limit_up_count, m.failed_limit_count, m.source, COALESCE(m.provenance,''),
+	m.auto_total_picks, m.auto_limit_up_count, m.auto_failed_limit_count, COALESCE(m.corrected_at,'')
 	FROM strategy_metrics m JOIN strategies s ON s.id = m.strategy_id`
 
 func scanMetric(scanner interface {
 	Scan(dest ...any) error
 }) (model.StrategyMetric, error) {
 	var m model.StrategyMetric
-	err := scanner.Scan(&m.ID, &m.Date, &m.StrategyID, &m.StrategyName, &m.TotalPicks, &m.LimitUpCount, &m.FailedLimitCount, &m.Source, &m.Provenance)
+	var autoTotal, autoLimit, autoFailed sql.NullInt64
+	err := scanner.Scan(&m.ID, &m.Date, &m.StrategyID, &m.StrategyName, &m.TotalPicks, &m.LimitUpCount, &m.FailedLimitCount, &m.Source, &m.Provenance,
+		&autoTotal, &autoLimit, &autoFailed, &m.CorrectedAt)
+	if autoTotal.Valid {
+		v := int(autoTotal.Int64)
+		m.AutoTotalPicks = &v
+	}
+	if autoLimit.Valid {
+		v := int(autoLimit.Int64)
+		m.AutoLimitUpCount = &v
+	}
+	if autoFailed.Valid {
+		v := int(autoFailed.Int64)
+		m.AutoFailedLimitCount = &v
+	}
 	return m, err
 }
 
@@ -289,14 +304,27 @@ func (r *MetricRepository) GetByDateAndStrategy(ctx context.Context, date string
 func (r *MetricRepository) Update(ctx context.Context, m *model.StrategyMetric) error {
 	_, err := q(ctx, r.db).ExecContext(ctx,
 		`UPDATE strategy_metrics
-		 SET date = $1, strategy_id = $2, total_picks = $3, limit_up_count = $4, failed_limit_count = $5
-		 WHERE id = $6`,
-		m.Date, m.StrategyID, m.TotalPicks, m.LimitUpCount, m.FailedLimitCount, m.ID,
+		 SET date = $1, strategy_id = $2, total_picks = $3, limit_up_count = $4, failed_limit_count = $5,
+		     source = $6, provenance = $7,
+		     auto_total_picks = $8, auto_limit_up_count = $9, auto_failed_limit_count = $10,
+		     corrected_at = $11
+		 WHERE id = $12`,
+		m.Date, m.StrategyID, m.TotalPicks, m.LimitUpCount, m.FailedLimitCount,
+		m.Source, m.Provenance,
+		nullableInt(m.AutoTotalPicks), nullableInt(m.AutoLimitUpCount), nullableInt(m.AutoFailedLimitCount),
+		m.CorrectedAt, m.ID,
 	)
 	if err != nil {
 		return err
 	}
 	return r.fillName(ctx, m)
+}
+
+func nullableInt(v *int) sql.NullInt64 {
+	if v == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: int64(*v), Valid: true}
 }
 
 func (r *MetricRepository) List(ctx context.Context, from, to string, strategyID int64) ([]model.StrategyMetric, error) {

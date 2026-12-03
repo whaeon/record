@@ -147,12 +147,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - limit_up_count INTEGER NOT NULL DEFAULT 0
 - failed_limit_count INTEGER NOT NULL DEFAULT 0
 - source TEXT NOT NULL DEFAULT 'manual'　—— manual / auto，区分手动录入与自动计算
-- provenance TEXT NOT NULL DEFAULT ''　—— auto 行的来源留痕（JSON：`{strategy_id, strategy_updated, datasets:[{name, schema_version, rows}]}`）；manual 行留空
+- provenance TEXT NOT NULL DEFAULT ''　—— auto 行的来源留痕（JSON：`{strategy_id, strategy_updated, datasets:[{name, schema_version, rows}]}`）；manual 行保留其被修正前的最后一版 auto provenance
+- auto_total_picks / auto_limit_up_count / auto_failed_limit_count INTEGER　—— 人工修正留痕：首次由 auto 改为 manual 时快照修正前的三列自动值；未修正为 NULL
+- corrected_at TEXT NOT NULL DEFAULT ''　—— 人工修正时间（ISO8601）；未修正为空
 - UNIQUE(date, strategy_id)
 - 索引：idx_metrics_date_strategy (date, strategy_id)
 - 规则：只存 strategy_id，展示时 JOIN strategies 取当前名称；策略改名后历史指标显示新名称（已确认接受）
-- 规则：PUT 更新时若原 source 为 auto，更新后置为 manual
-- 规则：自动写入（source=auto）按 (date, strategy_id) 幂等；已存在的 manual 行不被覆盖，保留原值
+- 规则：PUT 更新时若原 source 为 auto，更新后置为 manual，并把修正前的三列自动值快照进 auto_* 列、写入 corrected_at，同时保留 auto 行的 provenance；对已是 manual 的行再次修正，保留首次记录的 auto_* 快照与 corrected_at，只更新当前值
+- 规则：自动写入（source=auto）按 (date, strategy_id) 幂等；已存在的 manual 行不被覆盖，保留原值（返回 kept_manual）
+- 规则：修正痕迹（原自动值 + 修正时间）通过 GET /api/metrics 返回并在图表 tooltip 展示，可追溯
 
 ### schedule_runs（定时调度执行记录）［已实现］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY

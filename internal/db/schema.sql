@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_metrics (
 );
 ALTER TABLE __SCHEMA__.strategy_metrics ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual';
 ALTER TABLE __SCHEMA__.strategy_metrics ADD COLUMN IF NOT EXISTS provenance TEXT NOT NULL DEFAULT '';
+ALTER TABLE __SCHEMA__.strategy_metrics ADD COLUMN IF NOT EXISTS auto_total_picks INTEGER;
+ALTER TABLE __SCHEMA__.strategy_metrics ADD COLUMN IF NOT EXISTS auto_limit_up_count INTEGER;
+ALTER TABLE __SCHEMA__.strategy_metrics ADD COLUMN IF NOT EXISTS auto_failed_limit_count INTEGER;
+ALTER TABLE __SCHEMA__.strategy_metrics ADD COLUMN IF NOT EXISTS corrected_at TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_metrics_date_strategy ON __SCHEMA__.strategy_metrics(date, strategy_id);
 CREATE TABLE IF NOT EXISTS __SCHEMA__.schedule_runs (
 	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
