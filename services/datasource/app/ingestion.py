@@ -24,9 +24,28 @@ from psycopg.rows import dict_row
 from .catalog import WRITE_SPECS, WriteSpec
 from .config import Settings
 from .db import connect
-from .provider import ProviderError
+from .provider import ProviderError, UnsupportedDataset
 from .provider.base import FetchResult
 from .providers import registry
+from .routing import AllSourcesFailed, SourceRouter
+
+_routers: dict[int, SourceRouter] = {}
+_routers_lock = __import__("threading").Lock()
+
+
+def get_router(settings: Settings) -> SourceRouter:
+    """Return a process-wide router keyed by settings identity.
+
+    Settings are immutable; keying on id keeps one breaker/rate-limiter per
+    configured service instance.
+    """
+    key = id(settings)
+    with _routers_lock:
+        router = _routers.get(key)
+        if router is None:
+            router = SourceRouter(registry, settings)
+            _routers[key] = router
+        return router
 
 # A run is invalid when its row count is below this fraction of the previous
 # successful run for the same dataset+params (guards against partial upstream).
@@ -84,21 +103,27 @@ def _finish_run(
     *,
     status: str,
     rows_fetched: int,
+    source: str = "",
+    attempts: list[dict] | None = None,
     error_code: str | None = None,
     error_detail: str | None = None,
     raw_payload: str | None = None,
 ) -> None:
+    attempts_json = json.dumps(attempts or [], ensure_ascii=False, default=str)
     with connect(settings) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 sql.SQL(
                     "UPDATE {}.fetch_runs SET finished_at=%s, status=%s, rows_fetched=%s, "
-                    "error_code=%s, error_detail=%s, raw_payload=%s WHERE id=%s"
+                    "source=%s, attempts=%s, error_code=%s, error_detail=%s, raw_payload=%s "
+                    "WHERE id=%s"
                 ).format(sql.Identifier(settings.datasource_schema)),
                 (
                     _now_iso(),
                     status,
                     rows_fetched,
+                    source,
+                    attempts_json,
                     error_code,
                     (error_detail or "")[:RAW_PAYLOAD_LIMIT] or None,
                     _summary(raw_payload) or None,
@@ -198,62 +223,141 @@ def run_fetch(
     *,
     source: str | None = None,
 ) -> dict[str, Any]:
-    """Execute one collection run. Returns a dataset-facing result summary.
+    """Execute one collection run with multi-source fallback.
 
-    Raises ``ProviderError`` on upstream/param failure after recording it; the
-    caller maps it to an HTTP error. Invalid data raises a ProviderError with
-    code ``invalid_data`` (mapped to 502 by the API).
+    Walks the ordered, breaker-filtered source chain. Each attempt is recorded;
+    the first source that produces valid data wins and is written. A failed or
+    invalid attempt trips that source's circuit and we try the next source.
+
+    Raises ``ProviderError`` (incl. ``all_sources_failed``) after recording it;
+    the caller maps it to an HTTP error. Invalid data that no source can beat
+    raises ``invalid_data`` (mapped to 502).
     """
     spec = WRITE_SPECS[dataset]
+    router = get_router(settings)
     run_id = _start_run(settings, dataset, params, source or "")
     started = time.monotonic()
+    attempts: list[dict[str, Any]] = []
 
-    try:
-        result: FetchResult = registry.fetch(dataset, params, source=source)
-    except ProviderError as exc:
-        _finish_run(
-            settings,
-            run_id,
-            status="failed",
-            rows_fetched=0,
-            error_code=exc.code,
-            error_detail=exc.message,
-            raw_payload=exc.raw,
-        )
-        raise
+    # A debug-pinned source bypasses routing and the breaker chain.
+    if source is not None:
+        chain = [registry.get(source)] if registry.get(source) else []
+        if not chain:
+            _finish_run(
+                settings, run_id, status="failed", rows_fetched=0,
+                error_code="unknown_source", error_detail=f"unknown source {source!r}",
+                attempts=attempts,
+            )
+            raise ProviderError(
+                "unknown_source", f"unknown source {source!r}", dataset=dataset, source=source
+            )
+    else:
+        all_ordered = router.ordered_sources(dataset)
+        if not all_ordered:
+            _finish_run(
+                settings, run_id, status="failed", rows_fetched=0,
+                error_code="unsupported_dataset",
+                error_detail=f"no source serves {dataset!r}", attempts=attempts,
+            )
+            raise UnsupportedDataset(dataset)
+        chain = router.candidates(dataset)
+        # Record circuit-open sources as skipped attempts for traceability.
+        open_names = {p.name for p in all_ordered} - {p.name for p in chain}
+        for name in sorted(open_names):
+            attempts.append({"source": name, "outcome": "skipped", "code": "circuit_open"})
+        if not chain:
+            _finish_run(
+                settings, run_id, status="failed", rows_fetched=0,
+                error_code="all_sources_failed",
+                error_detail="all sources are circuit-open (cooling down)",
+                attempts=attempts,
+            )
+            raise AllSourcesFailed(dataset, attempts)
 
     previous = _previous_success_count(settings, dataset, params)
-    valid, reason = validate_rows(dataset, result.rows, previous)
-    if not valid:
-        _finish_run(
-            settings,
-            run_id,
-            status="invalid",
-            rows_fetched=0,
-            error_code="invalid_data",
-            error_detail=reason,
-            raw_payload=result.raw,
-        )
-        raise ProviderError(
-            "invalid_data",
-            f"dataset {dataset!r} failed validation: {reason}",
-            dataset=dataset,
-        )
+    last_error: ProviderError | None = None
+    raw_chunks: list[str] = []
 
-    written = _upsert(settings, spec, result.rows)
-    elapsed_ms = int((time.monotonic() - started) * 1000)
+    for provider in chain:
+        if source is None:
+            router.rate_limiter.wait()
+        attempt_started = time.monotonic()
+        try:
+            result: FetchResult = provider.fetch(dataset, params)
+        except ProviderError as exc:
+            if source is None:
+                router.breaker.record_failure(provider.name)
+            attempts.append(
+                {
+                    "source": provider.name,
+                    "outcome": "failed",
+                    "code": exc.code,
+                    "elapsed_ms": int((time.monotonic() - attempt_started) * 1000),
+                }
+            )
+            if exc.raw:
+                raw_chunks.append(exc.raw)
+            last_error = exc
+            continue
+
+        valid, reason = validate_rows(dataset, result.rows, previous)
+        if not valid:
+            if source is None:
+                router.breaker.record_failure(provider.name)
+            attempts.append(
+                {
+                    "source": provider.name,
+                    "outcome": "invalid",
+                    "code": "invalid_data",
+                    "detail": reason,
+                    "elapsed_ms": int((time.monotonic() - attempt_started) * 1000),
+                }
+            )
+            if result.raw:
+                raw_chunks.append(result.raw)
+            last_error = ProviderError(
+                "invalid_data",
+                f"dataset {dataset!r} failed validation: {reason}",
+                dataset=dataset,
+                source=provider.name,
+            )
+            continue
+
+        # Valid: write and win.
+        if source is None:
+            router.breaker.record_success(provider.name)
+        written = _upsert(settings, spec, result.rows)
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        attempts.append(
+            {
+                "source": provider.name,
+                "outcome": "success",
+                "rows": len(result.rows),
+                "elapsed_ms": int((time.monotonic() - attempt_started) * 1000),
+            }
+        )
+        _finish_run(
+            settings, run_id, status="success", rows_fetched=written,
+            source=provider.name, attempts=attempts, raw_payload=result.raw,
+        )
+        return {
+            "dataset": dataset,
+            "run_id": run_id,
+            "rows_written": written,
+            "schema_version": result.schema_version,
+            "elapsed_ms": elapsed_ms,
+            "meta": {**result.meta, "attempts": attempts},
+        }
+
+    # Every candidate failed or was invalid.
+    final_code = "all_sources_failed" if source is None else (last_error.code if last_error else "upstream_error")
     _finish_run(
-        settings,
-        run_id,
-        status="success",
-        rows_fetched=written,
-        raw_payload=result.raw,
+        settings, run_id, status="failed", rows_fetched=0,
+        error_code=final_code,
+        error_detail=last_error.message if last_error else "all sources failed",
+        attempts=attempts,
+        raw_payload="\n".join(raw_chunks),
     )
-    return {
-        "dataset": dataset,
-        "run_id": run_id,
-        "rows_written": written,
-        "schema_version": result.schema_version,
-        "elapsed_ms": elapsed_ms,
-        "meta": result.meta,
-    }
+    if source is not None and last_error is not None:
+        raise last_error
+    raise AllSourcesFailed(dataset, attempts)

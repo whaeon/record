@@ -67,7 +67,10 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.fetch_runs (
 	error_code TEXT,
 	error_detail TEXT,
 	request_summary TEXT,
-	raw_payload TEXT
+	raw_payload TEXT,
+	attempts TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_fetch_runs_dataset_started ON __SCHEMA__.fetch_runs (dataset, started_at);
 CREATE INDEX IF NOT EXISTS idx_fetch_runs_status ON __SCHEMA__.fetch_runs (status);
+-- Idempotent column add for existing deployments.
+ALTER TABLE __SCHEMA__.fetch_runs ADD COLUMN IF NOT EXISTS attempts TEXT NOT NULL DEFAULT '';

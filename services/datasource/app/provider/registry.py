@@ -32,6 +32,9 @@ class ProviderRegistry:
     def names(self) -> list[str]:
         return sorted(self._providers)
 
+    def get(self, name: str) -> Provider | None:
+        return self._providers.get(name)
+
     def providers_for(self, dataset: str) -> list[Provider]:
         require_dataset(dataset)
         return [p for p in self._providers.values() if dataset in p.capabilities()]

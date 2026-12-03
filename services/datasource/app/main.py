@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from . import db
 from .api_datasets import router as datasets_router
 from .config import load_settings
+from .ingestion import get_router
 from .providers import registry
 
 settings = load_settings()
@@ -39,3 +40,23 @@ def capabilities() -> dict:
         "sources": registry.names(),
         "matrix": registry.capability_matrix(),
     }
+
+
+@app.get("/routing")
+def routing() -> dict:
+    """Diagnostics: source order per dataset and circuit-breaker state."""
+    router = get_router(settings)
+    order = {
+        name: [p.name for p in router.ordered_sources(name)] for name in registry_dataset_names()
+    }
+    return {
+        "order": order,
+        "breakers": router.breaker.snapshot(),
+        "min_interval_seconds": router.rate_limiter.min_interval,
+    }
+
+
+def registry_dataset_names() -> list[str]:
+    from .provider.base import DATASETS
+
+    return list(DATASETS)

@@ -220,6 +220,7 @@ src/pages, src/components, src/api
 - error_detail TEXT
 - request_summary TEXT
 - raw_payload TEXT　—— 原始响应（截断）
+- attempts TEXT NOT NULL DEFAULT ''　—— 回退链 JSON（每源 outcome/code/elapsed_ms，含 circuit_open 跳过记录）
 - 索引：idx_fetch_runs_dataset_started (dataset, started_at)、idx_fetch_runs_status (status)
 
 ### Provider 端口与能力矩阵［已实现］
@@ -264,6 +265,15 @@ src/pages, src/components, src/api
 - CSV（`csv_free_float`，兜底）：目录 `FREE_FLOAT_CSV_DIR`（默认 `data/free_float`）下 `*.csv`，列 `date,code,free_float_shares`；按 `start/end` 区间返回，`free_float_mktcap` 留空。
 - 口径：`free_float_shares` 为自由流通口径（东财 `FREELIQCI_SHARES`），严格小于普通流通/总股本，禁止用普通流通市值冒充。实测 600000 自由流通 12.44B vs 总股本 33.3B。
 - 限制：非交易日或超范围（无当日收盘）抛 `out_of_range`；行数低于健全下限（500）也判 `out_of_range`，避免写入残缺快照。上游异常统一结构化错误。样本：`docs/archive/datasets/free_float-2026-12-02.json`。
+
+**源优先级与稳定性（T-51）［已实现］**
+选源与回退是服务内部行为（`services/datasource/app/routing.py`），对外仍只按数据集。
+- 优先级：默认按 Provider 注册顺序；可用 `DATASOURCE_SOURCE_PRIORITY`（JSON，`{"dataset":["srcA","srcB"]}`）按数据集覆盖顺序，未列出的源追加在后。
+- 回退链：按优先级逐个尝试；某源失败（上游错误）或返回结果校验不通过即回退下一源；第一个产出有效数据的源胜出并写库。每个尝试的 outcome/code 记入 `fetch_runs.attempts` 与响应 `meta.attempts`。
+- 熔断：单源连续失败达 `DATASOURCE_BREAKER_THRESHOLD`（默认 3）后打开，冷却 `DATASOURCE_BREAKER_COOLDOWN_SECONDS`（默认 60s）内跳过；冷却结束进入半开，允许一次探测，失败立即重开、成功归零。冷却期内被跳过的源记 `circuit_open`。
+- 限速：相邻上游调用最小间隔 `DATASOURCE_MIN_INTERVAL_SECONDS`（默认 0.5s）；并发上限 `DATASOURCE_MAX_CONCURRENT`（默认 1）。钉源调试调用不经过限速/熔断。
+- 全失败：所有候选源均失败或全部熔断打开时，写 `failed` 运行记录（`error_code=all_sources_failed`），不写任何数据集行，接口返回 502。
+- 诊断：`GET /routing` 返回各数据集源顺序、熔断状态与限速间隔。
 
 ## API 契约
 
@@ -311,13 +321,14 @@ src/pages, src/components, src/api
   - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；其余按 date、code 升序）
   - 日期参数须为合法 `YYYY-MM-DD`，否则 400
 - POST /datasets/{name}/fetch　［已实现］　触发采集并写库，body 只含数据集参数（不含源名）
-  - 编排：串行执行（进程内锁，禁止并发压上游）→ 调用 Provider → 校验 → 幂等 upsert → 写 `fetch_runs`；返回 `{dataset, run_id, rows_written, schema_version, elapsed_ms, meta}`，不含源名
+  - 编排：串行执行（进程内锁，禁止并发压上游）→ 按源优先级与熔断状态选源回退 → 校验 → 幂等 upsert → 写 `fetch_runs`；返回 `{dataset, run_id, rows_written, schema_version, elapsed_ms, meta}`，不含源名
+  - 多源回退：按优先级逐个尝试源，失败或校验不通过则回退下一源；回退链（每个源的 outcome/code）记入 `fetch_runs.attempts`（JSON）与返回的 `meta.attempts`，可追溯最终使用的 `source`
   - 幂等：按各表主键 upsert（securities 按 code；其余按 date+code），重复触发不产生重复行，行内容与 `fetched_at` 更新
-  - 校验兜底：空结果、数值全零、条数相对同数据集同参数上一次 success 骤降（< 50%）判 `invalid`，只写运行记录、不写数据，接口返回 502 `invalid_data`
-  - 失败：上游/参数错误写 `failed` 运行记录并返回结构化错误；成功写 `success` 并记录 `rows_fetched`、原始响应截断（≤4000 字符）
+  - 校验兜底：空结果、数值全零、条数相对同数据集同参数上一次 success 骤降（< 50%）判 invalid，只写运行记录、不写数据；所有源均失败/无效时接口返回 502 `all_sources_failed`
+  - 失败：上游/参数错误写 `failed` 运行记录并返回结构化错误；成功写 `success` 并记录 `rows_fetched`、`source`、原始响应截断（≤4000 字符）
   - 缺必选参数或未知参数返回 400；数据集无可用源返回 503
-  - 调试钉源：仅当 `DATASOURCE_ALLOW_PIN_SOURCE=1` 时接受 body 里的 `source`（调试专用，正式读取路径不使用）；未开启时携带 `source` 返回 400
-- 错误体统一 `{error, code}`；未知数据集 404，参数非法 400，无可用源 503，上游失败/校验未通过 502
+  - 调试钉源：仅当 `DATASOURCE_ALLOW_PIN_SOURCE=1` 时接受 body 里的 `source`（调试专用，绕过回退与熔断，正式读取路径不使用）；未开启时携带 `source` 返回 400
+- 错误体统一 `{error, code}`；未知数据集 404，参数非法 400，无可用源 503，上游失败/校验未通过/全源失败 502
 
 ### 通用约定
 - 错误响应统一为 `{ "error": "...", "code": "..." }`

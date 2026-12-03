@@ -44,6 +44,9 @@ def _provider_error_status(exc: ProviderError) -> int:
     if exc.code == "invalid_data":
         # Upstream returned data that failed validation; nothing was written.
         return 502
+    if exc.code == "all_sources_failed":
+        # Every candidate source failed or was invalid; nothing was written.
+        return 502
     if exc.code in ("out_of_range",):
         return 404
     if exc.code in ("rate_limited", "upstream_timeout", "upstream_error"):
