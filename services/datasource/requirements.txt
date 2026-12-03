@@ -1,0 +1,7 @@
+# Datasource service runtime: CPython 3.14 (managed via uv), see .python-version
+# Install: uv venv --python 3.14 .venv && uv pip install --python .venv -r requirements.txt
+fastapi==0.165.0
+uvicorn==0.55.0
+pydantic==2.14.4
+psycopg[binary]==3.3.9
+akshare==1.20.73

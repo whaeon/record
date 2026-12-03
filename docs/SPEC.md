@@ -6,7 +6,13 @@
 > 接口标注：［已实现］当前生效 ｜［待实现］已定义、尚未落地
 
 ## 运行形态
-当前单用户、公网可部署。Docker Compose 三容器 Web 形态（db / api / web），浏览器访问 web。改数据必须登录；不开放注册。账号由启动环境变量写入：`INITIAL_USERNAME`（缺省 `admin`）+ `INITIAL_PASSWORD`（必填，空则 api 拒绝启动）。`DEFAULT_USER_ID` 仅用于首次建 schema 的用户 id（缺省 1），不再作为鉴权旁路。未来可选 Wails 打包为桌面应用（PAUSED）。
+当前单用户、公网可部署。Docker Compose 多容器 Web 形态：db / api / web 三容器承载主应用，另有独立的 datasource 数据源服务容器。浏览器访问 web。改数据必须登录；不开放注册。账号由启动环境变量写入：`INITIAL_USERNAME`（缺省 `admin`）+ `INITIAL_PASSWORD`（必填，空则 api 拒绝启动）。`DEFAULT_USER_ID` 仅用于首次建 schema 的用户 id（缺省 1），不再作为鉴权旁路。未来可选 Wails 打包为桌面应用（PAUSED）。
+
+### 数据源服务（datasource）［已确认］
+- 独立进程，Python + FastAPI，与 Go 主应用分离部署；缺省端口 `8090`。不并入主应用进程。
+- 连接同一 PostgreSQL，独占写入 `datasource` schema（全市场公共数据，不按用户分）；主应用只读该 schema。服务不可用不影响主应用查图与录入。
+- 对外契约按「数据集」命名（`securities` / `daily_bars` / `limit_pool` / `free_float` 等），不暴露上游源名。上游源差异封装在 Provider 适配层。
+- 详细架构约定见 QUEUE「数据源服务架构约定」；字段字典与上游映射见 `docs/DATASETS.md`。
 
 ## 技术栈登记
 
@@ -30,6 +36,16 @@
 - 图标：lucide-react
 - 桌面壳（PAUSED）：Wails v2
 
+### 活跃（数据源服务）
+- 运行环境：CPython 3.14（经 `uv` 管理，版本锁定在 `services/datasource/.python-version`）
+- 框架：FastAPI + uvicorn（`services/datasource`）
+- 数据访问：psycopg 3（参数化 SQL，禁止 ORM）
+- 行情数据源：akshare
+- 依赖锁定：`services/datasource/requirements.txt`（实时版本：fastapi 0.165.0 / uvicorn 0.55.0 / pydantic 2.14.4 / psycopg 3.3.9 / akshare 1.20.73）
+- 端口：环境变量 `DATASOURCE_PORT`；缺省 `8090`
+- schema：环境变量 `DATASOURCE_SCHEMA`；缺省 `datasource`
+- 健康检查：`GET /healthz` 返回服务与数据库连通状态
+
 ### 已弃用
 - SQLite（含 `modernc.org/sqlite`、`mattn/go-sqlite3`）
 - 项目根目录 `data.db` / `%APPDATA%\TradeReview\data.db` 作为主库
@@ -42,9 +58,11 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 1. 策略回顾：今日指标条 + 历史图表工作台；指标录入与策略 CRUD 为页内弹窗，无独立策略页、无每日明细表
 2. 复盘记录：按日期的 Markdown 编辑与预览，左侧记录列表
 3. 全局：三主题切换（跟随系统/黑夜/白天，默认跟随系统）；导航两项：策略回顾 / 复盘记录；未登录进入登录页，业务页不可用；导航提供退出
+4. 数据源服务：独立进程，负责全市场行情数据的采集、规范化与写库（`datasource` schema）；对外按数据集提供通用 API，源差异封装在 Provider 适配层
 
 ## 后端分层
-handler（路由与参数校验） / service（业务与计算） / repository（数据访问）
+- 主应用：handler（路由与参数校验） / service（业务与计算） / repository（数据访问）
+- 数据源服务：api（路由与参数校验） / provider（上游适配，按数据集归一化） / service（采集编排、校验、回退） / repository（`datasource` schema 参数化读写）
 
 ## 前端目录
 src/pages, src/components, src/api
@@ -143,6 +161,15 @@ src/pages, src/components, src/api
 - 自动化任务执行记录
 详见 QUEUE.md 想法池。
 
+### datasource schema（数据源服务，全局共享，非用户 schema）［待实现，字段细节见 T-44］
+独立于 `user_<id>`，由数据源服务独占写入，主应用只读。规范数据集按「数据集」命名，上游源差异不下沉到表结构。表清单与字段细节在 T-44 与 `docs/DATASETS.md` 定稿前为占位。
+- securities：证券基础（代码、名称、板块、上市日、是否 ST 等）
+- daily_bars：全市场日线（OHLC、昨收、涨跌幅、成交等）
+- limit_pool：涨停 / 炸板池（状态、涨停价、连板数等）
+- free_float：自由流通股本 / 市值
+- fetch_runs：采集运行记录（数据集、参数、来源、状态、错误、原始响应截断等）
+- 规则：所有表带 `schema_version` 与 `fetched_at`；时间用 TEXT（ISO8601）；字段语义与上游映射见 `docs/DATASETS.md`
+
 ## API 契约
 
 ### 策略
@@ -178,6 +205,14 @@ src/pages, src/components, src/api
 ### 导出
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）
 - GET /api/export/notes.md ［已实现］　当前用户 schema 全部复盘，zip（每日一个 .md）
+
+### 数据源服务（datasource，独立端口 8090）［待实现，路径在 T-49 定稿］
+对外按数据集命名，不暴露上游源名。以下为契约占位：
+- GET  /healthz　［已实现］　返回服务与数据库连通状态 `{status, database, schema}`
+- GET  /datasets　［待实现］　可用数据集与能力摘要
+- GET  /datasets/{name}　［待实现］　读规范数据，参数按数据集定义
+- POST /datasets/{name}/fetch　［待实现］　触发采集，body 只含数据集参数
+- 错误体统一 `{error, code}`；未知数据集 404，参数非法 400
 
 ### 通用约定
 - 错误响应统一为 `{ "error": "...", "code": "..." }`

@@ -57,5 +57,20 @@ services:
       timeout: 3s
       retries: 10
 
+  datasource:
+    build:
+      context: ./services/datasource
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://record:record@db:5432/record?sslmode=disable
+      DATASOURCE_PORT: "8090"
+      DATASOURCE_SCHEMA: datasource
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8090:8090"
+
 volumes:
   pgdata:

@@ -1,6 +1,6 @@
 # 交易复盘
 
-个人交易复盘系统（Windows 本地、单用户）。当前为手动录入版：策略回顾、每日指标、复盘记录。数据层 PostgreSQL 16，Docker Compose 编排 db / api / web。
+个人交易复盘系统（Windows 本地、单用户）。当前为手动录入版：策略回顾、每日指标、复盘记录。数据层 PostgreSQL 16，Docker Compose 编排 db / api / web，另有独立的 datasource 数据源服务（Python + akshare）。
 
 规格与约定：`AGENTS.md` 入口；`docs/SPEC.md` 技术栈与数据/API；`docs/WORKFLOW.md` 协作流程；`docs/QUEUE.md` 任务队列；`docs/CHANGELOG.md` 变更记录。
 
@@ -21,6 +21,7 @@ docker compose up --build -d
 |---|---|---|
 | web | 80 | 前端；`/api` 反代到 api:8080 |
 | api | 8080 | 后端 |
+| datasource | 8090 | 数据源服务（Python + akshare）；独占写 `datasource` schema |
 | db | 5432 | PostgreSQL 16，库/用户/密码均为 `record` |
 
 数据在 Docker volume `pgdata`，备份目录挂载 `./backups`。`DEFAULT_USER_ID` 仅用于首次建 schema（缺省 1），不再免登录。已有密码后重启忽略环境变量中的密码。
@@ -68,6 +69,25 @@ npm run dev
 ```
 
 前端开发服务器默认把 `/api` 转到 `http://localhost:8080`。
+
+## 数据源服务（datasource）
+
+独立进程，Python + FastAPI + akshare，独占写 PostgreSQL `datasource` schema，主应用只读该 schema。运行时为 CPython 3.14（经 `uv` 管理），依赖锁定在 `services/datasource/requirements.txt`。
+
+```bash
+cd services/datasource
+uv venv --python 3.14 .venv
+uv pip install --python .venv -r requirements.txt
+DATABASE_URL=postgres://record:record@127.0.0.1:5432/record?sslmode=disable ./run.sh
+```
+
+缺省监听 `:8090`，健康检查：
+
+```bash
+curl -sS http://127.0.0.1:8090/healthz
+```
+
+字段字典与上游映射见 `docs/DATASETS.md`（随 T-44 建立）。
 
 ## SQLite 迁移
 
