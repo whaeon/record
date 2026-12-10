@@ -19,12 +19,31 @@ export type ScheduleRun = {
   steps: ScheduleStep[]
   error: string
   retry_of?: number
+  round?: number
 }
 
 export type ScheduleConfig = {
   enabled: boolean
   time: string
+  deadline?: string
+  retry_interval_seconds?: number
   datasets: string[]
+}
+
+// ScheduleSession is one trading day's post-close collection progress across
+// retry rounds. status is pending / running / success / needs_attention.
+export type ScheduleSession = {
+  date: string
+  status: string
+  round: number
+  datasets: string[]
+  complete_datasets: string[]
+  incomplete_datasets: string[]
+  selection_done: boolean
+  next_retry_at: string
+  started_at: string
+  updated_at: string
+  finished_at: string
 }
 
 export async function getScheduleConfig(): Promise<ScheduleConfig> {
@@ -35,6 +54,14 @@ export async function getScheduleConfig(): Promise<ScheduleConfig> {
 export async function listScheduleRuns(limit = 50): Promise<ScheduleRun[]> {
   const res = await apiFetch(`/api/schedule/runs?limit=${limit}`)
   return parseJson<ScheduleRun[]>(res)
+}
+
+// getScheduleSession returns the day's collection session, or null when no
+// session exists yet (the backend returns a 200 with a null body).
+export async function getScheduleSession(date?: string): Promise<ScheduleSession | null> {
+  const qs = date ? `?date=${encodeURIComponent(date)}` : ""
+  const res = await apiFetch(`/api/schedule/session${qs}`)
+  return parseJson<ScheduleSession | null>(res)
 }
 
 export async function runSchedule(date: string): Promise<ScheduleRun> {

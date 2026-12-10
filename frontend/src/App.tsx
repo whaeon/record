@@ -3,6 +3,7 @@ import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
 import { CalendarClock, Database, History, LineChart, LogOut, Menu, NotebookPen, TableProperties } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { ConnectionBanner } from "@/components/connection-banner"
+import { DataStatusBar } from "@/components/data-status-bar"
 import { ExportMenu } from "@/components/export-menu"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Toaster } from "@/components/ui/sonner"
@@ -177,6 +178,7 @@ function App() {
           </Button>
         </header>
         <ConnectionBanner />
+        <DataStatusBar />
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-3 md:px-6 md:py-4">
           <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col">
             <Routes>

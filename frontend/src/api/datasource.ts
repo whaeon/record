@@ -11,10 +11,21 @@ export type Capabilities = {
   matrix: Record<string, CapabilityEntry[]>
 }
 
+export type RateLimitStatus = {
+  rate_limited: boolean
+  backing_off: boolean
+  consecutive_limits: number
+  last_limited_at: string | null
+  backoff_remaining_seconds: number
+  backoff_seconds: number
+}
+
 export type RoutingInfo = {
   order: Record<string, string[]>
   breakers: Record<string, { failures: number; open: boolean; half_open: boolean }>
   min_interval_seconds: number
+  jitter_seconds?: number
+  rate_limit?: RateLimitStatus
 }
 
 export type DatasetSummary = {
