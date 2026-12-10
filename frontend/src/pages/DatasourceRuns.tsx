@@ -19,7 +19,7 @@ import {
 } from "@/api/datasource"
 import { DatePicker } from "@/components/date-picker"
 import { daysAgoISO, todayISO } from "@/lib/date"
-import { datasetLabel } from "@/lib/datasets"
+import { datasetLabel, sourceLabel } from "@/lib/datasets"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/notify"
 import { ListSkeleton } from "@/components/skeletons"
@@ -78,7 +78,7 @@ function formatAttempts(run: FetchRun): string {
     const list = parsed.attempts ?? (Array.isArray(parsed) ? (parsed as unknown as Array<Record<string, unknown>>) : [])
     return list
       .map((a) => {
-        const src = String(a.source ?? "?")
+        const src = sourceLabel(String(a.source ?? "?"))
         const outcome = String(a.outcome ?? "?")
         const rows = a.rows != null ? ` ${a.rows}行` : ""
         const ms = a.elapsed_ms != null ? ` ${a.elapsed_ms}ms` : ""

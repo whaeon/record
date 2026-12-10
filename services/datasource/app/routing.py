@@ -29,6 +29,14 @@ from .config import Settings
 from .provider import Provider, ProviderError
 from .provider.registry import ProviderRegistry
 
+# Built-in per-dataset source order. ``daily_bars`` prefers the low-overhead
+# batch snapshots and keeps akshare (history-capable, heavier) as the final
+# fallback. Any dataset not listed falls back to registry registration order,
+# and ``DATASOURCE_SOURCE_PRIORITY`` still overrides these defaults.
+DEFAULT_PRIORITY: dict[str, list[str]] = {
+    "daily_bars": ["tencent_batch", "sina_batch", "akshare"],
+}
+
 
 @dataclass
 class BreakerState:
@@ -231,7 +239,8 @@ class SourceRouter:
     def ordered_sources(self, dataset: str) -> list[Provider]:
         available = self.registry.providers_for(dataset)
         by_name = {p.name: p for p in available}
-        order = self._priority_override.get(dataset)
+        # Env override wins; otherwise use the built-in per-dataset order.
+        order = self._priority_override.get(dataset) or DEFAULT_PRIORITY.get(dataset)
         if order:
             ordered = [by_name[n] for n in order if n in by_name]
             # Append any registered-but-unlisted sources after the override.

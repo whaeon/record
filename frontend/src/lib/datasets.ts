@@ -55,6 +55,20 @@ const FIELD_LABELS: Record<string, string> = {
   fetched_at: "最后更新时间",
 }
 
+// 数据源内部标识 -> 中文可读名。仅用于展示，未知源回退原始标识。
+const SOURCE_LABELS: Record<string, string> = {
+  akshare: "akshare",
+  tencent_batch: "腾讯批量",
+  sina_batch: "新浪批量",
+  eastmoney_ff: "东财 F10",
+  csv_free_float: "CSV 导入",
+}
+
+export function sourceLabel(source: string): string {
+  if (!source) return source
+  return SOURCE_LABELS[source] ?? source
+}
+
 export type FieldContext = "filter" | "table"
 
 // 字段中文名；date 按上下文区分（筛选器「查询日期」/ 表格「数据日期」）。

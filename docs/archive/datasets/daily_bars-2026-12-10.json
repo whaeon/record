@@ -1,0 +1,63 @@
+{
+  "source": "tencent_batch",
+  "endpoints": [
+    "GET https://qt.gtimg.cn/q=sh600000,sh688981,sz300750 (batch, ~20 codes/call)"
+  ],
+  "upstream_columns_index": {
+    "3": "current price (close after market)",
+    "4": "pre_close",
+    "5": "open",
+    "6": "volume (手 for SH/SZ/GEM, 股 for STAR 68xxxx)",
+    "30": "timestamp YYYYMMDDHHMMSS",
+    "32": "pct_chg",
+    "33": "high",
+    "34": "low",
+    "35": "price/volume/amount(yuan) composite",
+    "38": "turnover (%)"
+  },
+  "notes": "Captured after close (timestamp 20261210161451). STAR (68xxxx) reports volume already in shares; SH/SZ/GEM report 手 (x100). Sina batch (hq.sinajs.cn) could not be sampled from this environment (WAF 403); fields registered per official layout: name,open,pre_close,current,high,low,bid,ask,volume(shares),amount(yuan),...,date,time,status. schema_version shared by all daily_bars sources.",
+  "normalized_sample": [
+    {
+      "date": "2026-12-10",
+      "code": "600000",
+      "open": 10.34,
+      "high": 10.35,
+      "low": 10.19,
+      "close": 10.27,
+      "pre_close": 10.32,
+      "pct_chg": -0.48,
+      "volume": 56157000.0,
+      "amount": 577398790.0,
+      "turnover": 0.17,
+      "schema_version": 4
+    },
+    {
+      "date": "2026-12-10",
+      "code": "688981",
+      "open": 131.2,
+      "high": 134.88,
+      "low": 126.99,
+      "close": 127.0,
+      "pre_close": 130.5,
+      "pct_chg": -2.68,
+      "volume": 57499114.0,
+      "amount": 7493507260.0,
+      "turnover": 2.87,
+      "schema_version": 4
+    },
+    {
+      "date": "2026-12-10",
+      "code": "300750",
+      "open": 201.58,
+      "high": 204.98,
+      "low": 200.0,
+      "close": 202.12,
+      "pre_close": 199.58,
+      "pct_chg": 1.27,
+      "volume": 45255000.0,
+      "amount": 9173073112.0,
+      "turnover": 1.06,
+      "schema_version": 4
+    }
+  ]
+}

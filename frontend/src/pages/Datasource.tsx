@@ -22,7 +22,7 @@ import {
   type TestResult,
 } from "@/api/datasource"
 import { todayISO } from "@/lib/date"
-import { datasetLabel, datasetPurpose, fieldLabel } from "@/lib/datasets"
+import { datasetLabel, datasetPurpose, fieldLabel, sourceLabel } from "@/lib/datasets"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/notify"
 import { ListSkeleton } from "@/components/skeletons"
@@ -108,8 +108,8 @@ function CapabilityMatrix({
                 <th className="py-2 pr-4 font-medium">数据集</th>
                 <th className="py-2 pr-4 font-medium">能帮你做什么</th>
                 {caps.sources.map((s) => (
-                  <th key={s} className="py-2 px-3 font-medium">
-                    {s}
+                  <th key={s} className="py-2 px-3 font-medium" title={s}>
+                    {sourceLabel(s)}
                   </th>
                 ))}
                 <th className="py-2 pl-3 font-medium">优先级</th>
@@ -155,9 +155,9 @@ function CapabilityMatrix({
                       )
                     })}
                     <td className="py-2 pl-3 text-xs text-muted-foreground">
-                      {(routing?.order?.[ds] ?? entries.filter((e) => e.supported).map((e) => e.source)).join(
-                        " › "
-                      ) || "—"}
+                      {(routing?.order?.[ds] ?? entries.filter((e) => e.supported).map((e) => e.source))
+                        .map(sourceLabel)
+                        .join(" › ") || "—"}
                     </td>
                   </tr>
                 )
@@ -323,7 +323,9 @@ function RunRow({ run }: { run: FetchRun }) {
             {run.status}
           </span>
         </TableCell>
-        <TableCell className="text-muted-foreground">{run.source || "—"}</TableCell>
+        <TableCell className="text-muted-foreground">
+          {run.source ? sourceLabel(run.source) : "—"}
+        </TableCell>
         <TableCell className="tabular-nums">{run.rows_fetched}</TableCell>
         <TableCell className="text-xs text-muted-foreground">
           {run.error_code || "—"}

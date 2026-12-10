@@ -31,7 +31,9 @@ from .base import (
 
 # Per-dataset schema versions (tracked independently in docs/DATASETS.md).
 SECURITIES_SCHEMA_VERSION = 2
-DAILY_BARS_SCHEMA_VERSION = 3
+# Shared by every daily_bars source (akshare snapshot/history, tencent_batch,
+# sina_batch) so mixed-source days never write inconsistent versions.
+DAILY_BARS_SCHEMA_VERSION = 4
 LIMIT_POOL_SCHEMA_VERSION = 1
 SUSPENSION_SCHEMA_VERSION = 1
 CALL_TIMEOUT = 30.0
