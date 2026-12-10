@@ -19,6 +19,7 @@ import {
 } from "@/api/datasource"
 import { DatePicker } from "@/components/date-picker"
 import { daysAgoISO, todayISO } from "@/lib/date"
+import { datasetLabel } from "@/lib/datasets"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/notify"
 import { ListSkeleton } from "@/components/skeletons"
@@ -109,7 +110,7 @@ function RunRow({ run }: { run: FetchRun }) {
         <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
           {run.started_at?.replace("T", " ").slice(0, 19)}
         </TableCell>
-        <TableCell className="font-medium">{run.dataset}</TableCell>
+        <TableCell className="font-medium">{datasetLabel(run.dataset)}</TableCell>
         <TableCell>
           <span className={`inline-flex items-center gap-1.5 ${STATUS_STYLE[run.status] ?? ""}`}>
             <StatusIcon status={run.status} />
@@ -208,7 +209,7 @@ function RunsExplorer({ datasets }: { datasets: DatasetSummary[] }) {
               <option value="">全部数据集</option>
               {datasets.map((d) => (
                 <option key={d.name} value={d.name}>
-                  {d.name}
+                  {datasetLabel(d.name)}
                 </option>
               ))}
             </select>
@@ -356,7 +357,7 @@ function BackfillPanel({ datasets }: { datasets: DatasetSummary[] }) {
             >
               {fetchable.map((d) => (
                 <option key={d.name} value={d.name}>
-                  {d.name}
+                  {datasetLabel(d.name)}
                 </option>
               ))}
             </select>

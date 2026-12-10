@@ -8,6 +8,7 @@ import {
 } from "@/api/datasource"
 import { DatePicker } from "@/components/date-picker"
 import { todayISO } from "@/lib/date"
+import { datasetLabel, datasetShortLabel, fieldLabel } from "@/lib/datasets"
 import { toastApiError } from "@/lib/notify"
 import { ListSkeleton } from "@/components/skeletons"
 import { Button } from "@/components/ui/button"
@@ -113,14 +114,16 @@ function DataBrowser({ datasets }: { datasets: DatasetSummary[] }) {
             >
               {datasets.map((d) => (
                 <option key={d.name} value={d.name}>
-                  {d.name}
+                  {datasetLabel(d.name)}
                 </option>
               ))}
             </select>
           </div>
           {hasDate ? (
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">日期</label>
+              <label className="text-xs font-medium text-muted-foreground">
+                {fieldLabel("date", "filter")}
+              </label>
               <DatePicker value={date} onChange={setDate} mode="filter" compact />
             </div>
           ) : null}
@@ -170,6 +173,10 @@ function DataBrowser({ datasets }: { datasets: DatasetSummary[] }) {
           <ListSkeleton rows={8} />
         ) : result && columns.length > 0 ? (
           <>
+            <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              本结果来自：{datasetLabel(dataset)}
+              {hasDate && date ? ` ｜ 这是截至 ${date} 的数据` : ""}
+            </div>
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>
                 共 {total.toLocaleString()} 行，当前 {total === 0 ? 0 : offset + 1}–{pageEnd}
@@ -201,7 +208,7 @@ function DataBrowser({ datasets }: { datasets: DatasetSummary[] }) {
                   <TableRow>
                     {columns.map((col) => (
                       <TableHead key={col} className="whitespace-nowrap">
-                        {col}
+                        {fieldLabel(col, "table")}
                       </TableHead>
                     ))}
                   </TableRow>
@@ -223,7 +230,7 @@ function DataBrowser({ datasets }: { datasets: DatasetSummary[] }) {
         ) : (
           <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
             <Database className="size-4" />
-            该条件下暂无数据
+            {hasDate && date ? `截至 ${date} 暂无「${datasetShortLabel(dataset)}」数据` : "该条件下暂无数据"}
           </div>
         )}
       </CardContent>
