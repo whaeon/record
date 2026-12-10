@@ -307,9 +307,17 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 优先级：默认按 Provider 注册顺序；可用 `DATASOURCE_SOURCE_PRIORITY`（JSON，`{"dataset":["srcA","srcB"]}`）按数据集覆盖顺序，未列出的源追加在后。
 - 回退链：按优先级逐个尝试；某源失败（上游错误）或返回结果校验不通过即回退下一源；第一个产出有效数据的源胜出并写库。每个尝试的 outcome/code 记入 `fetch_runs.attempts` 与响应 `meta.attempts`。
 - 熔断：单源连续失败达 `DATASOURCE_BREAKER_THRESHOLD`（默认 3）后打开，冷却 `DATASOURCE_BREAKER_COOLDOWN_SECONDS`（默认 60s）内跳过；冷却结束进入半开，允许一次探测，失败立即重开、成功归零。冷却期内被跳过的源记 `circuit_open`。
-- 限速：相邻上游调用最小间隔 `DATASOURCE_MIN_INTERVAL_SECONDS`（默认 0.5s）；并发上限 `DATASOURCE_MAX_CONCURRENT`（默认 1）。钉源调试调用不经过限速/熔断。
+- 限速：相邻上游调用最小间隔 `DATASOURCE_MIN_INTERVAL_SECONDS`（默认 1.0s）；并发上限 `DATASOURCE_MAX_CONCURRENT`（默认 1）。钉源调试调用不经过限速/熔断。
 - 全失败：所有候选源均失败或全部熔断打开时，写 `failed` 运行记录（`error_code=all_sources_failed`），不写任何数据集行，接口返回 502。
-- 诊断：`GET /routing` 返回各数据集源顺序、熔断状态与限速间隔。
+- 诊断：`GET /routing` 返回各数据集源顺序、熔断状态、限速间隔与抖动、限流/退避状态（见下）。
+
+**采集限频与全市场日线增量采集（T-58）［已实现］**
+- 逐支请求节流：走逐支接口（历史区间/补齐）时，相邻请求之间强制最小间隔 `DATASOURCE_MIN_INTERVAL_SECONDS`（默认 1.0s）并叠加随机抖动 `DATASOURCE_JITTER_SECONDS`（默认 0.5s）。默认值保证全市场一轮不触发常见上游限流（明显大于旧 0.5s 量级）。整次 fetch 之间的限速（`RateLimiter.wait`）与逐支请求之间的限速（`AkshareProvider._throttle`）分别生效。
+- 整市场快照优先：当日（`date` 为今天且为工作日）的全市场 `daily_bars` 采集优先走 akshare 全市场快照 `stock_zh_a_spot_em`，一次请求覆盖全市场，避免逐支请求；快照缺字段（停牌无最新价等）的行丢弃，缺失代码再走逐支补齐。历史区间或无快照时走逐支接口。运行记录 `meta.path` 标明 `snapshot` / `per_code`。
+- 增量采集：单日 `daily_bars` 采集只请求该日尚无数据的代码（按 `date+code` 判断存在性，`_incremental_daily_bars_params`）。已齐的代码跳过；当日全齐时短路返回 `rows_written=0`、`meta.skipped=all_present`，不产生上游请求。重复调用廉价。显式 `codes` 列表与区间采集不做增量收窄。
+- 限流识别与退避：捕获上游 `rate_limited` 时本轮立即停止（不硬顶、不重试限流调用），本轮已采集的行照常 upsert 保留（`ProviderError.partial_rows`），进入指数退避 `DATASOURCE_RATE_LIMIT_BACKOFF_BASE_SECONDS`（默认 30s）× 2^(n-1)，上限 `DATASOURCE_RATE_LIMIT_BACKOFF_MAX_SECONDS`（默认 600s）。下一轮从剩余代码继续补。`fetch_runs` 记 `status=failed`、`error_code=rate_limited`、已写行数与退避信息。
+- 限流状态可查询：`GET /routing` 新增 `rate_limit` 字段：`{rate_limited, backing_off, consecutive_limits, last_limited_at, backoff_remaining_seconds, backoff_seconds}`，并新增 `jitter_seconds`。主应用 `GET /api/datasource/routing` 透传该结构，供前端消费。
+- 幂等与运行记录保持现状：仍按 `date+code` upsert，仍写 `fetch_runs`；`attempts` 记录所用路径（`snapshot`/`per_code`/`incremental`）、限流与退避信息。
 
 ## API 契约
 

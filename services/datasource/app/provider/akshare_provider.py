@@ -15,7 +15,11 @@ Source strategy inside akshare (endpoint-level, not a Provider concern):
 from __future__ import annotations
 
 import math
+import random
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from datetime import date as _date
 from typing import Any, Callable
 
 from .base import (
@@ -27,14 +31,20 @@ from .base import (
 
 # Per-dataset schema versions (tracked independently in docs/DATASETS.md).
 SECURITIES_SCHEMA_VERSION = 2
-DAILY_BARS_SCHEMA_VERSION = 2
+DAILY_BARS_SCHEMA_VERSION = 3
 LIMIT_POOL_SCHEMA_VERSION = 1
 CALL_TIMEOUT = 30.0
+
+# When most of the market is missing for the current day, one whole-market
+# snapshot request beats hundreds of per-code calls. Below this many missing
+# codes we top up per code (throttled) so a repeat run only touches the gaps.
+SNAPSHOT_MIN_CODES = 500
 
 
 def _run_with_timeout(fn: Callable[[], Any], timeout: float = CALL_TIMEOUT) -> Any:
     """Run a blocking akshare call with a hard timeout (akshare does not expose
-    its own timeout cleanly). Retries once on any failure."""
+    its own timeout cleanly). Retries once on transient failures, but never
+    retries a rate-limited call (retrying only extends the ban)."""
     last_exc: Exception | None = None
     for attempt in range(2):
         with ThreadPoolExecutor(max_workers=1) as executor:
@@ -47,6 +57,8 @@ def _run_with_timeout(fn: Callable[[], Any], timeout: float = CALL_TIMEOUT) -> A
                 )
             except Exception as exc:  # noqa: BLE001 - normalize all upstream errors
                 last_exc = exc
+                if _classify_exception(exc).code == "rate_limited":
+                    raise _classify_exception(exc)
         if attempt == 0:
             continue
     raise last_exc if last_exc is not None else ProviderError("upstream_error", "unknown")
@@ -148,6 +160,41 @@ def _to_int(value: Any) -> int | None:
 class AkshareProvider:
     name = "akshare"
 
+    def __init__(
+        self,
+        min_interval: float | None = None,
+        jitter: float | None = None,
+    ) -> None:
+        # Per-code throttle (between adjacent per-symbol upstream requests).
+        # Defaults are read from settings so env config applies; tests can pass
+        # explicit values.
+        if min_interval is None or jitter is None:
+            from ..config import load_settings
+
+            settings = load_settings()
+            if min_interval is None:
+                min_interval = settings.upstream_min_interval_seconds
+            if jitter is None:
+                jitter = settings.upstream_jitter_seconds
+        self.min_interval = max(0.0, min_interval)
+        self.jitter = max(0.0, jitter)
+        self._throttle_lock = threading.Lock()
+        self._last_call = 0.0
+
+    def _throttle(self) -> None:
+        """Enforce a minimum (jittered) interval between per-code requests."""
+        if self.min_interval <= 0 and self.jitter <= 0:
+            return
+        with self._throttle_lock:
+            interval = self.min_interval
+            if self.jitter > 0:
+                interval += random.uniform(0.0, self.jitter)
+            elapsed = time.monotonic() - self._last_call
+            remaining = interval - elapsed
+            if remaining > 0:
+                time.sleep(remaining)
+            self._last_call = time.monotonic()
+
     def capabilities(self) -> dict[str, list[ParamSpec]]:
         return {
             "securities": [
@@ -240,23 +287,51 @@ class AkshareProvider:
         if not start or not end:
             raise ProviderError("invalid_params", "invalid date format", dataset="daily_bars")
 
-        codes = params.get("codes")
+        raw_codes = params.get("codes")
+        requested_codes: list[str] | None = None
+        if raw_codes is not None:
+            requested_codes = [normalize_code(c) for c in raw_codes if normalize_code(c)]
+
+        # Snapshot-first: for the current trading day one whole-market snapshot
+        # request covers every code, so we never fan out per-code on the common
+        # path. Per-code history is the fallback for historical ranges and for
+        # topping up a small set of codes the snapshot could not serve.
+        single_day = start == end
+        today = _date.today().isoformat()
+        few_missing = requested_codes is not None and len(requested_codes) < SNAPSHOT_MIN_CODES
+        if single_day and start == today and _date.today().weekday() < 5 and not few_missing:
+            try:
+                return self._fetch_daily_bars_snapshot(start, requested_codes)
+            except ProviderError as exc:
+                if exc.code == "rate_limited":
+                    raise
+                # Snapshot missing/incomplete -> fall through to per-code top-up.
+
+        codes = requested_codes
         if codes is None:
             securities = self._fetch_securities()
             codes = [row["code"] for row in securities.rows]
-        else:
-            codes = [normalize_code(c) for c in codes if normalize_code(c)]
 
         rows: list[dict[str, Any]] = []
         raw_parts: list[str] = []
         errors: list[str] = []
         for code in codes:
+            self._throttle()
             try:
                 series = self._history_for(code, start, end)
             except Exception as exc:  # noqa: BLE001
                 err = _classify_exception(exc)
                 if err.code == "rate_limited":
-                    raise err
+                    # Abort the round but keep rows already collected so the
+                    # orchestrator can persist them and back off.
+                    raise ProviderError(
+                        "rate_limited",
+                        err.message,
+                        dataset="daily_bars",
+                        source=self.name,
+                        raw="\n".join(raw_parts),
+                        partial_rows=rows,
+                    )
                 errors.append(f"{code}: {err.code} {err.message}")
                 continue
             if not series:
@@ -278,7 +353,90 @@ class AkshareProvider:
             rows=rows,
             raw="\n".join(raw_parts),
             schema_version=DAILY_BARS_SCHEMA_VERSION,
-            meta={"codes_requested": len(codes), "partial_errors": errors[:50]},
+            meta={
+                "path": "per_code",
+                "codes_requested": len(codes),
+                "partial_errors": errors[:50],
+            },
+        )
+
+    def _fetch_daily_bars_snapshot(
+        self, date: str, requested_codes: list[str] | None
+    ) -> FetchResult:
+        """Whole-market snapshot for the current trading day.
+
+        ``stock_zh_a_spot_em`` returns open/high/low/latest/prev-close/pct/
+        volume/amount/turnover for every A-share in one request, so it satisfies
+        the daily_bars field set without per-code calls. Rows missing any
+        required numeric field (e.g. suspended names with no latest price) are
+        dropped; the caller tops them up per code if needed.
+        """
+        import akshare as ak
+
+        try:
+            df = _run_with_timeout(ak.stock_zh_a_spot_em)
+        except Exception as exc:  # noqa: BLE001
+            # Normalize upstream failures (incl. push2 rate limits) so the
+            # orchestrator trips backoff instead of surfacing a raw 500.
+            raise _classify_exception(exc)
+        if df is None or getattr(df, "empty", True):
+            raise ProviderError(
+                "upstream_error",
+                "spot snapshot returned no rows",
+                dataset="daily_bars",
+                source=self.name,
+            )
+        wanted = set(requested_codes) if requested_codes is not None else None
+        rows: list[dict[str, Any]] = []
+        for _, r in df.iterrows():
+            code = normalize_code(r.get("代码"))
+            if not code:
+                continue
+            if wanted is not None and code not in wanted:
+                continue
+            open_ = _to_float(r.get("今开"))
+            high = _to_float(r.get("最高"))
+            low = _to_float(r.get("最低"))
+            close = _to_float(r.get("最新价"))
+            pre_close = _to_float(r.get("昨收"))
+            pct = _to_float(r.get("涨跌幅"))
+            volume_lots = _to_float(r.get("成交量"))
+            amount = _to_float(r.get("成交额"))
+            # daily_bars requires these NOT NULL; skip suspended/incomplete rows.
+            if None in (open_, high, low, close, pre_close, pct, volume_lots, amount):
+                continue
+            rows.append(
+                {
+                    "date": date,
+                    "code": code,
+                    "open": open_,
+                    "high": high,
+                    "low": low,
+                    "close": close,
+                    "pre_close": pre_close,
+                    "pct_chg": pct,
+                    "volume": volume_lots * 100,  # 手 -> 股
+                    "amount": amount,
+                    "turnover": _to_float(r.get("换手率")),
+                    "schema_version": DAILY_BARS_SCHEMA_VERSION,
+                }
+            )
+        if not rows:
+            raise OutOfRange(
+                "daily_bars",
+                source=self.name,
+                detail=f"snapshot has no complete rows for {date}",
+            )
+        return FetchResult(
+            dataset="daily_bars",
+            source=self.name,
+            rows=rows,
+            raw=f"snapshot: date={date} rows={len(rows)}",
+            schema_version=DAILY_BARS_SCHEMA_VERSION,
+            meta={
+                "path": "snapshot",
+                "codes_requested": len(requested_codes) if requested_codes is not None else len(rows),
+            },
         )
 
     def _history_for(self, code: str, start: str, end: str) -> list[dict[str, Any]]:

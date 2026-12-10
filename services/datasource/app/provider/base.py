@@ -24,6 +24,7 @@ class ProviderError(Exception):
         dataset: str | None = None,
         source: str | None = None,
         raw: str | None = None,
+        partial_rows: list[dict[str, Any]] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
@@ -31,6 +32,10 @@ class ProviderError(Exception):
         self.dataset = dataset
         self.source = source
         self.raw = raw
+        # Rows collected before the failure (e.g. a rate limit mid per-code
+        # loop). The orchestrator persists these so a partial round is not lost;
+        # the next round continues from the remaining codes.
+        self.partial_rows = partial_rows or []
 
     def to_dict(self) -> dict[str, Any]:
         return {

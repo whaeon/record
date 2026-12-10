@@ -19,9 +19,11 @@ Rules:
 from __future__ import annotations
 
 import json
+import random
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from .config import Settings
 from .provider import Provider, ProviderError
@@ -98,22 +100,97 @@ class CircuitBreaker:
 
 
 class RateLimiter:
-    """Ensures a minimum interval between successive upstream calls."""
+    """Ensures a minimum interval (plus random jitter) between adjacent
+    upstream calls. ``min_interval`` alone only throttles between whole fetch
+    runs; the per-call ``wait()`` here throttles between individual requests
+    inside a run (e.g. per-code daily-bar pulls)."""
 
-    def __init__(self, min_interval: float) -> None:
+    def __init__(self, min_interval: float, jitter: float = 0.0) -> None:
         self.min_interval = max(0.0, min_interval)
+        self.jitter = max(0.0, jitter)
         self._last = 0.0
         self._lock = threading.Lock()
 
+    def _next_interval(self) -> float:
+        if self.jitter <= 0:
+            return self.min_interval
+        return self.min_interval + random.uniform(0.0, self.jitter)
+
     def wait(self) -> None:
-        if self.min_interval <= 0:
+        if self.min_interval <= 0 and self.jitter <= 0:
             return
         with self._lock:
+            interval = self._next_interval()
             elapsed = time.monotonic() - self._last
-            remaining = self.min_interval - elapsed
+            remaining = interval - elapsed
             if remaining > 0:
                 time.sleep(remaining)
             self._last = time.monotonic()
+
+
+class RateLimitGuard:
+    """Tracks upstream rate-limit backoff state across runs.
+
+    When a provider raises ``rate_limited`` the orchestrator calls
+    :meth:`trip`; the current round aborts (no hard retry) and subsequent
+    rounds are deferred until the exponential backoff window elapses. State is
+    exposed via :meth:`snapshot` for the ``/routing`` diagnostics endpoint.
+    """
+
+    def __init__(self, base_seconds: float, max_seconds: float) -> None:
+        self.base_seconds = max(0.0, base_seconds)
+        self.max_seconds = max(0.0, max_seconds)
+        self._lock = threading.Lock()
+        self._consecutive = 0
+        self._last_limited_at: float | None = None  # monotonic
+        self._last_limited_wall: str | None = None  # ISO8601 for display
+        self._backoff_until: float | None = None  # monotonic
+
+    def _backoff_seconds(self) -> float:
+        if self._consecutive <= 0:
+            return 0.0
+        window = self.base_seconds * (2 ** (self._consecutive - 1))
+        return min(window, self.max_seconds) if self.max_seconds > 0 else window
+
+    def trip(self) -> None:
+        """Record an upstream rate-limit and enter/refresh backoff."""
+        now = time.monotonic()
+        with self._lock:
+            self._consecutive += 1
+            self._last_limited_at = now
+            self._last_limited_wall = datetime.now(timezone.utc).isoformat()
+            self._backoff_until = now + self._backoff_seconds()
+
+    def record_success(self) -> None:
+        """A clean round clears the backoff window."""
+        with self._lock:
+            self._consecutive = 0
+            self._backoff_until = None
+
+    def remaining_seconds(self) -> float:
+        with self._lock:
+            if self._backoff_until is None:
+                return 0.0
+            return max(0.0, self._backoff_until - time.monotonic())
+
+    def is_backing_off(self) -> bool:
+        return self.remaining_seconds() > 0
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            remaining = (
+                max(0.0, self._backoff_until - time.monotonic())
+                if self._backoff_until is not None
+                else 0.0
+            )
+            return {
+                "rate_limited": remaining > 0,
+                "backing_off": remaining > 0,
+                "consecutive_limits": self._consecutive,
+                "last_limited_at": self._last_limited_wall,
+                "backoff_remaining_seconds": round(remaining, 3),
+                "backoff_seconds": round(self._backoff_seconds(), 3),
+            }
 
 
 def _load_priority_override(raw: str) -> dict[str, list[str]]:
@@ -139,7 +216,14 @@ class SourceRouter:
         self.breaker = CircuitBreaker(
             settings.breaker_failure_threshold, settings.breaker_cooldown_seconds
         )
-        self.rate_limiter = RateLimiter(settings.upstream_min_interval_seconds)
+        self.rate_limiter = RateLimiter(
+            settings.upstream_min_interval_seconds,
+            getattr(settings, "upstream_jitter_seconds", 0.0),
+        )
+        self.rate_limit_guard = RateLimitGuard(
+            getattr(settings, "rate_limit_backoff_base_seconds", 30.0),
+            getattr(settings, "rate_limit_backoff_max_seconds", 600.0),
+        )
         self._priority_override = _load_priority_override(
             settings.source_priority_override
         )

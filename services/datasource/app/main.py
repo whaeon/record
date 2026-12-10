@@ -44,7 +44,8 @@ def capabilities() -> dict:
 
 @app.get("/routing")
 def routing() -> dict:
-    """Diagnostics: source order per dataset and circuit-breaker state."""
+    """Diagnostics: source order per dataset, circuit-breaker state, throttle
+    parameters and the current upstream rate-limit / backoff status."""
     router = get_router(settings)
     order = {
         name: [p.name for p in router.ordered_sources(name)] for name in registry_dataset_names()
@@ -53,6 +54,8 @@ def routing() -> dict:
         "order": order,
         "breakers": router.breaker.snapshot(),
         "min_interval_seconds": router.rate_limiter.min_interval,
+        "jitter_seconds": router.rate_limiter.jitter,
+        "rate_limit": router.rate_limit_guard.snapshot(),
     }
 
 

@@ -132,6 +132,57 @@ def _finish_run(
             )
 
 
+def _all_security_codes(settings: Settings) -> list[str]:
+    with connect(settings) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("SELECT code FROM {}.securities ORDER BY code").format(
+                    sql.Identifier(settings.datasource_schema)
+                )
+            )
+            return [str(r[0]) for r in cur.fetchall()]
+
+
+def _daily_bar_codes_present(settings: Settings, date: str) -> set[str]:
+    with connect(settings) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("SELECT code FROM {}.daily_bars WHERE date=%s").format(
+                    sql.Identifier(settings.datasource_schema)
+                ),
+                (date,),
+            )
+            return {str(r[0]) for r in cur.fetchall()}
+
+
+def _incremental_daily_bars_params(
+    settings: Settings, params: dict[str, Any]
+) -> tuple[dict[str, Any], bool]:
+    """Restrict a single-day daily_bars fetch to codes still missing for that
+    date. Returns (params, all_present). ``all_present`` short-circuits the run
+    when every security already has a bar for the day (repeat calls are cheap).
+
+    Only applies to single-day fetches without an explicit ``codes`` list; range
+    fetches and explicit code lists are left untouched.
+    """
+    date = params.get("date")
+    start = params.get("start") or date
+    end = params.get("end") or date
+    if not date or start != end or params.get("codes") is not None:
+        return params, False
+    all_codes = _all_security_codes(settings)
+    if not all_codes:
+        # No securities snapshot yet; let the provider fetch the full market.
+        return params, False
+    present = _daily_bar_codes_present(settings, str(date))
+    missing = [c for c in all_codes if c not in present]
+    if not missing:
+        return params, True
+    new_params = dict(params)
+    new_params["codes"] = missing
+    return new_params, False
+
+
 def _previous_success_count(
     settings: Settings, dataset: str, params: dict[str, Any]
 ) -> int | None:
@@ -235,9 +286,43 @@ def run_fetch(
     """
     spec = WRITE_SPECS[dataset]
     router = get_router(settings)
+    # Incremental daily_bars: only request codes still missing for the day.
+    # Pinned-source debug runs and explicit code lists skip this. ``run_params``
+    # stays stable for the run record / sharp-drop comparison; ``fetch_params``
+    # carries the restricted code list to the provider.
+    fetch_params = params
+    incremental = False
+    if dataset == "daily_bars" and source is None:
+        fetch_params, all_present = _incremental_daily_bars_params(settings, params)
+        incremental = fetch_params is not params
+        if all_present:
+            run_id = _start_run(settings, dataset, params, "")
+            _finish_run(
+                settings, run_id, status="success", rows_fetched=0,
+                attempts=[{"source": "incremental", "outcome": "skipped", "code": "all_present"}],
+                raw_payload="all codes already present for the day",
+            )
+            return {
+                "dataset": dataset,
+                "run_id": run_id,
+                "rows_written": 0,
+                "schema_version": 0,
+                "elapsed_ms": 0,
+                "meta": {"path": "incremental", "skipped": "all_present", "attempts": []},
+            }
+
     run_id = _start_run(settings, dataset, params, source or "")
     started = time.monotonic()
     attempts: list[dict[str, Any]] = []
+    if incremental:
+        attempts.append(
+            {
+                "source": "incremental",
+                "outcome": "restricted",
+                "code": "missing_codes",
+                "detail": f"{len(fetch_params.get('codes', []))} codes missing for {params.get('date')}",
+            }
+        )
 
     # A debug-pinned source bypasses routing and the breaker chain.
     if source is not None:
@@ -283,8 +368,42 @@ def run_fetch(
             router.rate_limiter.wait()
         attempt_started = time.monotonic()
         try:
-            result: FetchResult = provider.fetch(dataset, params)
+            result: FetchResult = provider.fetch(dataset, fetch_params)
         except ProviderError as exc:
+            # Rate limited: persist rows collected before the limit, trip the
+            # backoff guard, abort the round (no hard retry). The next round
+            # continues from the remaining codes.
+            if exc.code == "rate_limited":
+                if source is None:
+                    router.rate_limit_guard.trip()
+                partial = getattr(exc, "partial_rows", None) or []
+                written = _upsert(settings, spec, partial) if partial else 0
+                attempts.append(
+                    {
+                        "source": provider.name,
+                        "outcome": "rate_limited",
+                        "code": exc.code,
+                        "rows": written,
+                        "elapsed_ms": int((time.monotonic() - attempt_started) * 1000),
+                    }
+                )
+                backoff = router.rate_limit_guard.remaining_seconds()
+                _finish_run(
+                    settings, run_id, status="failed", rows_fetched=written,
+                    source=provider.name, attempts=attempts,
+                    error_code="rate_limited",
+                    error_detail=(
+                        f"upstream rate limited; {written} rows kept, "
+                        f"backoff {backoff:.1f}s"
+                    ),
+                    raw_payload="\n".join(raw_chunks + ([exc.raw] if exc.raw else [])),
+                )
+                raise ProviderError(
+                    "rate_limited",
+                    f"upstream rate limited; {written} rows kept, backoff {backoff:.1f}s",
+                    dataset=dataset,
+                    source=provider.name,
+                )
             if source is None:
                 router.breaker.record_failure(provider.name)
             attempts.append(
@@ -300,7 +419,11 @@ def run_fetch(
             last_error = exc
             continue
 
-        valid, reason = validate_rows(dataset, result.rows, previous)
+        # Incremental runs only fetch the missing subset, so a sharp-drop check
+        # against the last full run would falsely reject them. Skip it there.
+        valid, reason = validate_rows(
+            dataset, result.rows, None if incremental else previous
+        )
         if not valid:
             if source is None:
                 router.breaker.record_failure(provider.name)
@@ -326,6 +449,7 @@ def run_fetch(
         # Valid: write and win.
         if source is None:
             router.breaker.record_success(provider.name)
+            router.rate_limit_guard.record_success()
         written = _upsert(settings, spec, result.rows)
         elapsed_ms = int((time.monotonic() - started) * 1000)
         attempts.append(

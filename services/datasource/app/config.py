@@ -44,10 +44,19 @@ class Settings:
     free_float_csv_dir: str
     allow_pin_source: bool = False
     # Source selection / stability knobs.
-    upstream_min_interval_seconds: float = 0.5
+    # Minimum interval between two adjacent upstream calls. Default is well above
+    # the old 0.5s so a full per-code round does not trip common upstream limits.
+    upstream_min_interval_seconds: float = 1.0
+    # Random jitter (0..N seconds) added on top of the minimum interval so bursts
+    # are not perfectly periodic.
+    upstream_jitter_seconds: float = 0.5
     max_concurrent_fetches: int = 1
     breaker_failure_threshold: int = 3
     breaker_cooldown_seconds: float = 60.0
+    # Rate-limit backoff: after a ``rate_limited`` the round aborts and the next
+    # attempts are deferred by an exponential window (base * 2^n, capped).
+    rate_limit_backoff_base_seconds: float = 30.0
+    rate_limit_backoff_max_seconds: float = 600.0
     # Optional JSON string: {"dataset": ["sourceA", "sourceB"]} priority override.
     source_priority_override: str = ""
 
@@ -61,12 +70,21 @@ def load_settings() -> Settings:
         free_float_csv_dir=os.getenv("FREE_FLOAT_CSV_DIR", DEFAULT_FREE_FLOAT_CSV_DIR),
         allow_pin_source=_env_bool("DATASOURCE_ALLOW_PIN_SOURCE", False),
         upstream_min_interval_seconds=_env_float(
-            "DATASOURCE_MIN_INTERVAL_SECONDS", 0.5
+            "DATASOURCE_MIN_INTERVAL_SECONDS", 1.0
+        ),
+        upstream_jitter_seconds=max(
+            0.0, _env_float("DATASOURCE_JITTER_SECONDS", 0.5)
         ),
         max_concurrent_fetches=max(1, _env_int("DATASOURCE_MAX_CONCURRENT", 1)),
         breaker_failure_threshold=max(1, _env_int("DATASOURCE_BREAKER_THRESHOLD", 3)),
         breaker_cooldown_seconds=_env_float(
             "DATASOURCE_BREAKER_COOLDOWN_SECONDS", 60.0
+        ),
+        rate_limit_backoff_base_seconds=max(
+            0.0, _env_float("DATASOURCE_RATE_LIMIT_BACKOFF_BASE_SECONDS", 30.0)
+        ),
+        rate_limit_backoff_max_seconds=max(
+            0.0, _env_float("DATASOURCE_RATE_LIMIT_BACKOFF_MAX_SECONDS", 600.0)
         ),
         source_priority_override=os.getenv("DATASOURCE_SOURCE_PRIORITY", ""),
     )
