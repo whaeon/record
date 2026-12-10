@@ -310,6 +310,81 @@ func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, q string,
 	return list, rows.Err()
 }
 
+// LimitUpCodes returns the set of codes that hit the limit-up pool on a date.
+func (r *DatasourceRepository) LimitUpCodes(ctx context.Context, date string) (map[string]bool, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT code FROM datasource.limit_pool WHERE date = $1 AND status = 'limit_up'`, date)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	set := make(map[string]bool, 256)
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		set[code] = true
+	}
+	return set, rows.Err()
+}
+
+// MarketBar is one daily_bars row joined with its security's board/is_st, used
+// to compute the market breadth view (limit-down detection is board/ST aware).
+type MarketBar struct {
+	Code     string
+	PctChg   float64
+	Close    float64
+	PreClose float64
+	Board    string
+	IsST     bool
+}
+
+// MarketBars returns every daily bar for a date joined with securities
+// board/is_st, for market breadth aggregation.
+func (r *DatasourceRepository) MarketBars(ctx context.Context, date string) ([]MarketBar, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT b.code, b.pct_chg, b.close, b.pre_close, COALESCE(s.board,''), COALESCE(s.is_st,false)
+		 FROM datasource.daily_bars b
+		 LEFT JOIN datasource.securities s ON s.code = b.code
+		 WHERE b.date = $1`, date)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := make([]MarketBar, 0, 6000)
+	for rows.Next() {
+		var b MarketBar
+		if err := rows.Scan(&b.Code, &b.PctChg, &b.Close, &b.PreClose, &b.Board, &b.IsST); err != nil {
+			return nil, err
+		}
+		list = append(list, b)
+	}
+	return list, rows.Err()
+}
+
+// Suspensions returns the day's suspended stocks (code/name/reason/start/resume)
+// for the market breadth view, ordered by code.
+func (r *DatasourceRepository) Suspensions(ctx context.Context, date string) ([]model.SuspendedStock, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT code, COALESCE(name,''), COALESCE(reason,''),
+			COALESCE(suspend_start,''), COALESCE(resume_date,'')
+		 FROM datasource.suspension WHERE date = $1 ORDER BY code`, date)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := make([]model.SuspendedStock, 0, 16)
+	for rows.Next() {
+		var s model.SuspendedStock
+		if err := rows.Scan(&s.Code, &s.Name, &s.Reason, &s.SuspendStart, &s.ResumeDate); err != nil {
+			return nil, err
+		}
+		list = append(list, s)
+	}
+	return list, rows.Err()
+}
+
 // GetStock returns the detail card for one code on a date, or sql.ErrNoRows
 // when the code is not a known security. Price fields are null when the stock
 // has no bar for the date (e.g. suspended).

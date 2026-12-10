@@ -463,6 +463,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET /api/stocks/{code}　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回单只个股详情 `{date, code, name, board, list_date, is_st, open, high, low, close, pre_close, pct_chg, volume, amount, turnover, free_float_mktcap, limit_status, consecutive_count, suspension:{is_suspended, suspend_start, suspend_end, suspend_duration, reason, market, resume_date}|null}`；无该代码当日行情 404 `no_data`
 - 值由前端格式化（% / 亿 / 万 / 手），接口只回原始数值与状态标记
 
+#### 大盘全景（Go，`/api/market/*`）［已实现］
+主应用直接只读 `datasource` schema 聚合，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
+- GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}]}`；无当日 `daily_bars` 返回 422 `no_data`
+  - 涨跌家数：按 `daily_bars.pct_chg` 正/负/零统计；停牌股当日无行情，计入 `flat`，并单独计入 `suspended`
+  - 涨停家数：取 `limit_pool.status='limit_up'` 的代码集合
+  - 跌停家数：按板块/ST 涨跌停比率（北交所 30%、创业板/科创板 20%、主板 10%、ST 5%）反推跌停价（四舍五入到分），收盘价触及跌停价即计
+  - 涨跌幅分布：左闭右开分桶 `0-3/3-5/5-7/7-10/>10`，`>10` 含涨停；涨幅分布末位附「平」桶（= `flat` 家数）；跌幅分布用涨跌幅绝对值同规则分桶
+  - 停牌判定复用 `suspension` 数据集，不从日线推断
+
 ### 通用约定
 - 错误响应统一为 `{ "error": "...", "code": "..." }`
 - 冲突响应（409）需在 body 中携带足够前端做决策的上下文（如已有记录的 id 与关键数字）

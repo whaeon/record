@@ -27,7 +27,7 @@ import { MetricsEntryDialog } from "@/components/metrics-entry-dialog"
 import { ChartSkeleton } from "@/components/skeletons"
 import { SourceBadge, SourceHint } from "@/components/source-badge"
 import { StrategyManageDialog } from "@/components/strategy-manage-dialog"
-import { TodayStats } from "@/components/today-stats"
+import { MarketOverviewPanel } from "@/components/market-overview"
 import {
   allTradingRange,
   calendarReady,
@@ -312,7 +312,6 @@ export default function MetricsChart() {
   const [entryOpen, setEntryOpen] = useState(false)
   const [entryDate, setEntryDate] = useState(todayISO())
   const [manageOpen, setManageOpen] = useState(false)
-  const [statsTick, setStatsTick] = useState(0)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [strategyMetrics, setStrategyMetrics] = useState<StoredStrategyMetrics>(loadStrategyMetrics)
   const [globalMetrics, setGlobalMetrics] = useState<MetricKey[]>(loadGlobalMetrics)
@@ -329,7 +328,6 @@ export default function MetricsChart() {
   }
 
   function onMetricsSaved() {
-    setStatsTick((n) => n + 1)
     setReloadTick((n) => n + 1)
     listMetricDates()
       .then(setExistingDates)
@@ -528,12 +526,7 @@ export default function MetricsChart() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="shrink-0">
-        <TodayStats
-          refreshToken={statsTick}
-          onEntryClick={() => openEntry()}
-          rangeRows={rows}
-          selectedStrategyIds={selectedIds}
-        />
+        <MarketOverviewPanel />
       </div>
       <Card size="sm" className="shrink-0">
         <CardContent className="flex flex-wrap items-center gap-2">

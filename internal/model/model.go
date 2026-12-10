@@ -236,6 +236,41 @@ type StockSuspension struct {
 	ResumeDate      string `json:"resume_date,omitempty"`
 }
 
+// MarketBucket is one distribution bucket of the market breadth view. Label is
+// the display range ("0-3", "3-5", ..., ">10", "平"); Count is the number of
+// stocks in that bucket.
+type MarketBucket struct {
+	Label string `json:"label"`
+	Count int    `json:"count"`
+}
+
+// SuspendedStock is one entry of the day's suspension list shown under the
+// market breadth summary.
+type SuspendedStock struct {
+	Code         string `json:"code"`
+	Name         string `json:"name"`
+	Reason       string `json:"reason"`
+	SuspendStart string `json:"suspend_start"`
+	ResumeDate   string `json:"resume_date"`
+}
+
+// MarketOverview is the day's market breadth snapshot: up/down/flat counts,
+// limit-up/limit-down counts, the pct_chg distribution buckets (left-closed
+// right-open, >10 includes limit-ups) and the suspended-stock list. Flat
+// includes suspended stocks (no bar that day).
+type MarketOverview struct {
+	Date            string           `json:"date"`
+	Up              int              `json:"up"`
+	Down            int              `json:"down"`
+	Flat            int              `json:"flat"`
+	Suspended       int              `json:"suspended"`
+	LimitUp         int              `json:"limit_up"`
+	LimitDown       int              `json:"limit_down"`
+	UpBuckets       []MarketBucket   `json:"up_buckets"`
+	DownBuckets     []MarketBucket   `json:"down_buckets"`
+	SuspendedStocks []SuspendedStock `json:"suspended_stocks"`
+}
+
 // StockDetail is the individual-stock detail card payload. Price fields are
 // pointers so a suspended stock (no bar) still returns a card.
 type StockDetail struct {

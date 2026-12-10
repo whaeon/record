@@ -3,10 +3,12 @@ package service
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"time"
@@ -283,6 +285,137 @@ func (s *DatasourceService) GetStock(ctx context.Context, code, date string) (mo
 		date = latest
 	}
 	return s.runs.GetStock(ctx, date, code)
+}
+
+// MarketOverview aggregates the day's breadth: up/down/flat counts, limit-up
+// (from limit_pool) and limit-down (board/ST-aware price comparison) counts,
+// the pct_chg distribution buckets (left-closed right-open, >10 includes
+// limit-ups) and the suspended-stock list. When date is empty it resolves the
+// latest trading date first. Returns sql.ErrNoRows when the date has no bars.
+func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (model.MarketOverview, error) {
+	if date == "" {
+		latest, err := s.runs.LatestTradingDate(ctx)
+		if err != nil {
+			return model.MarketOverview{}, err
+		}
+		date = latest
+	}
+	bars, err := s.runs.MarketBars(ctx, date)
+	if err != nil {
+		return model.MarketOverview{}, err
+	}
+	if len(bars) == 0 {
+		return model.MarketOverview{}, sql.ErrNoRows
+	}
+	limitUpCodes, err := s.runs.LimitUpCodes(ctx, date)
+	if err != nil {
+		return model.MarketOverview{}, err
+	}
+	suspended, err := s.runs.Suspensions(ctx, date)
+	if err != nil {
+		return model.MarketOverview{}, err
+	}
+
+	overview := model.MarketOverview{
+		Date:            date,
+		Suspended:       len(suspended),
+		SuspendedStocks: suspended,
+		UpBuckets:       emptyUpBuckets(),
+		DownBuckets:     emptyDownBuckets(),
+	}
+	for _, b := range bars {
+		switch {
+		case b.PctChg > 0:
+			overview.Up++
+			addUpBucket(overview.UpBuckets, b.PctChg)
+		case b.PctChg < 0:
+			overview.Down++
+			addDownBucket(overview.DownBuckets, b.PctChg)
+		default:
+			overview.Flat++
+		}
+		if limitUpCodes[b.Code] {
+			overview.LimitUp++
+		}
+		if isLimitDown(b) {
+			overview.LimitDown++
+		}
+	}
+	// Suspended stocks have no bar that day; they count as flat.
+	overview.Flat += len(suspended)
+	// The "平" bucket (last in the up distribution) mirrors the flat count.
+	overview.UpBuckets[len(overview.UpBuckets)-1].Count = overview.Flat
+	return overview, nil
+}
+
+// upBucketLabels / downBucketLabels are the distribution bucket labels in
+// display order. Buckets are left-closed right-open; the last up bucket is
+// open-ended (>10, includes limit-ups), followed by a "平" (flat) bucket.
+var upBucketLabels = []string{"0-3", "3-5", "5-7", "7-10", ">10", "平"}
+
+func emptyUpBuckets() []model.MarketBucket {
+	out := make([]model.MarketBucket, len(upBucketLabels))
+	for i, l := range upBucketLabels {
+		out[i] = model.MarketBucket{Label: l}
+	}
+	return out
+}
+
+func emptyDownBuckets() []model.MarketBucket {
+	labels := []string{"0-3", "3-5", "5-7", "7-10", ">10"}
+	out := make([]model.MarketBucket, len(labels))
+	for i, l := range labels {
+		out[i] = model.MarketBucket{Label: l}
+	}
+	return out
+}
+
+// bucketIndex maps a positive magnitude to its bucket index for [0,3),[3,5),
+// [5,7),[7,10),[10,inf).
+func bucketIndex(mag float64) int {
+	switch {
+	case mag < 3:
+		return 0
+	case mag < 5:
+		return 1
+	case mag < 7:
+		return 2
+	case mag < 10:
+		return 3
+	default:
+		return 4
+	}
+}
+
+func addUpBucket(buckets []model.MarketBucket, pct float64) {
+	buckets[bucketIndex(pct)].Count++
+}
+
+func addDownBucket(buckets []model.MarketBucket, pct float64) {
+	buckets[bucketIndex(-pct)].Count++
+}
+
+// isLimitDown reports whether the bar closed at its limit-down price. The ratio
+// is board-aware (BSE 30%, STAR/GEM 20%, main board 10% or 5% for ST). The
+// limit price is rounded to the cent like the exchange, so an exact close match
+// (within a tiny epsilon) marks a limit-down.
+func isLimitDown(b repository.MarketBar) bool {
+	if b.PreClose <= 0 {
+		return false
+	}
+	ratio := 0.10
+	switch b.Board {
+	case "bse":
+		ratio = 0.30
+	case "gem", "star":
+		ratio = 0.20
+	default:
+		if b.IsST {
+			ratio = 0.05
+		}
+	}
+	limitDown := math.Round(b.PreClose*(1-ratio)*100) / 100
+	return b.Close <= limitDown+1e-6
 }
 
 // BrowseData proxies a read of one canonical dataset. Only read-compatible
