@@ -167,9 +167,25 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - steps TEXT NOT NULL DEFAULT '[]'　—— 步骤结果 JSON 数组，元素 `{name,status,detail?,rows?,run_id?,error?}`
 - error TEXT NOT NULL DEFAULT ''　—— 整体失败原因
 - retry_of INTEGER　—— 重试来源 run id（可空）
+- round INTEGER NOT NULL DEFAULT 0　—— 该次执行属于当日会话的第几轮（T-59 起）
 - 索引：idx_schedule_runs_date (date, started_at)
-- 唯一：`idx_schedule_runs_auto_once` 对 `date` 建部分唯一索引（仅 `trigger='auto'`），保证每个交易日最多一次自动执行，重启/重复触发不重复跑
 - 规则：每次执行先插入 running 记录，结束后回写 status/steps/finished_at；失败与跳过均留痕
+- 变更（T-59）：移除 `idx_schedule_runs_auto_once` 部分唯一索引（原「每个交易日最多一次自动执行」模型），改由 `schedule_sessions` 承载「一次当日采集会话 + 多轮尝试」的可持久化状态
+
+### schedule_sessions（当日采集会话状态）［已实现］
+- date TEXT PRIMARY KEY（YYYY-MM-DD，交易日）
+- status TEXT NOT NULL DEFAULT 'pending'　—— pending / running / success / needs_attention
+- round INTEGER NOT NULL DEFAULT 0　—— 已执行轮次
+- complete_datasets TEXT NOT NULL DEFAULT '[]'　—— 当日已齐全的数据集 JSON 数组
+- incomplete_datasets TEXT NOT NULL DEFAULT '[]'　—— 当日仍未齐的数据集 JSON 数组
+- datasets TEXT NOT NULL DEFAULT '[]'　—— 本会话负责采集的数据集快照（配置变更不影响进行中的会话）
+- selection_done BOOLEAN NOT NULL DEFAULT FALSE　—— 选股是否已成功写入
+- next_retry_at TEXT NOT NULL DEFAULT ''（ISO8601，下次重试时间；会话结束为空）
+- started_at TEXT NOT NULL（ISO8601，首轮开始）
+- updated_at TEXT NOT NULL（ISO8601）
+- finished_at TEXT NOT NULL DEFAULT ''（ISO8601，结束为空）
+- 规则：每个交易日一行；重启后按 date 读回，不重复全量重跑；`success`/`needs_attention` 为终态，当晚不再自动重试
+- 状态映射：会话 `success` ↔ 各轮 run 多为 success；会话 `needs_attention` 表示截止仍不齐或选股失败，需人工关注（不阻塞其它流程）
 
 ### review_notes（复盘记录）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -357,16 +373,20 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/strategies/:id/auto　［已实现］　body `{date}`；对单个策略计算并写库，返回单个 `SelectionResult`；策略不存在 404。错误码同上。
 
 ### 定时调度（schedule）［已实现］
-盘后对交易日执行一次「采集 + 选股」全流程，并记录每次执行。配置项（后端环境变量）：
+盘后对交易日执行「采集 + 选股」全流程，并记录每次执行。每个交易日是一个采集会话（`schedule_sessions`），在时间窗内按轮次重试直到当日数据齐全或到截止。配置项（后端环境变量）：
 - `SCHEDULE_ENABLED`（缺省 true）：关闭后不启动后台循环，仍可手动触发
-- `SCHEDULE_TIME`（缺省 `15:10`，`HH:MM`）：交易日到达该时刻后触发当日自动执行
-- `SCHEDULE_DATASETS`（缺省 `securities,daily_bars,limit_pool,free_float`）：执行前按序串行采集的数据集；`securities` 为快照（无 date），其余带当日 date
-- 执行流程：按序采集各数据集（逐项记 success/failed 与行数/run_id）→ 依赖 `daily_bars` 成功才调选股引擎写 `source='auto'` 指标；数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
-- 互斥与幂等：单进程内互斥，自动/手动/重试不并发；每个交易日最多一次自动执行（部分唯一索引保证，重启与重复触发安全）；手动与重试不受该限制，但仍受互斥保护
-- 状态：success（全部步骤成功）/ failed（某步骤失败）/ skipped（数据源不可用）/ running（执行中）
-- GET  /api/schedule/config　［已实现］　返回 `{enabled, time, datasets}`
-- GET  /api/schedule/runs?limit=　［已实现］　返回最近执行记录数组（id 倒序，limit 默认 50 上限 200），每条含 date/trigger/status/started_at/finished_at/steps/error/retry_of
-- POST /api/schedule/run　［已实现］　body `{date?}`（省略取今日）；手动触发一轮，返回该 `ScheduleRun`；执行中 409 `scheduler_busy`
+- `SCHEDULE_TIME`（缺省 `15:30`，`HH:MM`）：交易日到达该时刻后开始当日自动会话（晚于原 15:10 单次触发）
+- `SCHEDULE_DEADLINE`（缺省 `23:00`，`HH:MM`）：当晚截止时间；到截止仍不齐则置会话 `needs_attention` 并停止当晚重试
+- `SCHEDULE_RETRY_INTERVAL_SECONDS`（缺省 900，即 15 分钟）：每轮重试间隔；仅外层节奏，防上游限流靠 T-58 的节流与增量
+- `SCHEDULE_DATASETS`（缺省 `securities,daily_bars,limit_pool,free_float`）：会话负责采集的数据集；`securities` 为快照（无 date），其余带当日 date
+- 执行流程：每轮只采集「当日未齐」的数据集（依赖 T-58 增量，已齐不重复抓）→ 重新判定各数据集是否齐全 → 全部齐全才调选股引擎写 `source='auto'` 指标；数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
+- 齐全判据：`securities` ≥ 500 行、`daily_bars` ≥ max(500, securities 行数 × 0.9)、`limit_pool` ≥ 1 行、`free_float` ≥ 500 行；据此决定是否继续重试
+- 状态：会话 `pending`（等待下一轮）/ `running` / `success`（全部齐全且选股成功）/ `needs_attention`（截止仍不齐或选股失败，需人工关注，不阻塞其它流程）；单轮 run 仍为 success / failed / skipped / running
+- 互斥与幂等：单进程内互斥，自动/手动/重试不并发；会话按 date 持久化，重启后读回状态，不重复全量重跑；手动与重试强制全量采集，不受「已齐跳过」限制，但仍受互斥保护
+- GET  /api/schedule/config　［已实现］　返回 `{enabled, time, deadline, retry_interval_seconds, datasets}`
+- GET  /api/schedule/session?date=　［已实现］　返回当日（省略取今日）会话进度 `ScheduleSession`：status、round、datasets、complete_datasets、incomplete_datasets、selection_done、next_retry_at、started_at、updated_at、finished_at；无会话返回 200 + `null`；date 非法 400
+- GET  /api/schedule/runs?limit=　［已实现］　返回最近执行记录数组（id 倒序，limit 默认 50 上限 200），每条含 date/trigger/status/started_at/finished_at/steps/error/retry_of/round
+- POST /api/schedule/run　［已实现］　body `{date?}`（省略取今日）；手动触发一轮（强制全量），返回该 `ScheduleRun`；执行中 409 `scheduler_busy`
 - POST /api/schedule/runs/:id/retry　［已实现］　body `{date?}`（省略沿用原记录日期）；重跑并写入 `trigger='retry'`、`retry_of=原 id` 的新记录，返回该 `ScheduleRun`；记录不存在 404；执行中 409 `scheduler_busy`
 
 ### 复盘

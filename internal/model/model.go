@@ -164,6 +164,26 @@ type ScheduleRun struct {
 	Steps      []ScheduleStep `json:"steps"`
 	Error      string         `json:"error"`
 	RetryOf    *int64         `json:"retry_of,omitempty"`
+	Round      int            `json:"round,omitempty"`
+}
+
+// ScheduleSession tracks one trading day's post-close collection as a single
+// session spanning multiple retry rounds. Status is pending / running / success
+// / needs_attention. CompleteDatasets holds the datasets already collected for
+// the day; IncompleteDatasets is the complement. NextRetryAt is when the next
+// round may fire (empty once finished).
+type ScheduleSession struct {
+	Date               string   `json:"date"`
+	Status             string   `json:"status"`
+	Round              int      `json:"round"`
+	Datasets           []string `json:"datasets"`
+	CompleteDatasets   []string `json:"complete_datasets"`
+	IncompleteDatasets []string `json:"incomplete_datasets"`
+	SelectionDone      bool     `json:"selection_done"`
+	NextRetryAt        string   `json:"next_retry_at"`
+	StartedAt          string   `json:"started_at"`
+	UpdatedAt          string   `json:"updated_at"`
+	FinishedAt         string   `json:"finished_at"`
 }
 
 type FetchRun struct {

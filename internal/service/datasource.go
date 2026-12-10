@@ -237,6 +237,12 @@ func (s *DatasourceService) ListRuns(ctx context.Context, filter repository.RunF
 	return s.runs.ListRuns(ctx, filter)
 }
 
+// DatasetVersion reports the row count and version snapshot for a dataset/date.
+// Used by the scheduler to decide whether a day's data is complete.
+func (s *DatasourceService) DatasetVersion(ctx context.Context, dataset, date string) (model.DatasetVersion, error) {
+	return s.runs.DatasetVersion(ctx, dataset, date)
+}
+
 // GetRun returns one run record by id.
 func (s *DatasourceService) GetRun(ctx context.Context, id int64) (model.FetchRun, error) {
 	return s.runs.GetRun(ctx, id)

@@ -92,6 +92,14 @@ func (s *Service) RetryScheduleRun(ctx context.Context, id int64, dateOverride s
 	return s.scheduler.Retry(ctx, id, dateOverride)
 }
 
+// ScheduleSession returns the collection session (progress) for a date.
+func (s *Service) ScheduleSession(ctx context.Context, date string) (*model.ScheduleSession, error) {
+	if s.scheduler == nil {
+		return nil, ErrNotFound
+	}
+	return s.scheduler.Session(ctx, date)
+}
+
 // RunAutoMetrics screens strategies for a date and writes source='auto' metrics.
 func (s *Service) RunAutoMetrics(ctx context.Context, req AutoMetricsRequest) ([]model.SelectionResult, error) {
 	return s.selection.RunAutoMetrics(ctx, req, s.ListStrategies)

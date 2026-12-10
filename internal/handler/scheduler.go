@@ -13,12 +13,32 @@ import (
 func (h *Handler) registerScheduler(api *gin.RouterGroup) {
 	api.GET("/schedule/runs", h.ListScheduleRuns)
 	api.GET("/schedule/config", h.ScheduleConfig)
+	api.GET("/schedule/session", h.ScheduleSession)
 	api.POST("/schedule/run", h.RunSchedule)
 	api.POST("/schedule/runs/:id/retry", h.RetryScheduleRun)
 }
 
 func (h *Handler) ScheduleConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, h.svc.Scheduler().Config())
+}
+
+// ScheduleSession returns the day's collection session progress (complete /
+// incomplete datasets, current round, next retry time). A missing session
+// returns 200 with a null body so the UI can render "not started yet".
+func (h *Handler) ScheduleSession(c *gin.Context) {
+	date := c.Query("date")
+	if date != "" {
+		if _, err := time.Parse("2006-01-02", date); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "date must be YYYY-MM-DD", "code": "invalid_params"})
+			return
+		}
+	}
+	sess, err := h.svc.ScheduleSession(c.Request.Context(), date)
+	if err != nil {
+		writeScheduleError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, sess)
 }
 
 func (h *Handler) ListScheduleRuns(c *gin.Context) {

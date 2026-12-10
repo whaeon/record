@@ -53,7 +53,23 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.schedule_runs (
 	retry_of INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_schedule_runs_date ON __SCHEMA__.schedule_runs (date, started_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_schedule_runs_auto_once ON __SCHEMA__.schedule_runs (date) WHERE trigger = 'auto';
+ALTER TABLE __SCHEMA__.schedule_runs ADD COLUMN IF NOT EXISTS round INTEGER NOT NULL DEFAULT 0;
+-- T-59: a trading day now runs as one collection session with multiple rounds,
+-- so the old "at most one auto run per day" unique index no longer applies.
+DROP INDEX IF EXISTS __SCHEMA__.idx_schedule_runs_auto_once;
+CREATE TABLE IF NOT EXISTS __SCHEMA__.schedule_sessions (
+	date TEXT PRIMARY KEY,
+	status TEXT NOT NULL DEFAULT 'pending',
+	round INTEGER NOT NULL DEFAULT 0,
+	complete_datasets TEXT NOT NULL DEFAULT '[]',
+	incomplete_datasets TEXT NOT NULL DEFAULT '[]',
+	datasets TEXT NOT NULL DEFAULT '[]',
+	selection_done BOOLEAN NOT NULL DEFAULT FALSE,
+	next_retry_at TEXT NOT NULL DEFAULT '',
+	started_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	finished_at TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS __SCHEMA__.review_notes (
 	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	date TEXT NOT NULL UNIQUE,
