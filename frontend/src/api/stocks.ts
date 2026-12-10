@@ -1,0 +1,70 @@
+import { apiFetch, parseJson } from "@/lib/http"
+
+// 个股搜索行。价格类字段为 null 表示当日无行情（如停牌）。
+export type StockSearchRow = {
+  code: string
+  name: string
+  board: string
+  close: number | null
+  pct_chg: number | null
+  turnover: number | null
+  amount: number | null
+  free_float_mktcap: number | null
+  is_limit_up: boolean
+  is_failed_limit: boolean
+  is_suspended: boolean
+}
+
+export type StockSearchResult = {
+  date: string
+  rows: StockSearchRow[]
+}
+
+export type StockSuspension = {
+  is_suspended: boolean
+  suspend_start?: string
+  suspend_end?: string
+  suspend_duration?: string
+  reason?: string
+  market?: string
+  resume_date?: string
+}
+
+// 个股详情卡片。价格类字段为 null 表示当日无行情（如停牌）。
+export type StockDetail = {
+  date: string
+  code: string
+  name: string
+  board: string
+  list_date: string
+  is_st: boolean
+  open: number | null
+  high: number | null
+  low: number | null
+  close: number | null
+  pre_close: number | null
+  pct_chg: number | null
+  volume: number | null
+  amount: number | null
+  turnover: number | null
+  free_float_mktcap: number | null
+  limit_status: string
+  consecutive_count: number | null
+  suspension: StockSuspension | null
+}
+
+export async function searchStocks(q: string, date?: string): Promise<StockSearchResult> {
+  const params = new URLSearchParams()
+  params.set("q", q)
+  if (date) params.set("date", date)
+  const res = await apiFetch(`/api/stocks/search?${params.toString()}`)
+  return parseJson<StockSearchResult>(res)
+}
+
+export async function getStock(code: string, date?: string): Promise<StockDetail> {
+  const params = new URLSearchParams()
+  if (date) params.set("date", date)
+  const qs = params.toString()
+  const res = await apiFetch(`/api/stocks/${encodeURIComponent(code)}${qs ? `?${qs}` : ""}`)
+  return parseJson<StockDetail>(res)
+}

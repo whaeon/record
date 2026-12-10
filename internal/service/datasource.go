@@ -248,6 +248,43 @@ func (s *DatasourceService) GetRun(ctx context.Context, id int64) (model.FetchRu
 	return s.runs.GetRun(ctx, id)
 }
 
+// LatestTradingDate returns the most recent trading date in daily_bars or
+// suspension, or "".
+func (s *DatasourceService) LatestTradingDate(ctx context.Context) (string, error) {
+	return s.runs.LatestTradingDate(ctx)
+}
+
+// SearchStocks searches stocks by code or name for a date. When date is empty
+// it resolves the latest trading date first.
+func (s *DatasourceService) SearchStocks(ctx context.Context, date, q string, limit int) (model.StockSearchResult, error) {
+	if date == "" {
+		latest, err := s.runs.LatestTradingDate(ctx)
+		if err != nil {
+			return model.StockSearchResult{}, err
+		}
+		date = latest
+	}
+	rows, err := s.runs.SearchStocks(ctx, date, q, limit)
+	if err != nil {
+		return model.StockSearchResult{}, err
+	}
+	return model.StockSearchResult{Date: date, Rows: rows}, nil
+}
+
+// GetStock returns the detail card for one code on a date. When date is empty
+// it resolves the latest trading date first. Returns sql.ErrNoRows when the
+// code is not a known security.
+func (s *DatasourceService) GetStock(ctx context.Context, code, date string) (model.StockDetail, error) {
+	if date == "" {
+		latest, err := s.runs.LatestTradingDate(ctx)
+		if err != nil {
+			return model.StockDetail{}, err
+		}
+		date = latest
+	}
+	return s.runs.GetStock(ctx, date, code)
+}
+
 // BrowseData proxies a read of one canonical dataset. Only read-compatible
 // params are forwarded; the response keeps the service contract
 // {dataset, rows, total, limit, offset}.

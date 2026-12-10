@@ -259,6 +259,21 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - fetched_at TEXT NOT NULL
 - PRIMARY KEY (date, code)；索引：idx_free_float_code_date (code, date)
 
+#### suspension（停复牌信息）
+- date TEXT NOT NULL　—— 交易日（YYYY-MM-DD）
+- code TEXT NOT NULL
+- name TEXT　—— 证券名称
+- suspend_start TEXT　—— 停牌开始日
+- suspend_end TEXT　—— 停牌截止日，可空
+- suspend_duration TEXT　—— 停牌期限（如「停牌一天」「连续停牌」）
+- reason TEXT　—— 停牌原因
+- market TEXT　—— 所属市场
+- resume_date TEXT　—— 预计复牌日，可空
+- schema_version INTEGER NOT NULL
+- fetched_at TEXT NOT NULL
+- PRIMARY KEY (date, code)；索引：idx_suspension_code_date (code, date)
+- 口径：仅保留「当日处于停牌中」的记录，使表成为按日的干净停牌快照。
+
 #### fetch_runs（采集运行记录）
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - dataset TEXT NOT NULL
@@ -278,7 +293,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 ### Provider 端口与能力矩阵［已实现］
 数据源适配统一走 Provider 端口（`services/datasource/app/provider`）。新增/替换源只加一个 adapter 并在注册表注册，不改服务编排与对外契约。
 
-- 规范数据集常量：`securities` / `daily_bars` / `limit_pool` / `free_float`。
+- 规范数据集常量：`securities` / `daily_bars` / `limit_pool` / `free_float` / `suspension`。
 - 端口协议 `Provider`：
   - `name: str`　—— 内部源标识（如 `akshare`），用于路由与运行记录；不得出现在对外数据集 API。
   - `capabilities() -> dict[dataset, list[ParamSpec]]`　—— 该源实际支持的数据集及各数据集接受的参数；未列出的数据集视为不支持。
@@ -292,11 +307,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 各源对规范数据集的支持情况（随适配任务落地更新）：
 
-| 源 | securities | daily_bars | limit_pool | free_float | 备注 |
-|---|---|---|---|---|---|
-| akshare | 已实现 | 已实现 | 已实现 | — | securities 走交易所列表接口；daily_bars 新浪主/东财备；limit_pool 东财涨停池/炸板池；自由流通市值不由 akshare 提供 |
-| eastmoney_ff（HTTP） | — | — | — | 已实现 | 东财 F10 自由流通股本 + 当日收盘派生市值；单交易日快照 |
-| csv_free_float（兜底） | — | — | — | 已实现 | 目录 CSV（`date,code,free_float_shares`）区间导入；只产股本，不产市值 |
+| 源 | securities | daily_bars | limit_pool | free_float | suspension | 备注 |
+|---|---|---|---|---|---|---|
+| akshare | 已实现 | 已实现 | 已实现 | — | 已实现 | securities 走交易所列表接口；daily_bars 新浪主/东财备；limit_pool 东财涨停池/炸板池；suspension 东财停复牌；自由流通市值不由 akshare 提供 |
+| eastmoney_ff（HTTP） | — | — | — | 已实现 | — | 东财 F10 自由流通股本 + 当日收盘派生市值；单交易日快照 |
+| csv_free_float（兜底） | — | — | — | 已实现 | — | 目录 CSV（`date,code,free_float_shares`）区间导入；只产股本，不产市值 |
 
 实时能力以服务 `GET /capabilities` 返回为准；调用方不应假设上表固定。
 
@@ -317,6 +332,10 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - CSV（`csv_free_float`，兜底）：目录 `FREE_FLOAT_CSV_DIR`（默认 `data/free_float`）下 `*.csv`，列 `date,code,free_float_shares`；按 `start/end` 区间返回，`free_float_mktcap` 留空。
 - 口径：`free_float_shares` 为自由流通口径（东财 `FREELIQCI_SHARES`），严格小于普通流通/总股本，禁止用普通流通市值冒充。实测 600000 自由流通 12.44B vs 总股本 33.3B。
 - 限制：非交易日或超范围（无当日收盘）抛 `out_of_range`；行数低于健全下限（500）也判 `out_of_range`，避免写入残缺快照。上游异常统一结构化错误。样本：`docs/archive/datasets/free_float-2026-12-02.json`。
+
+**suspension 适配（T-62）数据来源与限制**
+- 上游 `stock_tfp_em(date)`（东财停复牌信息）：返回代码/名称/停牌时间/停牌截止时间/停牌期限/停牌原因/所属市场/预计复牌时间。仅保留「当日处于停牌中」的记录（`停牌时间 <= date` 且 `停牌截止时间` 为空或不早于 `date`），丢弃未来开始与已结束记录。
+- 口径：停牌状态直接取上游，不从日线推断。「当日无停牌」是合法状态，空结果按成功处理（区别于 limit_pool 空结果即 `out_of_range`）；`validate_rows` 对 suspension 空结果放行，调度齐全判据对 suspension 恒为真。
 
 **源优先级与稳定性（T-51）［已实现］**
 选源与回退是服务内部行为（`services/datasource/app/routing.py`），对外仍只按数据集。
@@ -378,7 +397,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - `SCHEDULE_TIME`（缺省 `15:30`，`HH:MM`）：交易日到达该时刻后开始当日自动会话（晚于原 15:10 单次触发）
 - `SCHEDULE_DEADLINE`（缺省 `23:00`，`HH:MM`）：当晚截止时间；到截止仍不齐则置会话 `needs_attention` 并停止当晚重试
 - `SCHEDULE_RETRY_INTERVAL_SECONDS`（缺省 900，即 15 分钟）：每轮重试间隔；仅外层节奏，防上游限流靠 T-58 的节流与增量
-- `SCHEDULE_DATASETS`（缺省 `securities,daily_bars,limit_pool,free_float`）：会话负责采集的数据集；`securities` 为快照（无 date），其余带当日 date
+- `SCHEDULE_DATASETS`（缺省 `securities,daily_bars,limit_pool,free_float,suspension`）：会话负责采集的数据集；`securities` 为快照（无 date），其余带当日 date
 - 执行流程：每轮只采集「当日未齐」的数据集（依赖 T-58 增量，已齐不重复抓）→ 重新判定各数据集是否齐全 → 全部齐全才调选股引擎写 `source='auto'` 指标；数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
 - 齐全判据：`securities` ≥ 500 行、`daily_bars` ≥ max(500, securities 行数 × 0.9)、`limit_pool` ≥ 1 行、`free_float` ≥ 500 行；据此决定是否继续重试
 - 状态：会话 `pending`（等待下一轮）/ `running` / `success`（全部齐全且选股成功）/ `needs_attention`（截止仍不齐或选股失败，需人工关注，不阻塞其它流程）；单轮 run 仍为 success / failed / skipped / running
@@ -411,7 +430,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 对外按数据集命名，不暴露上游源名。以下为契约：
 - GET  /healthz　［已实现］　返回服务与数据库连通状态 `{status, database, schema}`
 - GET  /capabilities　［已实现］　诊断用：返回 `{sources, matrix}`，列出源与各数据集支持情况（诊断端点，非正式读取路径）
-- GET  /datasets　［已实现］　返回 `{datasets:[{name, supported, fetch_params, read_params}]}`，覆盖四个规范数据集与当前可采集/可读取参数
+- GET  /datasets　［已实现］　返回 `{datasets:[{name, supported, fetch_params, read_params}]}`，覆盖全部规范数据集与当前可采集/可读取参数
 - GET  /datasets/{name}　［已实现］　读规范数据
   - 查询参数：`date`（精确日）/ `start` / `end`（区间，含端点）；`code`（单码）/ `codes`（逗号分隔多码）；`board`（securities 专用）/ `status`（limit_pool 专用）；`limit`（默认 200，最大 5000）/ `offset`（默认 0）
   - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；其余按 date、code 升序）
@@ -437,6 +456,12 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/datasource/test　［已实现］　body `{dataset, params}`，转发服务 `/datasets/{name}/fetch`，返回 `{dataset, ok, status, elapsed_ms, sample, count, schema_version, attempts, error, error_code, raw}`；上游非 200 作为结构化失败返回（`ok:false`），非桥接错误
 - POST /api/datasource/backfill　［已实现］　body `{dataset, from, to, params?}`；按日串行回填 `[from, to]`（`YYYY-MM-DD`，最多 31 天），复用同一采集逻辑，逐日返回 `{date, ok, status, run_id, rows_written, elapsed_ms, error, error_code}`；区间非法/超限 400 `invalid_params`；不并发压上游、不新增旁路写
 - 代理层错误：服务不可达/非 200（非浏览透传）→ 503 `datasource_unavailable`
+
+#### 个股搜索与详情（Go，`/api/stocks/*`）［已实现］
+主应用直接只读 `datasource` schema 做 join，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
+- GET /api/stocks/search　［已实现］　查询参数 `q`（代码或名称，名称模糊匹配，如「京」命中多只）、`date`（可选，缺省最新交易日）、`limit`（默认 200，最大 500）；返回 `{date, rows:[{code, name, board, close, pct_chg, turnover, amount, free_float_mktcap, is_limit_up, is_failed_limit, is_suspended}]}`，按 `pct_chg` 降序；`q` 为空返回空列表；无当日 `daily_bars` 返回 422 `no_data`
+- GET /api/stocks/{code}　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回单只个股详情 `{date, code, name, board, list_date, is_st, open, high, low, close, pre_close, pct_chg, volume, amount, turnover, free_float_mktcap, limit_status, consecutive_count, suspension:{is_suspended, suspend_start, suspend_end, suspend_duration, reason, market, resume_date}|null}`；无该代码当日行情 404 `no_data`
+- 值由前端格式化（% / 亿 / 万 / 手），接口只回原始数值与状态标记
 
 ### 通用约定
 - 错误响应统一为 `{ "error": "...", "code": "..." }`

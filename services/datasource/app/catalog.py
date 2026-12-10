@@ -92,6 +92,25 @@ READ_SPECS: dict[str, ReadSpec] = {
         has_code=True,
         sort=("date", "code"),
     ),
+    "suspension": ReadSpec(
+        table="suspension",
+        columns=(
+            "date",
+            "code",
+            "name",
+            "suspend_start",
+            "suspend_end",
+            "suspend_duration",
+            "reason",
+            "market",
+            "resume_date",
+            "schema_version",
+            "fetched_at",
+        ),
+        date_col="date",
+        has_code=True,
+        sort=("date", "code"),
+    ),
 }
 
 # Guard the catalog against drift from the canonical dataset list.
@@ -163,6 +182,22 @@ WRITE_SPECS: dict[str, WriteSpec] = {
             "code",
             "free_float_shares",
             "free_float_mktcap",
+            "schema_version",
+        ),
+        conflict_keys=("date", "code"),
+    ),
+    "suspension": WriteSpec(
+        table="suspension",
+        columns=(
+            "date",
+            "code",
+            "name",
+            "suspend_start",
+            "suspend_end",
+            "suspend_duration",
+            "reason",
+            "market",
+            "resume_date",
             "schema_version",
         ),
         conflict_keys=("date", "code"),

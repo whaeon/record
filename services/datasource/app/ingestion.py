@@ -216,8 +216,14 @@ def validate_rows(
     rows: list[dict[str, Any]],
     previous_count: int | None,
 ) -> tuple[bool, str]:
-    """Return (is_valid, reason). Rejects empty, all-zero and sharp-drop runs."""
+    """Return (is_valid, reason). Rejects empty, all-zero and sharp-drop runs.
+
+    ``suspension`` is the exception: "no suspended stocks that day" is a
+    legitimate state, so an empty result is valid.
+    """
     if not rows:
+        if dataset == "suspension":
+            return True, ""
         return False, "empty result set"
 
     numeric = _numeric_values(rows)

@@ -247,6 +247,113 @@ func datasetTable(dataset string) (string, bool) {
 	}
 }
 
+// LatestTradingDate returns the most recent trading date present in daily_bars
+// or suspension (whichever is later), or "" when both are empty.
+func (r *DatasourceRepository) LatestTradingDate(ctx context.Context) (string, error) {
+	var d sql.NullString
+	err := r.db.QueryRowContext(ctx,
+		`SELECT GREATEST(
+			(SELECT MAX(date) FROM datasource.daily_bars),
+			(SELECT MAX(date) FROM datasource.suspension)
+		)`).Scan(&d)
+	if err != nil {
+		return "", err
+	}
+	return d.String, nil
+}
+
+// SearchStocks returns stocks whose code or name matches q as of a date. It is
+// driven by the securities universe (suspended stocks without a bar still
+// appear) left-joined with the date's daily bar, free_float, limit_pool and
+// suspension, sorted by pct_chg descending (suspended/no-bar rows last).
+// An empty q returns no rows. limit caps the result size.
+func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, q string, limit int) ([]model.StockSearchRow, error) {
+	if q == "" {
+		return []model.StockSearchRow{}, nil
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	like := "%" + q + "%"
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT s.code, COALESCE(s.name,''), COALESCE(s.board,''),
+			b.close, b.pct_chg, b.turnover, b.amount, ff.free_float_mktcap,
+			COALESCE(lp.status = 'limit_up', false) AS is_limit_up,
+			COALESCE(lp.status = 'failed', false) AS is_failed_limit,
+			(su.code IS NOT NULL) AS is_suspended
+		 FROM datasource.securities s
+		 LEFT JOIN datasource.daily_bars b ON b.date = $1 AND b.code = s.code
+		 LEFT JOIN datasource.free_float ff ON ff.date = $1 AND ff.code = s.code
+		 LEFT JOIN datasource.limit_pool lp ON lp.date = $1 AND lp.code = s.code
+		 LEFT JOIN datasource.suspension su ON su.date = $1 AND su.code = s.code
+		 WHERE (s.code LIKE $2 OR s.name LIKE $2)
+		 ORDER BY b.pct_chg DESC NULLS LAST, s.code ASC
+		 LIMIT $3`,
+		date, like, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := make([]model.StockSearchRow, 0, 64)
+	for rows.Next() {
+		var row model.StockSearchRow
+		if err := rows.Scan(
+			&row.Code, &row.Name, &row.Board, &row.Close, &row.PctChg,
+			&row.Turnover, &row.Amount, &row.FreeFloatMktcap,
+			&row.IsLimitUp, &row.IsFailedLimit, &row.IsSuspended,
+		); err != nil {
+			return nil, err
+		}
+		list = append(list, row)
+	}
+	return list, rows.Err()
+}
+
+// GetStock returns the detail card for one code on a date, or sql.ErrNoRows
+// when the code is not a known security. Price fields are null when the stock
+// has no bar for the date (e.g. suspended).
+func (r *DatasourceRepository) GetStock(ctx context.Context, date, code string) (model.StockDetail, error) {
+	var d model.StockDetail
+	var suspendStart, suspendEnd, suspendDuration, reason, market, resumeDate sql.NullString
+	err := r.db.QueryRowContext(ctx,
+		`SELECT $1, s.code, COALESCE(s.name,''), COALESCE(s.board,''),
+			COALESCE(s.list_date,''), COALESCE(s.is_st,false),
+			b.open, b.high, b.low, b.close, b.pre_close, b.pct_chg,
+			b.volume, b.amount, b.turnover, ff.free_float_mktcap,
+			COALESCE(lp.status,''), lp.consecutive_count,
+			su.suspend_start, su.suspend_end, su.suspend_duration, su.reason, su.market, su.resume_date
+		 FROM datasource.securities s
+		 LEFT JOIN datasource.daily_bars b ON b.date = $1 AND b.code = s.code
+		 LEFT JOIN datasource.free_float ff ON ff.date = $1 AND ff.code = s.code
+		 LEFT JOIN datasource.limit_pool lp ON lp.date = $1 AND lp.code = s.code
+		 LEFT JOIN datasource.suspension su ON su.date = $1 AND su.code = s.code
+		 WHERE s.code = $2`,
+		date, code,
+	).Scan(
+		&d.Date, &d.Code, &d.Name, &d.Board, &d.ListDate, &d.IsST,
+		&d.Open, &d.High, &d.Low, &d.Close, &d.PreClose, &d.PctChg,
+		&d.Volume, &d.Amount, &d.Turnover, &d.FreeFloatMktcap,
+		&d.LimitStatus, &d.ConsecutiveCount,
+		&suspendStart, &suspendEnd, &suspendDuration, &reason, &market, &resumeDate,
+	)
+	if err != nil {
+		return d, err
+	}
+	if suspendStart.Valid {
+		d.Suspension = &model.StockSuspension{
+			IsSuspended:     true,
+			SuspendStart:    suspendStart.String,
+			SuspendEnd:      suspendEnd.String,
+			SuspendDuration: suspendDuration.String,
+			Reason:          reason.String,
+			Market:          market.String,
+			ResumeDate:      resumeDate.String,
+		}
+	}
+	return d, nil
+}
+
 // UpsertAutoMetric inserts or updates an auto metric for (date, strategy),
 // but never overwrites an existing manual row. It returns the action taken:
 // "inserted", "updated", or "kept_manual".

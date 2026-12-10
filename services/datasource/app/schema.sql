@@ -55,6 +55,22 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.free_float (
 );
 CREATE INDEX IF NOT EXISTS idx_free_float_code_date ON __SCHEMA__.free_float (code, date);
 
+CREATE TABLE IF NOT EXISTS __SCHEMA__.suspension (
+	date TEXT NOT NULL,
+	code TEXT NOT NULL,
+	name TEXT,
+	suspend_start TEXT,
+	suspend_end TEXT,
+	suspend_duration TEXT,
+	reason TEXT,
+	market TEXT,
+	resume_date TEXT,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (date, code)
+);
+CREATE INDEX IF NOT EXISTS idx_suspension_code_date ON __SCHEMA__.suspension (code, date);
+
 CREATE TABLE IF NOT EXISTS __SCHEMA__.fetch_runs (
 	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	dataset TEXT NOT NULL,

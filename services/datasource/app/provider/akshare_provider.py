@@ -33,6 +33,7 @@ from .base import (
 SECURITIES_SCHEMA_VERSION = 2
 DAILY_BARS_SCHEMA_VERSION = 3
 LIMIT_POOL_SCHEMA_VERSION = 1
+SUSPENSION_SCHEMA_VERSION = 1
 CALL_TIMEOUT = 30.0
 
 # When most of the market is missing for the current day, one whole-market
@@ -208,6 +209,9 @@ class AkshareProvider:
             ],
             "limit_pool": [
                 ParamSpec("date", required=True, description="交易日 YYYY-MM-DD（上游仅覆盖近期）"),
+            ],
+            "suspension": [
+                ParamSpec("date", required=True, description="交易日 YYYY-MM-DD（停复牌信息）"),
             ],
         }
 
@@ -650,6 +654,101 @@ class AkshareProvider:
             meta={"partial_errors": errors} if errors else {},
         )
 
+    # ---- suspension ------------------------------------------------------
+    def _fetch_suspension(self, params: dict[str, Any]) -> FetchResult:
+        """Suspension / resumption info for one trading day.
+
+        ``stock_tfp_em`` returns every announced suspension around the date
+        (including future starts and already-ended periods). We keep only the
+        codes actually suspended on ``date``: ``suspend_start <= date`` and
+        (``suspend_end`` is null or ``suspend_end >= date``). This makes the
+        table a clean "suspended on this day" snapshot the main app can join.
+        """
+        import akshare as ak
+
+        date = self._norm_date(params.get("date"))
+        if not date:
+            raise ProviderError(
+                "invalid_params",
+                "suspension requires date (YYYY-MM-DD)",
+                dataset="suspension",
+                source=self.name,
+            )
+        upstream_date = date.replace("-", "")
+
+        try:
+            df = _run_with_timeout(lambda: ak.stock_tfp_em(date=upstream_date))
+        except Exception as exc:  # noqa: BLE001
+            raise _classify_exception(exc)
+
+        if df is None or getattr(df, "empty", True):
+            # A valid but empty response means "no suspended stocks that day",
+            # which is a legitimate state (unlike limit_pool). Return an empty
+            # successful result so the scheduler does not treat it as missing.
+            return FetchResult(
+                dataset="suspension",
+                source=self.name,
+                rows=[],
+                raw=f"suspension: date={date} empty",
+                schema_version=SUSPENSION_SCHEMA_VERSION,
+                meta={"path": "snapshot", "empty": True},
+            )
+
+        rows: list[dict[str, Any]] = []
+        for _, r in df.iterrows():
+            code = normalize_code(r.get("代码"))
+            if not code:
+                continue
+            start = self._norm_date(r.get("停牌时间"))
+            end = self._norm_date(r.get("停牌截止时间"))
+            # Keep only names suspended on the requested day.
+            if start is None or start > date:
+                continue
+            if end is not None and end < date:
+                continue
+            rows.append(
+                {
+                    "date": date,
+                    "code": code,
+                    "name": str(r.get("名称")).strip() if r.get("名称") is not None else None,
+                    "suspend_start": start,
+                    "suspend_end": end,
+                    "suspend_duration": (
+                        str(r.get("停牌期限")).strip()
+                        if r.get("停牌期限") is not None
+                        else None
+                    ),
+                    "reason": (
+                        str(r.get("停牌原因")).strip()
+                        if r.get("停牌原因") is not None
+                        else None
+                    ),
+                    "market": (
+                        str(r.get("所属市场")).strip()
+                        if r.get("所属市场") is not None
+                        else None
+                    ),
+                    "resume_date": self._norm_date(r.get("预计复牌时间")),
+                    "schema_version": SUSPENSION_SCHEMA_VERSION,
+                }
+            )
+
+        if not rows:
+            raise OutOfRange(
+                "suspension",
+                source=self.name,
+                detail=f"no suspended stocks on {date}",
+            )
+
+        return FetchResult(
+            dataset="suspension",
+            source=self.name,
+            rows=rows,
+            raw=f"suspension: date={date} rows={len(rows)}",
+            schema_version=SUSPENSION_SCHEMA_VERSION,
+            meta={"path": "snapshot"},
+        )
+
     # ---- helpers ----------------------------------------------------------
     @staticmethod
     def _ratio_to_pct(value: Any) -> float | None:
@@ -687,6 +786,8 @@ class AkshareProvider:
             return self._fetch_daily_bars(params)
         if dataset == "limit_pool":
             return self._fetch_limit_pool(params)
+        if dataset == "suspension":
+            return self._fetch_suspension(params)
         from .base import UnsupportedDataset
 
         raise UnsupportedDataset(dataset, source=self.name)

@@ -21,7 +21,7 @@ import (
 
 // defaultScheduleDatasets is the ordered set of datasets a scheduled pass
 // collects before computing picks. securities is a snapshot (no date).
-var defaultScheduleDatasets = []string{"securities", "daily_bars", "limit_pool", "free_float"}
+var defaultScheduleDatasets = []string{"securities", "daily_bars", "limit_pool", "free_float", "suspension"}
 
 // Completeness thresholds. A dataset counts as "complete" for the day once it
 // has at least this many canonical rows (daily_bars additionally requires
@@ -444,6 +444,10 @@ func datasetComplete(dataset string, rows, secRows int) bool {
 		return rows >= 1
 	case "free_float":
 		return rows >= minFreeFloatRows
+	case "suspension":
+		// "No suspended stocks" is a valid state; a successful (possibly empty)
+		// snapshot always counts as complete.
+		return true
 	default:
 		return rows > 0
 	}

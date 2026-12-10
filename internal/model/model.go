@@ -200,3 +200,62 @@ type FetchRun struct {
 	Attempts    string `json:"attempts"`
 	RawPayload  string `json:"raw_payload"`
 }
+
+// StockSearchRow is one row of the individual-stock search result. It is driven
+// by the securities universe (so suspended stocks without a bar still appear)
+// left-joined with the date's daily bar, free_float, limit_pool and suspension.
+// Price fields are pointers because a suspended stock has no bar that day.
+type StockSearchRow struct {
+	Code            string   `json:"code"`
+	Name            string   `json:"name"`
+	Board           string   `json:"board"`
+	Close           *float64 `json:"close"`
+	PctChg          *float64 `json:"pct_chg"`
+	Turnover        *float64 `json:"turnover"`
+	Amount          *float64 `json:"amount"`
+	FreeFloatMktcap *float64 `json:"free_float_mktcap"`
+	IsLimitUp       bool     `json:"is_limit_up"`
+	IsFailedLimit   bool     `json:"is_failed_limit"`
+	IsSuspended     bool     `json:"is_suspended"`
+}
+
+// StockSearchResult is the search response envelope.
+type StockSearchResult struct {
+	Date string           `json:"date"`
+	Rows []StockSearchRow `json:"rows"`
+}
+
+// StockSuspension is the suspension snapshot for one stock on a date.
+type StockSuspension struct {
+	IsSuspended     bool   `json:"is_suspended"`
+	SuspendStart    string `json:"suspend_start,omitempty"`
+	SuspendEnd      string `json:"suspend_end,omitempty"`
+	SuspendDuration string `json:"suspend_duration,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	Market          string `json:"market,omitempty"`
+	ResumeDate      string `json:"resume_date,omitempty"`
+}
+
+// StockDetail is the individual-stock detail card payload. Price fields are
+// pointers so a suspended stock (no bar) still returns a card.
+type StockDetail struct {
+	Date             string           `json:"date"`
+	Code             string           `json:"code"`
+	Name             string           `json:"name"`
+	Board            string           `json:"board"`
+	ListDate         string           `json:"list_date"`
+	IsST             bool             `json:"is_st"`
+	Open             *float64         `json:"open"`
+	High             *float64         `json:"high"`
+	Low              *float64         `json:"low"`
+	Close            *float64         `json:"close"`
+	PreClose         *float64         `json:"pre_close"`
+	PctChg           *float64         `json:"pct_chg"`
+	Volume           *float64         `json:"volume"`
+	Amount           *float64         `json:"amount"`
+	Turnover         *float64         `json:"turnover"`
+	FreeFloatMktcap  *float64         `json:"free_float_mktcap"`
+	LimitStatus      string           `json:"limit_status"`
+	ConsecutiveCount *int             `json:"consecutive_count"`
+	Suspension       *StockSuspension `json:"suspension"`
+}

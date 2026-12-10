@@ -10,7 +10,13 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 # Canonical datasets. Keep in sync with docs/DATASETS.md.
-DATASETS: tuple[str, ...] = ("securities", "daily_bars", "limit_pool", "free_float")
+DATASETS: tuple[str, ...] = (
+    "securities",
+    "daily_bars",
+    "limit_pool",
+    "free_float",
+    "suspension",
+)
 
 
 class ProviderError(Exception):

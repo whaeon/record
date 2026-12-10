@@ -56,6 +56,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	api.GET("/calendar", h.ListCalendar)
 
 	h.registerDatasource(api)
+	h.registerStocks(api)
 	h.registerSelection(api)
 	h.registerScheduler(api)
 }
