@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react"
-import { ClipboardList, GripVertical, History, Search } from "lucide-react"
+import { ClipboardList, Ellipsis, GripVertical, History, Plus, Search, Trash2 } from "lucide-react"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { toast } from "sonner"
 import {
   createStrategy,
@@ -36,7 +37,6 @@ import {
 import {
   Dialog,
   DialogContent,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -47,7 +47,7 @@ function formatDateTime(iso: string): string {
   return d.toLocaleString("zh-CN", { hour12: false })
 }
 
-function summarize(text: string, max = 48): string {
+function summarize(text: string, max = 60): string {
   const t = text.replace(/\s+/g, " ").trim()
   if (t.length <= max) return t
   return `${t.slice(0, max)}...`
@@ -73,22 +73,24 @@ export function StrategyManageDialog({
   const [strategies, setStrategies] = useState<Strategy[]>([])
   const [loading, setLoading] = useState(false)
   const [reordering, setReordering] = useState(false)
+  const [toggling, setToggling] = useState(false)
   const dragFrom = useRef<number | null>(null)
+
+  const [strategySearch, setStrategySearch] = useState("")
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [isCreating, setIsCreating] = useState(false)
+  const [editorOpen, setEditorOpen] = useState(false)
+
   const [name, setName] = useState("")
   const [detail, setDetail] = useState("")
-  const [createParams, setCreateParams] = useState<StrategyParams>(DEFAULT_STRATEGY_PARAMS)
-  const [creating, setCreating] = useState(false)
+  const [params, setParams] = useState<StrategyParams>(DEFAULT_STRATEGY_PARAMS)
+  const [note, setNote] = useState("")
+  const [saving, setSaving] = useState(false)
+
   const [pendingDelete, setPendingDelete] = useState<Strategy | null>(null)
   const [deleting, setDeleting] = useState(false)
-  const [strategySearch, setStrategySearch] = useState("")
   const [pendingDeactivate, setPendingDeactivate] = useState<Strategy | null>(null)
-  const [toggling, setToggling] = useState(false)
-  const [editing, setEditing] = useState<Strategy | null>(null)
-  const [editName, setEditName] = useState("")
-  const [editDetail, setEditDetail] = useState("")
-  const [editParams, setEditParams] = useState<StrategyParams>(DEFAULT_STRATEGY_PARAMS)
-  const [editNote, setEditNote] = useState("")
-  const [savingEdit, setSavingEdit] = useState(false)
+
   const [historyFor, setHistoryFor] = useState<Strategy | null>(null)
   const [revisions, setRevisions] = useState<StrategyRevision[]>([])
   const [loadingRevisions, setLoadingRevisions] = useState(false)
@@ -102,19 +104,49 @@ export function StrategyManageDialog({
     return strategies.filter((s) => s.name.toLowerCase().includes(q))
   }, [strategies, strategySearch])
 
-  async function refreshStrategies(notify = false) {
-    const list = await listStrategies()
-    setStrategies(list)
-    if (notify) onChanged?.()
+  const selected = useMemo(
+    () => strategies.find((s) => s.id === selectedId) ?? null,
+    [strategies, selectedId]
+  )
+
+  // 切换选中的策略时载入其当前内容，避免输入过程中被无关刷新覆盖。
+  const selectedKey = isCreating ? null : (selected?.id ?? null)
+  useEffect(() => {
+    if (isCreating || !selected) return
+    setName(selected.name)
+    setDetail(selected.current_detail)
+    setParams(selected.params ?? DEFAULT_STRATEGY_PARAMS)
+    setNote("")
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey, isCreating])
+
+  function resetCreateForm() {
+    setName("")
+    setDetail("")
+    setParams(DEFAULT_STRATEGY_PARAMS)
+    setNote("")
+  }
+
+  function refreshStrategies(notify = false) {
+    return listStrategies().then((list) => {
+      setStrategies(list)
+      if (notify) onChanged?.()
+      return list
+    })
   }
 
   useEffect(() => {
     if (!open) return
     let cancelled = false
     setLoading(true)
+    setEditorOpen(false)
     listStrategies()
       .then((list) => {
-        if (!cancelled) setStrategies(list)
+        if (cancelled) return
+        setStrategies(list)
+        setStrategySearch("")
+        setIsCreating(list.length === 0)
+        setSelectedId(list[0]?.id ?? null)
       })
       .catch((err: unknown) => {
         if (!cancelled) toastApiError(err, "加载交易策略失败")
@@ -127,7 +159,20 @@ export function StrategyManageDialog({
     }
   }, [open])
 
-  async function onCreate(e: FormEvent) {
+  function startCreate() {
+    setEditorOpen(true)
+    setIsCreating(true)
+    setSelectedId(null)
+    resetCreateForm()
+  }
+
+  function selectStrategy(s: Strategy) {
+    setEditorOpen(true)
+    setIsCreating(false)
+    setSelectedId(s.id)
+  }
+
+  async function onSave(e: FormEvent) {
     e.preventDefault()
     const trimmedName = name.trim()
     const trimmedDetail = detail.trim()
@@ -139,77 +184,41 @@ export function StrategyManageDialog({
       toast.error("策略内容不能为空")
       return
     }
-    if (strategies.some((s) => s.name === trimmedName)) {
+    if (strategies.some((s) => s.id !== selectedId && s.name === trimmedName)) {
       toast.error("交易策略名称已存在")
       return
     }
-    setCreating(true)
+    setSaving(true)
     try {
-      await createStrategy({
-        name: trimmedName,
-        current_detail: trimmedDetail,
-        params: createParams,
-      })
-      setName("")
-      setDetail("")
-      setCreateParams(DEFAULT_STRATEGY_PARAMS)
-      await refreshStrategies(true)
-      toast.success("已创建交易策略")
+      if (isCreating || !selected) {
+        const created = await createStrategy({
+          name: trimmedName,
+          current_detail: trimmedDetail,
+          params,
+        })
+        await refreshStrategies(true)
+        setIsCreating(false)
+        setSelectedId(created.id)
+        toast.success("已创建交易策略")
+      } else {
+        await updateStrategy(selected.id, {
+          name: trimmedName,
+          current_detail: trimmedDetail,
+          params,
+          note: note.trim(),
+        })
+        await refreshStrategies(true)
+        setNote("")
+        toast.success("已保存")
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         toast.error("交易策略名称已存在")
       } else {
-        toastApiError(err, "创建失败", () => void onCreate(e))
+        toastApiError(err, "保存失败", () => void onSave(e))
       }
     } finally {
-      setCreating(false)
-    }
-  }
-
-  function openEdit(s: Strategy) {
-    setEditing(s)
-    setEditName(s.name)
-    setEditDetail(s.current_detail)
-    setEditParams(s.params ?? DEFAULT_STRATEGY_PARAMS)
-    setEditNote("")
-  }
-
-  async function onSaveEdit(e: FormEvent) {
-    e.preventDefault()
-    if (!editing) return
-    const trimmedName = editName.trim()
-    const trimmedDetail = editDetail.trim()
-    if (!trimmedName) {
-      toast.error("请填写交易策略名称")
-      return
-    }
-    if (!trimmedDetail) {
-      toast.error("策略内容不能为空")
-      return
-    }
-    if (strategies.some((s) => s.id !== editing.id && s.name === trimmedName)) {
-      toast.error("交易策略名称已存在")
-      return
-    }
-    setSavingEdit(true)
-    try {
-      await updateStrategy(editing.id, {
-        name: trimmedName,
-        current_detail: trimmedDetail,
-        params: editParams,
-        note: editNote.trim(),
-      })
-      setEditing(null)
-      await refreshStrategies(true)
-      toast.success("已保存")
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        toast.error("交易策略名称已存在")
-      } else {
-        toastApiError(err, "保存失败")
-      }
-    } finally {
-      setSavingEdit(false)
+      setSaving(false)
     }
   }
 
@@ -301,8 +310,17 @@ export function StrategyManageDialog({
     try {
       await deleteStrategy(pendingDelete.id)
       toast.success("已删除交易策略")
+      if (selectedId === pendingDelete.id) {
+        setSelectedId(null)
+        setIsCreating(true)
+        resetCreateForm()
+      }
       setPendingDelete(null)
-      await refreshStrategies(true)
+      const list = await refreshStrategies(true)
+      if (list.length > 0 && selectedId === pendingDelete.id) {
+        setSelectedId(list[0].id)
+        setIsCreating(false)
+      }
     } catch (err) {
       toastApiError(err, "删除失败")
     } finally {
@@ -310,154 +328,227 @@ export function StrategyManageDialog({
     }
   }
 
+  const formMode = isCreating || !selected ? "create" : "edit"
+
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="flex! h-[min(90vh,44rem)] max-h-[90vh] flex-col overflow-hidden sm:max-w-2xl">
-          <DialogHeader className="shrink-0">
-            <DialogTitle>管理交易策略</DialogTitle>
+        <DialogContent className="flex! h-[min(92vh,46rem)] max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
+          <DialogHeader className="shrink-0 gap-1 border-b px-5 pt-5 pb-4">
+            <DialogTitle className="text-lg">策略管理</DialogTitle>
+            <p className="text-xs text-muted-foreground">
+              选择策略即可编辑，拖动手柄可调整展示顺序。
+            </p>
           </DialogHeader>
-          <div className="flex min-h-0 flex-1 flex-col gap-6">
-            <form className="grid shrink-0 gap-4" onSubmit={onCreate}>
-              <div className="grid gap-2">
-                <Label htmlFor="strategy-name">名称</Label>
-                <Input
-                  id="strategy-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="交易策略名称"
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="strategy-detail">策略内容</Label>
-                <Textarea
-                  id="strategy-detail"
-                  value={detail}
-                  onChange={(e) => setDetail(e.target.value)}
-                  placeholder="策略内容不可为空"
-                  rows={4}
-                />
-              </div>
-              <StrategyParamsEditor
-                value={createParams}
-                onChange={setCreateParams}
-                idPrefix="create"
-              />
-              <Button type="submit" disabled={creating}>
-                {creating ? "创建中..." : "新建交易策略"}
-              </Button>
-            </form>
 
-            <div className="flex min-h-0 flex-1 flex-col gap-3">
-              <h3 className="shrink-0 text-sm font-medium">已有交易策略</h3>
-              {loading ? (
-                <ListSkeleton />
-              ) : empty ? (
-                <EmptyState
-                  icon={ClipboardList}
-                  title="暂无交易策略"
-                  description="先创建一个交易策略，再录入每日指标。"
-                />
-              ) : (
-                <>
-                  <div className="grid shrink-0 gap-2">
-                    <Label htmlFor="strategy-search">搜索</Label>
-                    <Input
-                      id="strategy-search"
-                      value={strategySearch}
-                      onChange={(e) => setStrategySearch(e.target.value)}
-                      placeholder="按名称搜索"
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      拖拽可调整策略顺序{searching ? "（搜索时不可拖）" : ""}
-                    </p>
-                  </div>
-                  {filteredStrategies.length === 0 ? (
-                    <EmptyState
-                      icon={Search}
-                      title="未找到匹配的交易策略"
-                      description="换个关键词试试，或清空搜索查看全部。"
-                    />
-                  ) : (
-                    <ul className="grid min-h-0 flex-1 gap-3 overflow-y-auto overscroll-contain pr-1">
-                      {filteredStrategies.map((s, index) => (
+          <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
+            <div className={`${editorOpen ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col gap-3 bg-muted/20 p-4 md:border-r`}>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={strategySearch}
+                    onChange={(e) => setStrategySearch(e.target.value)}
+                    placeholder="按名称搜索"
+                    className="h-9 pl-8"
+                    aria-label="搜索交易策略"
+                  />
+                </div>
+                <Button type="button" size="sm" disabled={loading || saving} onClick={startCreate} className="h-9 shrink-0">
+                  <Plus className="size-4" />
+                  新建
+                </Button>
+              </div>
+
+              <div className="flex shrink-0 items-center justify-between text-xs text-muted-foreground">
+                <span>共 {filteredStrategies.length} 个策略</span>
+                {searching ? <span>搜索时不可拖拽排序</span> : null}
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
+                {loading ? (
+                  <ListSkeleton rows={5} />
+                ) : empty ? (
+                  <EmptyState
+                    icon={ClipboardList}
+                    title="暂无交易策略"
+                    description="点击上方「新建」创建第一个策略。"
+                  />
+                ) : filteredStrategies.length === 0 ? (
+                  <EmptyState
+                    icon={Search}
+                    title="未找到匹配的策略"
+                    description="换个关键词，或清空搜索查看全部。"
+                  />
+                ) : (
+                  <ul className="grid gap-2">
+                    {filteredStrategies.map((s, index) => {
+                      const active = !isCreating && s.id === selectedId
+                      return (
                         <li
                           key={s.id}
-                          className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3"
                           onDragOver={onDragOver}
                           onDrop={(e) => onDrop(e, index)}
+                          className={`flex items-start gap-2 rounded-lg border p-2.5 transition-colors ${
+                            active ? "border-primary/60 bg-primary/5" : "hover:bg-muted/50"
+                          }`}
                         >
-                          <div className="flex min-w-0 flex-1 gap-2">
-                            {canDrag ? (
-                              <button
-                                type="button"
-                                className="mt-0.5 shrink-0 cursor-grab text-muted-foreground active:cursor-grabbing"
-                                draggable
-                                aria-label={`拖拽调整 ${s.name} 的顺序`}
-                                onDragStart={(e) => onDragStart(e, index)}
-                                onDragEnd={() => {
-                                  dragFrom.current = null
-                                }}
-                              >
-                                <GripVertical className="size-4" />
-                              </button>
-                            ) : null}
-                            <div className="min-w-0 flex-1 grid gap-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-medium">{s.name}</span>
-                                {!s.is_active ? (
-                                  <span className="text-xs text-muted-foreground">已停用</span>
-                                ) : null}
-                              </div>
-                              <p className="text-sm text-muted-foreground">{summarize(s.current_detail)}</p>
-                              <p className="text-xs text-muted-foreground">
-                                创建 {formatDateTime(s.created_at)} · 最后修改 {formatDateTime(s.updated_at)}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex w-full flex-wrap gap-2 md:w-auto">
-                            <Button
+                          {canDrag ? (
+                            <button
                               type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={toggling}
-                              onClick={() =>
-                                s.is_active ? setPendingDeactivate(s) : void onActivate(s)
-                              }
+                              className="mt-1 shrink-0 cursor-grab text-muted-foreground/70 active:cursor-grabbing"
+                              draggable
+                              aria-label={`拖拽调整 ${s.name} 的顺序`}
+                              onDragStart={(e) => onDragStart(e, index)}
+                              onDragEnd={() => {
+                                dragFrom.current = null
+                              }}
                             >
-                              {s.is_active ? "停用" : "启用"}
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => openEdit(s)}
-                            >
-                              编辑
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => openHistory(s)}
-                            >
-                              改动记录
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="destructive"
-                              size="sm"
-                              onClick={() => setPendingDelete(s)}
-                            >
-                              删除
-                            </Button>
-                          </div>
+                              <GripVertical className="size-4" />
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            disabled={saving}
+                            aria-current={active ? "true" : undefined}
+                            onClick={() => selectStrategy(s)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <span className="min-w-0 wrap-anywhere font-medium">{s.name}</span>
+                              <span className={`shrink-0 rounded px-1 py-0.5 text-[10px] ${s.is_active ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
+                                {s.is_active ? "已启用" : "已停用"}
+                              </span>
+                            </span>
+                            <span className="mt-0.5 block wrap-anywhere text-xs text-muted-foreground">
+                              {summarize(s.current_detail)}
+                            </span>
+                            <span className="mt-1 block text-[11px] text-muted-foreground/80">
+                              最后修改 {formatDateTime(s.updated_at)}
+                            </span>
+                          </button>
+                          <DropdownMenu modal={false}>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" variant="ghost" size="icon-sm" disabled={saving} aria-label={`${s.name}的更多操作`}>
+                                <Ellipsis className="size-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem disabled={toggling} onSelect={() => (s.is_active ? setPendingDeactivate(s) : void onActivate(s))}>
+                                <span className={`size-2 rounded-full ${s.is_active ? "bg-emerald-500" : "bg-muted-foreground/40"}`} />
+                                {s.is_active ? "停用策略" : "启用策略"}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => void openHistory(s)}><History />改动记录</DropdownMenuItem>
+                              <DropdownMenuItem variant="destructive" onSelect={() => setPendingDelete(s)}><Trash2 />删除策略</DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </li>
-                      ))}
-                    </ul>
-                  )}
-                </>
-              )}
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <div className={`${editorOpen ? "flex" : "hidden md:flex"} min-h-0 min-w-0 flex-col`}>
+              <div className="shrink-0 px-5 pt-3 md:hidden">
+                <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setEditorOpen(false)}>
+                  ← 返回策略列表
+                </Button>
+              </div>
+              <div className="flex shrink-0 items-center justify-between gap-2 px-5 pt-4">
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-medium">
+                    {formMode === "create" ? "新建交易策略" : `编辑 · ${selected?.name ?? ""}`}
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    {formMode === "create"
+                      ? "填写名称与策略说明，并按需设置下方选股条件。"
+                      : `创建于 ${selected ? formatDateTime(selected.created_at) : "-"}`}
+                  </p>
+                </div>
+                {formMode === "edit" && selected ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={toggling}
+                    onClick={() =>
+                      selected.is_active ? setPendingDeactivate(selected) : void onActivate(selected)
+                    }
+                  >
+                    {selected.is_active ? "停用该策略" : "启用该策略"}
+                  </Button>
+                ) : null}
+              </div>
+
+              <form className="flex min-h-0 flex-1 flex-col" onSubmit={onSave}>
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+                  <div className="grid gap-4">
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="strategy-name">策略名称</Label>
+                      <Input
+                        id="strategy-name"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="例如：强势首板回封"
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="strategy-detail">策略内容</Label>
+                      <Textarea
+                        id="strategy-detail"
+                        value={detail}
+                        onChange={(e) => setDetail(e.target.value)}
+                        placeholder="用文字描述策略逻辑、适用场景与观察要点，内容不可为空。"
+                        rows={5}
+                      />
+                    </div>
+                    <StrategyParamsEditor value={params} onChange={setParams} idPrefix="manage" />
+                    {formMode === "edit" ? (
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="strategy-note">本次改动说明（可选）</Label>
+                        <Input
+                          id="strategy-note"
+                          value={note}
+                          onChange={(e) => setNote(e.target.value)}
+                          placeholder="仅内容变化时写入改动记录"
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3">
+                  <span className="text-xs text-muted-foreground">
+                    {formMode === "create" ? "创建后自动出现在录入选项" : "修改内容会在改动记录中留痕"}
+                  </span>
+                  <div className="flex gap-2">
+                    {formMode === "edit" ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          if (!selected) return
+                          setName(selected.name)
+                          setDetail(selected.current_detail)
+                          setParams(selected.params ?? DEFAULT_STRATEGY_PARAMS)
+                          setNote("")
+                        }}
+                      >
+                        还原
+                      </Button>
+                    ) : (
+                      <Button type="button" variant="outline" onClick={resetCreateForm}>
+                        清空
+                      </Button>
+                    )}
+                    <Button type="submit" disabled={saving}>
+                      {saving ? "保存中..." : formMode === "create" ? "创建策略" : "保存修改"}
+                    </Button>
+                  </div>
+                </div>
+              </form>
             </div>
           </div>
         </DialogContent>
@@ -515,61 +606,10 @@ export function StrategyManageDialog({
         </AlertDialogContent>
       </AlertDialog>
 
-      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>编辑交易策略</DialogTitle>
-          </DialogHeader>
-          <form className="grid gap-4" onSubmit={onSaveEdit}>
-            <div className="grid gap-2">
-              <Label htmlFor="edit-name">名称</Label>
-              <Input
-                id="edit-name"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="edit-detail">策略内容</Label>
-              <Textarea
-                id="edit-detail"
-                value={editDetail}
-                onChange={(e) => setEditDetail(e.target.value)}
-                rows={6}
-              />
-            </div>
-            <StrategyParamsEditor
-              value={editParams}
-              onChange={setEditParams}
-              idPrefix="edit"
-            />
-            <div className="grid gap-2">
-              <Label htmlFor="edit-note">本次改动说明（可选）</Label>
-              <Input
-                id="edit-note"
-                value={editNote}
-                onChange={(e) => setEditNote(e.target.value)}
-                placeholder="仅内容变化时写入改动记录"
-              />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setEditing(null)}>
-                取消
-              </Button>
-              <Button type="submit" disabled={savingEdit}>
-                {savingEdit ? "保存中..." : "保存"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
       <Dialog open={historyFor !== null} onOpenChange={(open) => !open && setHistoryFor(null)}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>
-              改动记录{historyFor ? ` · ${historyFor.name}` : ""}
-            </DialogTitle>
+            <DialogTitle>改动记录{historyFor ? ` · ${historyFor.name}` : ""}</DialogTitle>
           </DialogHeader>
           {loadingRevisions ? (
             <ListSkeleton rows={3} />
@@ -580,9 +620,7 @@ export function StrategyManageDialog({
               {revisions.map((rev) => (
                 <li key={rev.id} className="grid gap-1">
                   <div className="text-sm font-medium">{formatDateTime(rev.changed_at)}</div>
-                  {rev.note ? (
-                    <p className="text-sm text-muted-foreground">{rev.note}</p>
-                  ) : null}
+                  {rev.note ? <p className="text-sm text-muted-foreground">{rev.note}</p> : null}
                   <details className="rounded-lg border bg-muted/30 p-2">
                     <summary className="cursor-pointer text-sm text-muted-foreground">
                       查看内容快照

@@ -115,7 +115,6 @@ export function MetricsEntryDialog({
   const [conflict, setConflict] = useState<StrategyMetric | null>(null)
   const [updating, setUpdating] = useState(false)
 
-  const [batchDate, setBatchDate] = useState(initialDate ?? todayISO())
   const [batchRows, setBatchRows] = useState<Record<number, BatchRow>>({})
   const [batchSubmitting, setBatchSubmitting] = useState(false)
   const [batchConflicts, setBatchConflicts] = useState<
@@ -137,7 +136,6 @@ export function MetricsEntryDialog({
     if (!open) return
     const d = initialDate ?? todayISO()
     setDate(d)
-    setBatchDate(d)
     setMode("batch")
     setBatchRows({})
     setStrategyId(0)
@@ -234,7 +232,7 @@ export function MetricsEntryDialog({
       items.push({
         strategy: s,
         payload: {
-          date: batchDate,
+          date,
           strategy_id: s.id,
           total_picks: parsed.total_picks,
           limit_up_count: parsed.limit_up_count,
@@ -334,234 +332,306 @@ export function MetricsEntryDialog({
     </Button>
   )
 
+  const filledCount = activeStrategies.filter((s) => {
+    const row = batchRowFor(s.id)
+    return [row.totalPicks, row.limitUpCount, row.failedLimitCount].some((v) => v.trim() !== "")
+  }).length
+
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
-          <DialogHeader>
-            <DialogTitle>录入指标</DialogTitle>
+        <DialogContent className="flex! h-[min(92vh,42rem)] max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+          <DialogHeader className="shrink-0 gap-1 border-b px-5 pt-5 pb-4">
+            <DialogTitle className="text-lg">录入指标</DialogTitle>
+            <p className="text-xs text-muted-foreground">
+              同一日期可一次填写多个策略；留空的策略不会提交。
+            </p>
           </DialogHeader>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant={mode === "batch" ? "default" : "outline"}
-              onClick={() => setMode("batch")}
-            >
-              批量
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={mode === "single" ? "default" : "outline"}
-              onClick={() => setMode("single")}
-            >
-              单条
-            </Button>
+
+          <div className="flex shrink-0 items-center gap-2 px-5 pt-4">
+            <div className="inline-flex rounded-lg border p-0.5">
+              <Button
+                type="button"
+                size="sm"
+                variant={mode === "batch" ? "secondary" : "ghost"}
+                className="h-7"
+                onClick={() => setMode("batch")}
+              >
+                批量录入
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={mode === "single" ? "secondary" : "ghost"}
+                className="h-7"
+                onClick={() => setMode("single")}
+              >
+                单条录入
+              </Button>
+            </div>
+            <span className="ml-auto text-xs text-muted-foreground">
+              {mode === "batch" ? `${filledCount}/${activeStrategies.length} 个策略已填` : `共 ${activeStrategies.length} 个启用策略`}
+            </span>
           </div>
+
           {noActive ? (
-            <EmptyState
-              icon={ClipboardList}
-              title={empty ? "请先创建交易策略" : "请先启用交易策略"}
-              description={empty ? "创建后即可录入每日指标。" : "启用至少一个策略后再录入。"}
-              action={emptyAction}
-            />
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
+              <EmptyState
+                icon={ClipboardList}
+                title={empty ? "请先创建交易策略" : "请先启用交易策略"}
+                description={empty ? "创建后即可录入每日指标。" : "启用至少一个策略后再录入。"}
+                action={emptyAction}
+              />
+            </div>
           ) : mode === "batch" ? (
-            <div className="grid gap-4">
-              <div className="grid gap-2">
-                <Label htmlFor="batch-date">日期</Label>
-                <DatePicker id="batch-date" mode="entry" value={batchDate} dates={dates} onChange={setBatchDate} />
+            <form
+              className="flex min-h-0 flex-1 flex-col"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void onSubmitBatch()
+              }}
+            >
+              <div className="shrink-0 px-5 py-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <Label htmlFor="batch-date" className="shrink-0 text-xs text-muted-foreground">
+                    录入日期
+                  </Label>
+                  <DatePicker id="batch-date" className="w-40 max-w-full" mode="entry" value={date} dates={dates} onChange={setDate} />
+                </div>
               </div>
-              <ul className="grid gap-3 md:hidden">
-                {activeStrategies.map((s) => {
-                  const row = batchRowFor(s.id)
-                  return (
-                    <li key={s.id} className="grid gap-3 rounded-lg border p-3">
-                      <div className="font-medium">{s.name}</div>
-                      <div className="grid gap-2">
-                        <Label htmlFor={`batch-picks-${s.id}`}>筛出票数</Label>
-                        <Input
-                          id={`batch-picks-${s.id}`}
-                          type="number"
-                          min={0}
-                          step={1}
-                          inputMode="numeric"
-                          value={row.totalPicks}
-                          onChange={(e) => setBatchField(s.id, "totalPicks", e.target.value)}
-                        />
-                      </div>
-                      <div className="grid gap-2">
-                        <Label htmlFor={`batch-limit-${s.id}`}>涨停数</Label>
-                        <Input
-                          id={`batch-limit-${s.id}`}
-                          type="number"
-                          min={0}
-                          step={1}
-                          inputMode="numeric"
-                          value={row.limitUpCount}
-                          onChange={(e) => setBatchField(s.id, "limitUpCount", e.target.value)}
-                        />
-                      </div>
-                      <div className="grid gap-2">
-                        <Label htmlFor={`batch-fail-${s.id}`}>炸板数</Label>
-                        <Input
-                          id={`batch-fail-${s.id}`}
-                          type="number"
-                          min={0}
-                          step={1}
-                          inputMode="numeric"
-                          value={row.failedLimitCount}
-                          onChange={(e) => setBatchField(s.id, "failedLimitCount", e.target.value)}
-                        />
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-              <div className="hidden md:block">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>交易策略</TableHead>
-                      <TableHead>筛出票数</TableHead>
-                      <TableHead>涨停数</TableHead>
-                      <TableHead>炸板数</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {activeStrategies.map((s) => {
-                      const row = batchRowFor(s.id)
-                      return (
-                        <TableRow key={s.id}>
-                          <TableCell className="font-medium">{s.name}</TableCell>
-                          <TableCell>
+
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
+                {/* 桌面：表格 */}
+                <div className="hidden overflow-hidden rounded-lg border md:block">
+                  <Table>
+                    <TableHeader className="sticky top-0 z-10 bg-muted/60">
+                      <TableRow>
+                        <TableHead className="w-[38%]">交易策略</TableHead>
+                        <TableHead>筛出票数</TableHead>
+                        <TableHead>涨停数</TableHead>
+                        <TableHead>炸板数</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {activeStrategies.map((s) => {
+                        const row = batchRowFor(s.id)
+                        const filled = [row.totalPicks, row.limitUpCount, row.failedLimitCount].some(
+                          (v) => v.trim() !== ""
+                        )
+                        return (
+                          <TableRow key={s.id} className={filled ? "bg-primary/[0.04]" : undefined}>
+                            <TableCell className="font-medium">
+                              <span className="flex items-center gap-1.5">
+                                <span
+                                  className={`size-1.5 rounded-full ${filled ? "bg-primary" : "bg-muted-foreground/30"}`}
+                                />
+                                {s.name}
+                              </span>
+                            </TableCell>
+                            <TableCell>
+                              <Input
+                                type="number"
+                                min={0}
+                                step={1}
+                                inputMode="numeric"
+                                className="h-8"
+                                aria-label={`${s.name} 筛出票数`}
+                                value={row.totalPicks}
+                                onChange={(e) => setBatchField(s.id, "totalPicks", e.target.value)}
+                              />
+                            </TableCell>
+                            <TableCell>
+                              <Input
+                                type="number"
+                                min={0}
+                                step={1}
+                                inputMode="numeric"
+                                className="h-8"
+                                aria-label={`${s.name} 涨停数`}
+                                value={row.limitUpCount}
+                                onChange={(e) => setBatchField(s.id, "limitUpCount", e.target.value)}
+                              />
+                            </TableCell>
+                            <TableCell>
+                              <Input
+                                type="number"
+                                min={0}
+                                step={1}
+                                inputMode="numeric"
+                                className="h-8"
+                                aria-label={`${s.name} 炸板数`}
+                                value={row.failedLimitCount}
+                                onChange={(e) => setBatchField(s.id, "failedLimitCount", e.target.value)}
+                              />
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+
+                {/* 移动端：卡片 */}
+                <ul className="grid gap-2 md:hidden">
+                  {activeStrategies.map((s) => {
+                    const row = batchRowFor(s.id)
+                    return (
+                      <li key={s.id} className="grid gap-2 rounded-lg border p-3">
+                        <div className="font-medium">{s.name}</div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="grid gap-1">
+                            <Label htmlFor={`batch-picks-${s.id}`} className="text-xs text-muted-foreground">
+                              筛出票数
+                            </Label>
                             <Input
+                              id={`batch-picks-${s.id}`}
                               type="number"
                               min={0}
                               step={1}
                               inputMode="numeric"
-                              aria-label={`${s.name} 筛出票数`}
+                              className="h-8"
                               value={row.totalPicks}
                               onChange={(e) => setBatchField(s.id, "totalPicks", e.target.value)}
                             />
-                          </TableCell>
-                          <TableCell>
+                          </div>
+                          <div className="grid gap-1">
+                            <Label htmlFor={`batch-limit-${s.id}`} className="text-xs text-muted-foreground">
+                              涨停数
+                            </Label>
                             <Input
+                              id={`batch-limit-${s.id}`}
                               type="number"
                               min={0}
                               step={1}
                               inputMode="numeric"
-                              aria-label={`${s.name} 涨停数`}
+                              className="h-8"
                               value={row.limitUpCount}
                               onChange={(e) => setBatchField(s.id, "limitUpCount", e.target.value)}
                             />
-                          </TableCell>
-                          <TableCell>
+                          </div>
+                          <div className="grid gap-1">
+                            <Label htmlFor={`batch-fail-${s.id}`} className="text-xs text-muted-foreground">
+                              炸板数
+                            </Label>
                             <Input
+                              id={`batch-fail-${s.id}`}
                               type="number"
                               min={0}
                               step={1}
                               inputMode="numeric"
-                              aria-label={`${s.name} 炸板数`}
+                              className="h-8"
                               value={row.failedLimitCount}
                               onChange={(e) => setBatchField(s.id, "failedLimitCount", e.target.value)}
                             />
-                          </TableCell>
-                        </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
+                          </div>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
               </div>
-              <Button type="button" disabled={batchSubmitting} onClick={() => void onSubmitBatch()}>
-                {batchSubmitting ? "提交中..." : "全部提交"}
-              </Button>
-            </div>
+
+              <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3">
+                <span className="text-xs text-muted-foreground">留空的策略会跳过，不写入数据</span>
+                <Button type="submit" disabled={batchSubmitting}>
+                  {batchSubmitting ? "提交中..." : "提交已填项"}
+                </Button>
+              </div>
+            </form>
           ) : (
-            <form className="grid gap-4" onSubmit={onSubmitMetric}>
-              <div className="grid gap-2">
-                <Label>交易策略</Label>
-                <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-                  <PopoverTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      role="combobox"
-                      aria-expanded={pickerOpen}
-                      className="w-full justify-between font-normal"
-                    >
-                      {selected ? selected.name : "选择交易策略"}
-                      <ChevronsUpDown className="size-4 opacity-50" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] p-0">
-                    <Command>
-                      <CommandInput placeholder="搜索交易策略" />
-                      <CommandList>
-                        <CommandEmpty>未找到交易策略</CommandEmpty>
-                        <CommandGroup>
-                          {activeStrategies.map((s) => (
-                            <CommandItem
-                              key={s.id}
-                              value={s.name}
-                              data-checked={s.id === strategyId || undefined}
-                              onSelect={() => {
-                                setStrategyId(s.id)
-                                setPickerOpen(false)
-                              }}
-                            >
-                              {s.name}
-                            </CommandItem>
-                          ))}
-                        </CommandGroup>
-                      </CommandList>
-                    </Command>
-                  </PopoverContent>
-                </Popover>
+            <form className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmitMetric}>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+                <div className="grid gap-4">
+                  <div className="grid gap-1.5">
+                    <Label>交易策略</Label>
+                    <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          role="combobox"
+                          aria-expanded={pickerOpen}
+                          className="w-full justify-between font-normal"
+                        >
+                          {selected ? selected.name : "选择交易策略"}
+                          <ChevronsUpDown className="size-4 opacity-50" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] p-0">
+                        <Command>
+                          <CommandInput placeholder="搜索交易策略" />
+                          <CommandList>
+                            <CommandEmpty>未找到交易策略</CommandEmpty>
+                            <CommandGroup>
+                              {activeStrategies.map((s) => (
+                                <CommandItem
+                                  key={s.id}
+                                  value={s.name}
+                                  data-checked={s.id === strategyId || undefined}
+                                  onSelect={() => {
+                                    setStrategyId(s.id)
+                                    setPickerOpen(false)
+                                  }}
+                                >
+                                  {s.name}
+                                </CommandItem>
+                              ))}
+                            </CommandGroup>
+                          </CommandList>
+                        </Command>
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="date">日期</Label>
+                    <DatePicker id="date" className="w-40 max-w-full" mode="entry" value={date} dates={dates} onChange={setDate} />
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="total_picks">筛出票数</Label>
+                      <Input
+                        id="total_picks"
+                        type="number"
+                        min={0}
+                        step={1}
+                        required
+                        value={totalPicks}
+                        onChange={(e) => setTotalPicks(Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="limit_up_count">涨停数</Label>
+                      <Input
+                        id="limit_up_count"
+                        type="number"
+                        min={0}
+                        step={1}
+                        required
+                        value={limitUpCount}
+                        onChange={(e) => setLimitUpCount(Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="failed_limit_count">炸板数</Label>
+                      <Input
+                        id="failed_limit_count"
+                        type="number"
+                        min={0}
+                        step={1}
+                        required
+                        value={failedLimitCount}
+                        onChange={(e) => setFailedLimitCount(Number(e.target.value))}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="date">日期</Label>
-                <DatePicker id="date" mode="entry" value={date} dates={dates} onChange={setDate} />
+              <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3">
+                <span className="text-xs text-muted-foreground">同日期同策略已有记录时会提示覆盖</span>
+                <Button type="submit" disabled={submitting || strategyId <= 0}>
+                  {submitting ? "提交中..." : "提交"}
+                </Button>
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="total_picks">筛出票数</Label>
-                <Input
-                  id="total_picks"
-                  type="number"
-                  min={0}
-                  step={1}
-                  required
-                  value={totalPicks}
-                  onChange={(e) => setTotalPicks(Number(e.target.value))}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="limit_up_count">涨停数</Label>
-                <Input
-                  id="limit_up_count"
-                  type="number"
-                  min={0}
-                  step={1}
-                  required
-                  value={limitUpCount}
-                  onChange={(e) => setLimitUpCount(Number(e.target.value))}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="failed_limit_count">炸板数</Label>
-                <Input
-                  id="failed_limit_count"
-                  type="number"
-                  min={0}
-                  step={1}
-                  required
-                  value={failedLimitCount}
-                  onChange={(e) => setFailedLimitCount(Number(e.target.value))}
-                />
-              </div>
-              <Button type="submit" disabled={submitting || strategyId <= 0}>
-                {submitting ? "提交中..." : "提交"}
-              </Button>
             </form>
           )}
         </DialogContent>

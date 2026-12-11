@@ -662,7 +662,7 @@ export default function MetricsChart() {
               录入
             </Button>
             <Button type="button" size="sm" variant="outline" onClick={() => setManageOpen(true)}>
-              管理交易策略
+              策略管理
             </Button>
           </div>
         </CardContent>
