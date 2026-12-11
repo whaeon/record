@@ -44,21 +44,23 @@ function SummaryCell({
   )
 }
 
-function BucketBars({ title, buckets }: { title: string; buckets: MarketBucket[] }) {
+function BucketBars({ title, buckets, tone }: { title: string; buckets: MarketBucket[]; tone: "up" | "down" }) {
   const max = useMemo(() => buckets.reduce((m, b) => Math.max(m, b.count), 0), [buckets])
+  const barClass = tone === "up" ? "bg-red-500/75" : "bg-green-500/75"
+  const valueClass = tone === "up" ? "text-red-600 dark:text-red-400" : "text-green-600 dark:text-green-400"
   return (
-    <div className="grid gap-1">
-      <div className="text-xs font-medium text-muted-foreground">{title}</div>
-      <div className="grid gap-1">
+    <div className="grid gap-2">
+      <div className={`text-xs font-medium ${valueClass}`}>{title}</div>
+      <div className="flex h-36 items-end gap-1.5 border-b border-border/70 px-1">
         {buckets.map((b) => {
-          const width = max > 0 ? Math.max((b.count / max) * 100, b.count > 0 ? 4 : 0) : 0
+          const height = max > 0 ? Math.max((b.count / max) * 100, b.count > 0 ? 4 : 0) : 0
           return (
-            <div key={b.label} className="flex items-center gap-2 text-xs tabular-nums">
-              <span className="w-10 shrink-0 text-right text-muted-foreground">{b.label}</span>
-              <div className="relative h-4 min-w-0 flex-1 overflow-hidden rounded-sm bg-muted/50">
-                <div className="h-full rounded-sm bg-primary/60" style={{ width: `${width}%` }} />
+            <div key={b.label} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1 text-[10px] tabular-nums">
+              <span className={`font-medium ${valueClass}`}>{b.count || ""}</span>
+              <div className="flex h-full w-full items-end rounded-t-sm bg-muted/40">
+                <div className={`w-full rounded-t-sm ${barClass}`} style={{ height: `${height}%` }} />
               </div>
-              <span className="w-10 shrink-0 text-right">{b.count}</span>
+              <span className="w-8 truncate text-center text-muted-foreground" title={b.label}>{b.label}</span>
             </div>
           )
         })}
@@ -149,9 +151,9 @@ export function MarketOverviewPanel() {
               </button>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <BucketBars title="涨幅分布（%）" buckets={data.up_buckets} />
-              <BucketBars title="跌幅分布（%）" buckets={data.down_buckets} />
+            <div className="grid gap-4">
+              <BucketBars title="涨幅分布（%）" buckets={data.up_buckets} tone="up" />
+              <BucketBars title="跌幅分布（%）" buckets={data.down_buckets} tone="down" />
             </div>
           </>
         )}
