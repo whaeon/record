@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { CalendarClock, Database, History, LineChart, LogOut, Menu, NotebookPen, Search, TableProperties } from "lucide-react"
+import { CalendarClock, Database, History, LineChart, LogOut, Menu, NotebookPen, TableProperties } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { DataStatusBar } from "@/components/data-status-bar"
@@ -23,14 +23,12 @@ import DatasourcePage from "@/pages/Datasource"
 import DatasourceRunsPage from "@/pages/DatasourceRuns"
 import DatasourceDataPage from "@/pages/DatasourceData"
 import SchedulerPage from "@/pages/Scheduler"
-import StocksPage from "@/pages/Stocks"
 
 const navGroups = [
   {
     title: "复盘",
     items: [
       { to: "/", label: "策略回顾", icon: LineChart, end: true },
-      { to: "/stocks", label: "个股搜索", icon: Search, end: false },
       { to: "/notes", label: "复盘记录", icon: NotebookPen, end: false },
     ],
   },
@@ -186,7 +184,6 @@ function App() {
             <Routes>
               <Route path="/" element={<MetricsChart />} />
               <Route path="/chart" element={<ChartRedirect />} />
-              <Route path="/stocks" element={<StocksPage />} />
               <Route path="/notes" element={<ReviewNotes />} />
               <Route path="/datasource" element={<DatasourcePage />} />
               <Route path="/datasource/runs" element={<DatasourceRunsPage />} />

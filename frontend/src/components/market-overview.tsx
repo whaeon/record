@@ -5,6 +5,7 @@ import { DatePicker } from "@/components/date-picker"
 import { EmptyState } from "@/components/empty-state"
 import { StatsSkeleton } from "@/components/skeletons"
 import { Card, CardContent } from "@/components/ui/card"
+import { StockSearchPanel } from "@/components/stock-search-panel"
 import {
   Dialog,
   DialogContent,
@@ -101,7 +102,7 @@ export function MarketOverviewPanel() {
             <Activity className="size-4 text-muted-foreground" />
             大盘全景
           </span>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
             <DatePicker
               id="market-date"
               mode="entry"
@@ -110,6 +111,7 @@ export function MarketOverviewPanel() {
               value={date}
               onChange={setDate}
             />
+            <StockSearchPanel />
           </div>
         </div>
 
