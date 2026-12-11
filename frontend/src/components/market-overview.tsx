@@ -44,27 +44,49 @@ function SummaryCell({
   )
 }
 
-function BucketBars({ up, down }: { up: MarketBucket[]; down: MarketBucket[] }) {
-  const buckets = up.map((item, index) => ({ up: item, down: down[index] ?? { ...item, count: 0 } }))
-  const max = useMemo(() => buckets.reduce((m, b) => Math.max(m, b.up.count, b.down.count), 0), [buckets])
+function BucketBars({ up, down, flat }: { up: MarketBucket[]; down: MarketBucket[]; flat: number }) {
+  const items = useMemo(() => {
+    const upSeries = up
+      .filter((b) => b.label !== "平")
+      .reverse()
+      .map((b) => ({ label: b.label, count: b.count, tone: "up" as const }))
+    const downSeries = down.map((b) => ({ label: b.label, count: b.count, tone: "down" as const }))
+    return [...upSeries, { label: "平", count: flat, tone: "flat" as const }, ...downSeries]
+  }, [up, down, flat])
+  const max = useMemo(() => items.reduce((m, b) => Math.max(m, b.count), 0), [items])
+  const barTone = { up: "bg-red-500/80", flat: "bg-muted-foreground/50", down: "bg-green-500/80" }
+  const textTone = {
+    up: "text-red-600 dark:text-red-400",
+    flat: "text-muted-foreground",
+    down: "text-green-600 dark:text-green-400",
+  }
   return (
-    <div className="grid gap-2">
-      <div className="flex items-center gap-4 text-xs font-medium">
-        <span className="text-red-600 dark:text-red-400">涨幅分布（%）</span>
-        <span className="text-green-600 dark:text-green-400">跌幅分布（%）</span>
-        <span className="text-muted-foreground">平</span>
+    <div className="grid min-w-0 gap-2">
+      <div className="flex items-center justify-center gap-4 text-xs font-medium">
+        <span className={textTone.up}>涨幅分布（%）</span>
+        <span className={textTone.flat}>平</span>
+        <span className={textTone.down}>跌幅分布（%）</span>
       </div>
-      <div className="flex h-36 items-end gap-1.5 border-b border-border/70 px-1">
-        {buckets.map(({ up: rising, down: falling }) => {
-          const upHeight = max > 0 ? Math.max((rising.count / max) * 100, rising.count > 0 ? 4 : 0) : 0
-          const downHeight = max > 0 ? Math.max((falling.count / max) * 100, falling.count > 0 ? 4 : 0) : 0
+      <div className="flex h-36 items-stretch gap-1 border-b border-border/70 px-1">
+        {items.map((item, index) => {
+          // 上限 92%，给柱顶数字留出空间
+          const height = max > 0 ? Math.min(92, Math.max((item.count / max) * 92, item.count > 0 ? 4 : 0)) : 0
           return (
-            <div key={rising.label} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1 text-[10px] tabular-nums">
-              <div className="flex h-full w-full items-end justify-center gap-px rounded-t-sm bg-muted/40">
-                <div className="w-1/2 rounded-t-sm bg-red-500/75" style={{ height: `${upHeight}%` }} title={`涨 ${rising.count}`} />
-                <div className="w-1/2 rounded-t-sm bg-green-500/75" style={{ height: `${downHeight}%` }} title={`跌 ${falling.count}`} />
+            <div key={`${item.tone}-${item.label}-${index}`} className="flex min-w-0 flex-1 flex-col items-center gap-1">
+              <div className="relative min-h-0 w-full flex-1">
+                <div
+                  className={`absolute inset-x-0 bottom-0 rounded-t-sm ${barTone[item.tone]}`}
+                  style={{ height: `${height}%` }}
+                  title={`${item.label}：${item.count} 家`}
+                />
+                <span
+                  className={`absolute inset-x-0 text-center text-[10px] font-medium tabular-nums ${textTone[item.tone]}`}
+                  style={{ bottom: `calc(${height}% + 2px)` }}
+                >
+                  {item.count > 0 ? item.count : ""}
+                </span>
               </div>
-              <span className="w-10 truncate text-center text-muted-foreground" title={rising.label}>{rising.label}</span>
+              <span className="w-full truncate text-center text-[10px] text-muted-foreground" title={item.label}>{item.label}</span>
             </div>
           )
         })}
@@ -131,7 +153,8 @@ export function MarketOverviewPanel() {
           />
         ) : (
           <>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+          <div className="grid gap-3 lg:grid-cols-2">
+            <div className="grid grid-cols-3 gap-2">
               <SummaryCell label="上涨" value={data.up} tone="up" />
               <SummaryCell label="下跌" value={data.down} tone="down" />
               <SummaryCell label="平" value={data.flat} tone="flat" />
@@ -155,7 +178,8 @@ export function MarketOverviewPanel() {
               </button>
             </div>
 
-            <BucketBars up={data.up_buckets} down={data.down_buckets} />
+            <BucketBars up={data.up_buckets} down={data.down_buckets} flat={data.flat} />
+          </div>
           </>
         )}
       </CardContent>
