@@ -44,23 +44,27 @@ function SummaryCell({
   )
 }
 
-function BucketBars({ title, buckets, tone }: { title: string; buckets: MarketBucket[]; tone: "up" | "down" }) {
-  const max = useMemo(() => buckets.reduce((m, b) => Math.max(m, b.count), 0), [buckets])
-  const barClass = tone === "up" ? "bg-red-500/75" : "bg-green-500/75"
-  const valueClass = tone === "up" ? "text-red-600 dark:text-red-400" : "text-green-600 dark:text-green-400"
+function BucketBars({ up, down }: { up: MarketBucket[]; down: MarketBucket[] }) {
+  const buckets = up.map((item, index) => ({ up: item, down: down[index] ?? { ...item, count: 0 } }))
+  const max = useMemo(() => buckets.reduce((m, b) => Math.max(m, b.up.count, b.down.count), 0), [buckets])
   return (
     <div className="grid gap-2">
-      <div className={`text-xs font-medium ${valueClass}`}>{title}</div>
+      <div className="flex items-center gap-4 text-xs font-medium">
+        <span className="text-red-600 dark:text-red-400">涨幅分布（%）</span>
+        <span className="text-green-600 dark:text-green-400">跌幅分布（%）</span>
+        <span className="text-muted-foreground">平</span>
+      </div>
       <div className="flex h-36 items-end gap-1.5 border-b border-border/70 px-1">
-        {buckets.map((b) => {
-          const height = max > 0 ? Math.max((b.count / max) * 100, b.count > 0 ? 4 : 0) : 0
+        {buckets.map(({ up: rising, down: falling }) => {
+          const upHeight = max > 0 ? Math.max((rising.count / max) * 100, rising.count > 0 ? 4 : 0) : 0
+          const downHeight = max > 0 ? Math.max((falling.count / max) * 100, falling.count > 0 ? 4 : 0) : 0
           return (
-            <div key={b.label} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1 text-[10px] tabular-nums">
-              <span className={`font-medium ${valueClass}`}>{b.count || ""}</span>
-              <div className="flex h-full w-full items-end rounded-t-sm bg-muted/40">
-                <div className={`w-full rounded-t-sm ${barClass}`} style={{ height: `${height}%` }} />
+            <div key={rising.label} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1 text-[10px] tabular-nums">
+              <div className="flex h-full w-full items-end justify-center gap-px rounded-t-sm bg-muted/40">
+                <div className="w-1/2 rounded-t-sm bg-red-500/75" style={{ height: `${upHeight}%` }} title={`涨 ${rising.count}`} />
+                <div className="w-1/2 rounded-t-sm bg-green-500/75" style={{ height: `${downHeight}%` }} title={`跌 ${falling.count}`} />
               </div>
-              <span className="w-8 truncate text-center text-muted-foreground" title={b.label}>{b.label}</span>
+              <span className="w-10 truncate text-center text-muted-foreground" title={rising.label}>{rising.label}</span>
             </div>
           )
         })}
@@ -151,10 +155,7 @@ export function MarketOverviewPanel() {
               </button>
             </div>
 
-            <div className="grid gap-4">
-              <BucketBars title="涨幅分布（%）" buckets={data.up_buckets} tone="up" />
-              <BucketBars title="跌幅分布（%）" buckets={data.down_buckets} tone="down" />
-            </div>
+            <BucketBars up={data.up_buckets} down={data.down_buckets} />
           </>
         )}
       </CardContent>
