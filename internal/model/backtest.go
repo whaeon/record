@@ -1,0 +1,141 @@
+package model
+
+// TradeCondition is one condition in the buy/sell rule engine. It is separate
+// from the stock-selection IR so trading fields (trigger price, sealed, one-word
+// board, holding days) cannot leak into screening.
+type TradeCondition struct {
+	Field string `json:"field"`
+	Op    string `json:"op"`
+	Value any    `json:"value"`
+}
+
+// TradeRule is an ordered AND/OR condition group. At is only meaningful for
+// exit rules: "open" or "close".
+type TradeRule struct {
+	Logic      string           `json:"logic"`
+	Conditions []TradeCondition `json:"conditions"`
+	At         string           `json:"at,omitempty"`
+}
+
+// BacktestSize controls capital and tranche sizing. EquityPct is applied to the
+// account equity at the moment of each buy/add, not to the initial capital.
+type BacktestSize struct {
+	InitialCapital float64 `json:"initial_capital"`
+	EquityPct      float64 `json:"equity_pct"`
+	Lot            int     `json:"lot"`
+	MaxTranches    int     `json:"max_tranches"`
+	MaxPositions   int     `json:"max_positions"`
+	MinHoldingDays int     `json:"min_holding_days"`
+	MaxHoldingDays int     `json:"max_holding_days"`
+}
+
+// BacktestFees uses decimal rates (0.00025 = 0.025%).
+type BacktestFees struct {
+	CommissionRate float64 `json:"commission_rate"`
+	MinCommission  float64 `json:"min_commission"`
+	StampRate      float64 `json:"stamp_rate"`
+	TransferRate   float64 `json:"transfer_rate"`
+	Slippage       float64 `json:"slippage"`
+}
+
+// BacktestData controls which trading windows are eligible.
+type BacktestData struct {
+	CompletenessRatio float64 `json:"completeness_ratio"`
+	RequireLimitPool  bool    `json:"require_limit_pool"`
+}
+
+// BacktestConfig is the saved trading script. All percentages and conditions
+// are data, so the UI can change them without an engine release.
+type BacktestConfig struct {
+	Entry TradeRule    `json:"entry"`
+	Add   TradeRule    `json:"add"`
+	Exit  []TradeRule  `json:"exit"`
+	Size  BacktestSize `json:"size"`
+	Fees  BacktestFees `json:"fees"`
+	Data  BacktestData `json:"data"`
+}
+
+// BacktestSummary is the run-level result. Per-order and per-day detail lives
+// in backtest_orders / backtest_daily.
+type BacktestSummary struct {
+	InitialCapital     float64        `json:"initial_capital"`
+	FinalEquity        float64        `json:"final_equity"`
+	TotalReturn        float64        `json:"total_return"`
+	AnnualizedReturn   float64        `json:"annualized_return"`
+	MaxDrawdown        float64        `json:"max_drawdown"`
+	TradeCount         int            `json:"trade_count"`
+	WinCount           int            `json:"win_count"`
+	LossCount          int            `json:"loss_count"`
+	WinRate            float64        `json:"win_rate"`
+	AvgReturn          float64        `json:"avg_return"`
+	MedianReturn       float64        `json:"median_return"`
+	ProfitFactor       float64        `json:"profit_factor"`
+	AvgHoldingDays     float64        `json:"avg_holding_days"`
+	SignalCount        int            `json:"signal_count"`
+	BuyCount           int            `json:"buy_count"`
+	AddCount           int            `json:"add_count"`
+	SellCount          int            `json:"sell_count"`
+	SealContinue1      int            `json:"seal_continue_1"`
+	SealContinue1Total int            `json:"seal_continue_1_total"`
+	SealContinue2      int            `json:"seal_continue_2"`
+	SealContinue2Total int            `json:"seal_continue_2_total"`
+	Skipped            map[string]int `json:"skipped"`
+	Warnings           []string       `json:"warnings"`
+}
+
+// BacktestRun is one saved backtest execution.
+type BacktestRun struct {
+	ID            int64           `json:"id"`
+	StrategyID    int64           `json:"strategy_id"`
+	StrategyName  string          `json:"strategy_name"`
+	RevisionID    int64           `json:"revision_id"`
+	From          string          `json:"from"`
+	To            string          `json:"to"`
+	Status        string          `json:"status"` // pending/running/success/failed/cancelled
+	Config        BacktestConfig  `json:"config"`
+	IR            StrategyIR      `json:"ir"`
+	Summary       BacktestSummary `json:"summary"`
+	DataVersions  map[string]any  `json:"data_versions"`
+	ProgressDone  int             `json:"progress_done"`
+	ProgressTotal int             `json:"progress_total"`
+	CurrentStep   string          `json:"current_step"`
+	Error         string          `json:"error"`
+	CreatedAt     string          `json:"created_at"`
+	StartedAt     string          `json:"started_at"`
+	FinishedAt    string          `json:"finished_at"`
+}
+
+// BacktestOrder is one simulated buy/add/sell fill (or a skipped fill reason
+// when Side="skip").
+type BacktestOrder struct {
+	ID        int64   `json:"id"`
+	RunID     int64   `json:"run_id"`
+	Date      string  `json:"date"`
+	Code      string  `json:"code"`
+	Name      string  `json:"name"`
+	Side      string  `json:"side"` // buy/add/sell/skip
+	Tranche   int     `json:"tranche"`
+	Price     float64 `json:"price"`
+	Shares    int64   `json:"shares"`
+	Amount    float64 `json:"amount"`
+	Fee       float64 `json:"fee"`
+	PnL       float64 `json:"pnl"`
+	Reason    string  `json:"reason"`
+	CreatedAt string  `json:"created_at"`
+}
+
+// BacktestDaily is the marked-to-market daily state.
+type BacktestDaily struct {
+	RunID       int64          `json:"run_id"`
+	Date        string         `json:"date"`
+	Equity      float64        `json:"equity"`
+	Cash        float64        `json:"cash"`
+	MarketValue float64        `json:"market_value"`
+	Positions   int            `json:"positions"`
+	Signals     int            `json:"signals"`
+	Buys        int            `json:"buys"`
+	Adds        int            `json:"adds"`
+	Sells       int            `json:"sells"`
+	Drawdown    float64        `json:"drawdown"`
+	Skips       map[string]int `json:"skips"`
+}

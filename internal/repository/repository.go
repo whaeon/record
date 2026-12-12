@@ -223,6 +223,31 @@ func (r *StrategyRepository) CountRevisions(ctx context.Context, strategyID int6
 	return n, err
 }
 
+func (r *StrategyRepository) GetRevision(ctx context.Context, id int64) (*model.StrategyRevision, error) {
+	var rev model.StrategyRevision
+	var paramsRaw, irRaw string
+	err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT id, strategy_id, detail, params, ir, note, changed_at
+		 FROM strategy_revisions WHERE id = $1`, id,
+	).Scan(&rev.ID, &rev.StrategyID, &rev.Detail, &paramsRaw, &irRaw, &rev.Note, &rev.ChangedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rev.Params = decodeParams(paramsRaw)
+	rev.IR = decodeIR(irRaw)
+	return &rev, nil
+}
+
+func (r *StrategyRepository) LatestRevisionID(ctx context.Context, strategyID int64) (int64, error) {
+	var id int64
+	err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(id), 0) FROM strategy_revisions WHERE strategy_id = $1`, strategyID).Scan(&id)
+	return id, err
+}
+
 func (r *StrategyRepository) ListRevisions(ctx context.Context, strategyID int64) ([]model.StrategyRevision, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT id, strategy_id, detail, params, ir, note, changed_at

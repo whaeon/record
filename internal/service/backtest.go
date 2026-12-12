@@ -1,0 +1,564 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"sort"
+	"time"
+
+	"github.com/whaeon/record/internal/calendar"
+	appdb "github.com/whaeon/record/internal/db"
+	"github.com/whaeon/record/internal/model"
+	"github.com/whaeon/record/internal/repository"
+)
+
+var (
+	ErrBacktestActive  = errors.New("backtest already running")
+	ErrInvalidBacktest = errors.New("invalid backtest")
+)
+
+// BacktestService runs optional trading-plan backtests over stored market data.
+// It reuses the selection engine for candidates but never writes strategy
+// metrics or pick snapshots.
+type BacktestService struct {
+	db         *sql.DB
+	runs       *repository.BacktestRepository
+	strategies *repository.StrategyRepository
+	ds         *repository.DatasourceRepository
+	selection  *SelectionService
+}
+
+func NewBacktestService(
+	database *sql.DB,
+	runs *repository.BacktestRepository,
+	strategies *repository.StrategyRepository,
+	ds *repository.DatasourceRepository,
+	selection *SelectionService,
+) *BacktestService {
+	return &BacktestService{db: database, runs: runs, strategies: strategies, ds: ds, selection: selection}
+}
+
+type BacktestRequest struct {
+	StrategyID int64
+	RevisionID int64
+	From       string
+	To         string
+	Config     *model.BacktestConfig
+}
+
+// CreateRun validates and queues a backtest; execution happens in the
+// background because a full replay can cover many days.
+func (s *BacktestService) CreateRun(ctx context.Context, userID int64, req BacktestRequest) (*model.BacktestRun, error) {
+	if s == nil || s.db == nil {
+		return nil, ErrNotFound
+	}
+	if req.StrategyID <= 0 {
+		return nil, fmt.Errorf("%w: strategy_id is required", ErrInvalidBacktest)
+	}
+	if err := validateBacktestRange(req.From, req.To); err != nil {
+		return nil, err
+	}
+	active, err := s.runs.Active(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if active != nil {
+		return nil, ErrBacktestActive
+	}
+	st, err := s.strategies.GetByID(ctx, req.StrategyID)
+	if err != nil {
+		return nil, err
+	}
+	if st == nil {
+		return nil, ErrNotFound
+	}
+	ir := st.IR
+	revisionID := req.RevisionID
+	if revisionID == 0 {
+		if id, _ := s.strategies.LatestRevisionID(ctx, st.ID); id > 0 {
+			revisionID = id
+		}
+	}
+	if revisionID > 0 {
+		rev, rerr := s.strategies.GetRevision(ctx, revisionID)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if rev == nil || rev.StrategyID != st.ID {
+			return nil, fmt.Errorf("%w: revision does not belong to strategy", ErrInvalidBacktest)
+		}
+		ir = rev.IR
+	}
+	if len(ir.Conditions) == 0 {
+		return nil, fmt.Errorf("%w: strategy has no executable conditions", ErrInvalidBacktest)
+	}
+	cfg := defaultBacktestConfig()
+	if req.Config != nil {
+		cfg = normalizeBacktestConfig(*req.Config)
+	}
+	if err := validateBacktestConfig(cfg); err != nil {
+		return nil, err
+	}
+	now := nowISO()
+	run := &model.BacktestRun{
+		StrategyID: st.ID, StrategyName: st.Name, RevisionID: revisionID,
+		From: req.From, To: req.To, Status: "pending",
+		Config: cfg, IR: ir, Summary: model.BacktestSummary{Skipped: map[string]int{}},
+		DataVersions: map[string]any{}, CreatedAt: now,
+	}
+	if err := s.runs.Create(ctx, run); err != nil {
+		return nil, err
+	}
+	go s.execute(st.ID, run.ID, userID)
+	return run, nil
+}
+
+func (s *BacktestService) ListRuns(ctx context.Context, limit int) ([]model.BacktestRun, error) {
+	return s.runs.List(ctx, limit)
+}
+
+func (s *BacktestService) GetRun(ctx context.Context, id int64) (*model.BacktestRun, error) {
+	run, err := s.runs.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil {
+		return nil, ErrNotFound
+	}
+	return run, nil
+}
+
+func (s *BacktestService) Orders(ctx context.Context, id int64) ([]model.BacktestOrder, error) {
+	return s.runs.Orders(ctx, id)
+}
+
+func (s *BacktestService) Daily(ctx context.Context, id int64) ([]model.BacktestDaily, error) {
+	return s.runs.Daily(ctx, id)
+}
+
+func (s *BacktestService) Cancel(ctx context.Context, id int64) (*model.BacktestRun, error) {
+	ok, err := s.runs.Cancel(ctx, id, nowISO())
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		run, gerr := s.runs.Get(ctx, id)
+		if gerr != nil {
+			return nil, gerr
+		}
+		if run == nil {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("%w: run is already %s", ErrInvalidBacktest, run.Status)
+	}
+	run, err := s.runs.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+func (s *BacktestService) Delete(ctx context.Context, id int64) error {
+	ok, err := s.runs.Delete(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *BacktestService) withUserSchema(ctx context.Context, userID int64, fn func(context.Context) error) error {
+	schema := appdb.SchemaName(userID)
+	if err := appdb.ValidateSchemaName(schema); err != nil {
+		return err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), `SET search_path TO public`)
+		_ = conn.Close()
+	}()
+	if _, err := conn.ExecContext(ctx, `SET search_path TO `+appdb.QuoteIdent(schema)); err != nil {
+		return err
+	}
+	return fn(appdb.ContextWithConn(ctx, conn))
+}
+
+func (s *BacktestService) execute(strategyID, runID, userID int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	err := s.withUserSchema(ctx, userID, func(ctx context.Context) error {
+		return s.runBacktest(ctx, strategyID, runID)
+	})
+	if err != nil {
+		log.Printf("backtest #%d: %v", runID, err)
+		_ = s.withUserSchema(context.Background(), userID, func(ctx context.Context) error {
+			return s.runs.Finalize(ctx, runID, "failed", model.BacktestSummary{Skipped: map[string]int{}},
+				err.Error(), nowISO(), 0, 0)
+		})
+	}
+}
+
+func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int64) error {
+	run, err := s.runs.Get(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run == nil || run.Status == "cancelled" {
+		return nil
+	}
+	if err := s.runs.MarkRunning(ctx, runID, nowISO()); err != nil {
+		return err
+	}
+	if run.StrategyID != strategyID {
+		return fmt.Errorf("run strategy mismatch")
+	}
+	plan, err := s.planWindows(ctx, run)
+	if err != nil {
+		return err
+	}
+	_ = s.runs.UpdateDataVersions(ctx, runID, run.DataVersions)
+	_ = s.runs.UpdateProgress(ctx, runID, 0, len(plan.eligible), "准备回测")
+	if len(plan.eligible) == 0 {
+		summary := baselineSummary(run.Config.Size.InitialCapital)
+		summary.Warnings = append(summary.Warnings, plan.warning)
+		_ = s.runs.UpdateDataVersions(ctx, runID, run.DataVersions)
+		return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), 0, 0)
+	}
+	engine := newBacktestEngine(runID, run.IR, run.Config, plan)
+	for i, date := range plan.dates {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		cur, gerr := s.runs.Get(ctx, runID)
+		if gerr != nil {
+			return gerr
+		}
+		if cur != nil && cur.Status == "cancelled" {
+			summary := engine.summary(plan)
+			summary.Warnings = append(summary.Warnings, "运行被取消，结果为取消前已完成部分")
+			engine.persist(ctx, s.runs)
+			return s.runs.Finalize(ctx, runID, "cancelled", summary, "", nowISO(), engine.done, len(plan.eligible))
+		}
+		input, ierr := s.selection.loadInput(ctx, date, plan.windows)
+		if ierr != nil {
+			if errors.Is(ierr, ErrNoSelectionData) {
+				engine.markMissingDay(date)
+				continue
+			}
+			return ierr
+		}
+		eligible := plan.eligible[date]
+		if eligible {
+			engine.processDay(date, i, input, true)
+			engine.done++
+			_ = s.runs.UpdateProgress(ctx, runID, engine.done, len(plan.eligible), date)
+		} else {
+			engine.processDay(date, i, input, false)
+		}
+	}
+	engine.forceCloseLast(plan)
+	engine.touchLastDaily()
+	summary := engine.summary(plan)
+	if summary.Warnings == nil {
+		summary.Warnings = []string{}
+	}
+	if plan.warning != "" {
+		summary.Warnings = append(summary.Warnings, plan.warning)
+	}
+	engine.persist(ctx, s.runs)
+	return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), engine.done, len(plan.eligible))
+}
+
+// ---- planning ----
+
+type backtestPlan struct {
+	dates    []string
+	eligible map[string]bool
+	windows  []int
+	warning  string
+}
+
+func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRun) (*backtestPlan, error) {
+	dates := tradingDaysBetween(run.From, run.To)
+	plan := &backtestPlan{dates: dates, eligible: map[string]bool{}}
+	if len(dates) == 0 {
+		plan.warning = "区间内没有交易日"
+		return plan, nil
+	}
+	windows := irWindows(run.IR)
+	plan.windows = windows
+	active, err := s.ds.ActiveSecurityCount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if active <= 0 {
+		return nil, fmt.Errorf("%w: no active securities", ErrInvalidBacktest)
+	}
+	threshold := int(math.Ceil(float64(active) * run.Config.Data.CompletenessRatio))
+	if threshold < 1 {
+		threshold = 1
+	}
+	start := nthTradingDayBack(run.From, 5)
+	counts, err := s.ds.DailyBarCounts(ctx, start, run.To)
+	if err != nil {
+		return nil, err
+	}
+	pool := map[string]string{}
+	if run.Config.Data.RequireLimitPool {
+		pool, err = s.ds.DatasetStatuses(ctx, "limit_pool", start, run.To)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for i, date := range dates {
+		if i+2 >= len(dates) {
+			continue
+		}
+		if counts[date] < threshold || counts[dates[i+1]] < threshold || counts[dates[i+2]] < threshold {
+			continue
+		}
+		prev := previousTradingDay(date)
+		if prev == "" {
+			continue
+		}
+		if run.Config.Data.RequireLimitPool && pool[prev] != "success" {
+			continue
+		}
+		plan.eligible[date] = true
+	}
+	if len(plan.eligible) == 0 {
+		plan.warning = fmt.Sprintf("没有完整的 T/T+1/T+2 数据窗口（每日至少 %d 行）；请先补齐日线", threshold)
+	}
+	run.DataVersions = map[string]any{
+		"active_securities": active,
+		"daily_bars_min":    threshold,
+		"completeness":      run.Config.Data.CompletenessRatio,
+		"from":              run.From,
+		"to":                run.To,
+	}
+	for _, dataset := range []string{"daily_bars", "limit_pool"} {
+		if dv, derr := s.ds.DatasetVersion(ctx, dataset, run.To); derr == nil {
+			run.DataVersions[dataset] = dv
+		}
+	}
+	return plan, nil
+}
+
+func irWindows(ir model.StrategyIR) []int {
+	set := map[int]bool{}
+	for _, c := range ir.Conditions {
+		if c.Window > 0 {
+			set[c.Window] = true
+		}
+	}
+	out := make([]int, 0, len(set))
+	for w := range set {
+		out = append(out, w)
+	}
+	sort.Ints(out)
+	return out
+}
+
+func tradingDaysBetween(from, to string) []string {
+	start, err := time.Parse("2006-01-02", from)
+	if err != nil {
+		return nil
+	}
+	end, err := time.Parse("2006-01-02", to)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, 64)
+	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
+		iso := d.Format("2006-01-02")
+		if calendar.IsTradingDay(iso) {
+			out = append(out, iso)
+		}
+	}
+	return out
+}
+
+// ---- config defaults / validation ----
+
+func defaultBacktestConfig() model.BacktestConfig {
+	return model.BacktestConfig{
+		Entry: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{}},
+		Add: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "holding_days", Op: "eq", Value: float64(1)},
+			{Field: "prev_sealed", Op: "eq", Value: true},
+		}},
+		Exit: []model.TradeRule{
+			{At: "open", Logic: "and", Conditions: []model.TradeCondition{
+				{Field: "holding_days", Op: "gte", Value: float64(2)},
+				{Field: "open_limit", Op: "eq", Value: false},
+			}},
+			{At: "close", Logic: "and", Conditions: []model.TradeCondition{
+				{Field: "holding_days", Op: "gte", Value: float64(2)},
+				{Field: "sealed", Op: "eq", Value: false},
+			}},
+		},
+		Size: model.BacktestSize{
+			InitialCapital: 1_000_000, EquityPct: 0.33, Lot: 100,
+			MaxTranches: 2, MaxPositions: 3, MinHoldingDays: 1, MaxHoldingDays: 5,
+		},
+		Fees: model.BacktestFees{CommissionRate: 0.00025, MinCommission: 5, StampRate: 0.0005, TransferRate: 0.00001},
+		Data: model.BacktestData{CompletenessRatio: 0.9, RequireLimitPool: true},
+	}
+}
+
+func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
+	def := defaultBacktestConfig()
+	if c.Size.InitialCapital <= 0 {
+		c.Size.InitialCapital = def.Size.InitialCapital
+	}
+	if c.Size.EquityPct <= 0 {
+		c.Size.EquityPct = def.Size.EquityPct
+	}
+	if c.Size.Lot <= 0 {
+		c.Size.Lot = def.Size.Lot
+	}
+	if c.Size.MaxTranches <= 0 {
+		c.Size.MaxTranches = def.Size.MaxTranches
+	}
+	if c.Size.MaxPositions <= 0 {
+		c.Size.MaxPositions = def.Size.MaxPositions
+	}
+	if c.Size.MaxHoldingDays <= 0 {
+		c.Size.MaxHoldingDays = def.Size.MaxHoldingDays
+	}
+	if c.Size.MinHoldingDays <= 0 {
+		c.Size.MinHoldingDays = def.Size.MinHoldingDays
+	}
+	if c.Fees.CommissionRate <= 0 {
+		c.Fees.CommissionRate = def.Fees.CommissionRate
+	}
+	if c.Fees.MinCommission <= 0 {
+		c.Fees.MinCommission = def.Fees.MinCommission
+	}
+	if c.Fees.StampRate <= 0 {
+		c.Fees.StampRate = def.Fees.StampRate
+	}
+	if c.Fees.TransferRate <= 0 {
+		c.Fees.TransferRate = def.Fees.TransferRate
+	}
+	if c.Data == (model.BacktestData{}) {
+		c.Data = def.Data
+	}
+	if c.Data.CompletenessRatio <= 0 {
+		c.Data.CompletenessRatio = def.Data.CompletenessRatio
+	}
+	if len(c.Exit) == 0 {
+		c.Exit = def.Exit
+	}
+	if c.Entry.Logic == "" {
+		c.Entry.Logic = "and"
+	}
+	if c.Add.Logic == "" {
+		if len(c.Add.Conditions) == 0 {
+			c.Add = def.Add
+		} else {
+			c.Add.Logic = "and"
+		}
+	}
+	return c
+}
+
+func validateBacktestConfig(c model.BacktestConfig) error {
+	if c.Size.EquityPct <= 0 || c.Size.EquityPct > 1 {
+		return fmt.Errorf("%w: equity_pct must be in (0,1]", ErrInvalidBacktest)
+	}
+	if c.Size.MaxTranches < 1 {
+		return fmt.Errorf("%w: max_tranches must be >= 1", ErrInvalidBacktest)
+	}
+	if c.Size.MaxPositions < 1 {
+		return fmt.Errorf("%w: max_positions must be >= 1", ErrInvalidBacktest)
+	}
+	if c.Size.Lot < 1 {
+		return fmt.Errorf("%w: lot must be >= 1", ErrInvalidBacktest)
+	}
+	for _, rule := range []model.TradeRule{c.Entry, c.Add} {
+		if err := validateTradeRule(rule, false); err != nil {
+			return err
+		}
+	}
+	for _, rule := range c.Exit {
+		if err := validateTradeRule(rule, true); err != nil {
+			return err
+		}
+		if rule.At != "open" && rule.At != "close" {
+			return fmt.Errorf("%w: exit rule at must be open or close", ErrInvalidBacktest)
+		}
+	}
+	return nil
+}
+
+func validateBacktestRange(from, to string) error {
+	for _, v := range []string{from, to} {
+		if _, err := time.Parse("2006-01-02", v); err != nil {
+			return fmt.Errorf("%w: dates must be YYYY-MM-DD", ErrInvalidBacktest)
+		}
+	}
+	if from > to {
+		return fmt.Errorf("%w: from must be <= to", ErrInvalidBacktest)
+	}
+	start, _ := time.Parse("2006-01-02", from)
+	end, _ := time.Parse("2006-01-02", to)
+	if end.Sub(start).Hours() > 365*24 {
+		return fmt.Errorf("%w: range must be <= 365 days", ErrInvalidBacktest)
+	}
+	return nil
+}
+
+var tradeNumberFields = map[string]bool{
+	"price": true, "limit_price": true, "open": true, "prev_close": true,
+	"pct_chg": true, "holding_days": true, "tranche": true,
+	"consecutive_count": true, "position_return": true,
+}
+var tradeBoolFields = map[string]bool{
+	"open_limit": true, "sealed": true, "one_word": true, "touched_limit": true,
+	"prev_sealed": true, "suspended": true, "is_st": true,
+}
+var triggerUnsafeFields = map[string]bool{"sealed": true}
+
+func validateTradeRule(rule model.TradeRule, exit bool) error {
+	logic := rule.Logic
+	if logic == "" {
+		logic = "and"
+	}
+	if logic != "and" && logic != "or" {
+		return fmt.Errorf("%w: rule logic must be and/or", ErrInvalidBacktest)
+	}
+	for _, c := range rule.Conditions {
+		if _, ok := tradeNumberFields[c.Field]; !ok {
+			if _, ok := tradeBoolFields[c.Field]; !ok {
+				if c.Field != "board" {
+					return fmt.Errorf("%w: unknown trade field %q", ErrInvalidBacktest, c.Field)
+				}
+			}
+		}
+		if !exit && triggerUnsafeFields[c.Field] {
+			return fmt.Errorf("%w: field %q is not known at the trigger", ErrInvalidBacktest, c.Field)
+		}
+		switch c.Op {
+		case "eq", "neq", "gt", "gte", "lt", "lte", "in", "between":
+		default:
+			return fmt.Errorf("%w: unsupported trade op %q", ErrInvalidBacktest, c.Op)
+		}
+	}
+	return nil
+}
+
+func baselineSummary(capital float64) model.BacktestSummary {
+	return model.BacktestSummary{
+		InitialCapital: capital, FinalEquity: capital, Skipped: map[string]int{}, Warnings: []string{},
+	}
+}

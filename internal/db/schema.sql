@@ -167,3 +167,61 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.selection_funnels (
 	PRIMARY KEY (date, strategy_id),
 	FOREIGN KEY (strategy_id) REFERENCES __SCHEMA__.strategies(id) ON DELETE CASCADE
 );
+-- T-88: optional strategy backtests. Runs are isolated from manual/auto
+-- metrics; even a cancelled run keeps its orders and daily marks.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_runs (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	strategy_id INTEGER NOT NULL,
+	strategy_name TEXT NOT NULL DEFAULT '',
+	revision_id INTEGER NOT NULL DEFAULT 0,
+	from_date TEXT NOT NULL,
+	to_date TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'pending',
+	config TEXT NOT NULL DEFAULT '{}',
+	ir TEXT NOT NULL DEFAULT '{}',
+	summary TEXT NOT NULL DEFAULT '{}',
+	data_versions TEXT NOT NULL DEFAULT '{}',
+	progress_done INTEGER NOT NULL DEFAULT 0,
+	progress_total INTEGER NOT NULL DEFAULT 0,
+	current_step TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	started_at TEXT NOT NULL DEFAULT '',
+	finished_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_backtest_runs_strategy ON __SCHEMA__.backtest_runs (strategy_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_backtest_runs_status ON __SCHEMA__.backtest_runs (status, id);
+CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_orders (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	run_id INTEGER NOT NULL,
+	date TEXT NOT NULL,
+	code TEXT NOT NULL,
+	name TEXT NOT NULL DEFAULT '',
+	side TEXT NOT NULL,
+	tranche INTEGER NOT NULL DEFAULT 0,
+	price DOUBLE PRECISION NOT NULL DEFAULT 0,
+	shares BIGINT NOT NULL DEFAULT 0,
+	amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+	fee DOUBLE PRECISION NOT NULL DEFAULT 0,
+	pnl DOUBLE PRECISION NOT NULL DEFAULT 0,
+	reason TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	FOREIGN KEY (run_id) REFERENCES __SCHEMA__.backtest_runs(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_backtest_orders_run ON __SCHEMA__.backtest_orders (run_id, date, id);
+CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_daily (
+	run_id INTEGER NOT NULL,
+	date TEXT NOT NULL,
+	equity DOUBLE PRECISION NOT NULL DEFAULT 0,
+	cash DOUBLE PRECISION NOT NULL DEFAULT 0,
+	market_value DOUBLE PRECISION NOT NULL DEFAULT 0,
+	positions INTEGER NOT NULL DEFAULT 0,
+	signals INTEGER NOT NULL DEFAULT 0,
+	buys INTEGER NOT NULL DEFAULT 0,
+	adds INTEGER NOT NULL DEFAULT 0,
+	sells INTEGER NOT NULL DEFAULT 0,
+	drawdown DOUBLE PRECISION NOT NULL DEFAULT 0,
+	skips TEXT NOT NULL DEFAULT '{}',
+	PRIMARY KEY (run_id, date),
+	FOREIGN KEY (run_id) REFERENCES __SCHEMA__.backtest_runs(id) ON DELETE CASCADE
+);

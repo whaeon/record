@@ -58,6 +58,9 @@ func main() {
 	metricRepo := repository.NewMetricRepository(database)
 	datasourceSvc := service.NewDatasourceService(os.Getenv("DATASOURCE_URL"), dsRepo)
 	selectionSvc := service.NewSelectionService(datasourceSvc, dsRepo, metricRepo)
+	backtestSvc := service.NewBacktestService(
+		database, repository.NewBacktestRepository(database), strategyRepo, dsRepo, selectionSvc,
+	)
 	schedulerSvc := service.NewSchedulerService(
 		database, datasourceSvc, selectionSvc,
 		repository.NewScheduleRepository(database), strategyRepo, defaultUserID,
@@ -71,6 +74,7 @@ func main() {
 		datasourceSvc,
 		selectionSvc,
 		schedulerSvc,
+		backtestSvc,
 	)
 
 	backup.Start(dsn)

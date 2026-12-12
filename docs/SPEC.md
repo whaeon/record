@@ -60,6 +60,7 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 2. 复盘记录：按日期的 Markdown 编辑与预览，左侧记录列表
 3. 全局：三主题切换（跟随系统/黑夜/白天，默认跟随系统）；导航两项：策略回顾 / 复盘记录；未登录进入登录页，业务页不可用；导航提供退出
 4. 数据源服务：独立进程，负责全市场行情数据的采集、规范化与写库（`datasource` schema）；对外按数据集提供通用 API，源差异封装在 Provider 适配层
+5. 策略回测：独立页面 `/backtest`，可选运行交易剧本；结果存在独立 `backtest_*` 表，不写 `strategy_metrics` / `selection_picks`，不加入定时调度
 
 ## 后端分层
 - 主应用：handler（路由与参数校验） / service（业务与计算） / repository（数据访问）
@@ -192,6 +193,13 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 规则：`total_picks` 由快照行数派生；与同日 `strategy_metrics` 的手动值可能不同，读取接口同时返回 `metric_total` / `metric_source` 供前端提示
 - 规则（T-84）：`evidence` 在选股时由 IR 求值产生并随快照冻结；历史读取不重算，策略修改不影响历史依据；缺少输入（如无自由流通市值）标记为缺数据且判定不通过
 - 条件漏斗（T-84）：每次选股另存 `selection_funnels(date, strategy_id, funnel, ir_version, created_at)`，`funnel` 为按 IR 顺序的累计计数 `[{field, op, window?, value, count}]`——每一项表示「通过该条件及之前所有条件」的票数，最后一项等于 `total_picks`；页面在筛选依据区展示为「非ST 5386 只」形式
+
+### backtest_runs / backtest_orders / backtest_daily（策略回测）［已实现·T-88］
+- 回测是可选功能，只由用户显式创建；**不写 strategy_metrics / selection_picks**，不参与定时调度、自动选股和导出指标聚合。
+- `backtest_runs`：id、strategy_id、strategy_name（快照）、revision_id、from_date / to_date、status（pending/running/success/failed/cancelled）、config（交易剧本 JSON）、ir（策略条件树快照）、summary（汇总 JSON）、data_versions（数据完整性快照）、progress_done / progress_total / current_step、error、created_at / started_at / finished_at。
+- `backtest_orders`：run_id、date、code、name、side（buy/add/sell）、tranche、price、shares、amount、fee、pnl、reason、created_at；只记录实际成交，跳过原因按日汇总在 daily.skips 与 summary.skipped。
+- `backtest_daily`：run_id + date 主键，equity / cash / market_value / positions / signals / buys / adds / sells / drawdown / skips（JSON）。
+- 规则：run 创建后异步执行，逐日更新进度；取消后保留已完成的 orders/daily，并写取消说明；同一用户同时只允许一个 pending/running run。
 
 ### schedule_runs（定时调度执行记录）［已实现］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -405,7 +413,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 **akshare 适配（T-46）实际字段来源与限制**
 - securities：上交所 `stock_info_sh_name_code`（主板A股/科创板）、深交所 `stock_info_sz_name_code`（A股列表，带「板块」）、北交所 `stock_info_bj_name_code`。板块与上市日直接取交易所接口，ST 由名称判定。实测覆盖约 5583 支。
-- daily_bars：优先新浪 `stock_zh_a_hist_sina`（历史深、较少限流），失败回退东财 `stock_zh_a_hist_em`。request 带 30s 超时并重试一次。新浪无昨收列，pre_close 由区间前一日 close 链式推导，pct_chg 据此计算；东财 volume（手）换算为股，turnover（%）直取；新浪 volume 为股、turnover 为小数需×100。
+- daily_bars：单日/补齐优先新浪 `stock_zh_a_hist_sina`（历史深、较少限流）；**历史区间优先东财 `stock_zh_a_hist_em` 的区间接口**，避免新浪每次返回全量历史造成长请求，东财限流/失败再回退新浪。request 带 30s 超时并重试一次。新浪无昨收列，pre_close 由区间前一日 close 链式推导，pct_chg 据此计算；东财 volume（手）换算为股，turnover（%）直取；新浪 volume 为股、turnover 为小数需×100。
 - 限制：东财 push2 行情接口存在 IP 限流（`rate_limited`），故默认走新浪；请求范围无数据抛 `out_of_range`，不返回空数据；上游异常统一结构化错误并附原始摘要。
 - 上游响应样本存档：`docs/archive/datasets/`。
 
@@ -442,9 +450,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 **采集限频与全市场日线增量采集（T-58）［已实现］**
 - 逐支请求节流：走逐支接口（历史区间/补齐）时，相邻请求之间强制最小间隔 `DATASOURCE_MIN_INTERVAL_SECONDS`（默认 1.0s）并叠加随机抖动 `DATASOURCE_JITTER_SECONDS`（默认 0.5s）。默认值保证全市场一轮不触发常见上游限流（明显大于旧 0.5s 量级）。整次 fetch 之间的限速（`RateLimiter.wait`）与逐支请求之间的限速（`AkshareProvider._throttle`）分别生效。
-- 整市场快照优先：当日（`date` 为今天且为工作日）的全市场 `daily_bars` 采集优先走 akshare 全市场快照 `stock_zh_a_spot_em`，一次请求覆盖全市场，避免逐支请求；快照缺字段（停牌无最新价等）的行丢弃，缺失代码再走逐支补齐。历史区间或无快照时走逐支接口。运行记录 `meta.path` 标明 `snapshot` / `per_code`。
+- 整市场快照优先：当日（`date` 为今天且为工作日）的全市场 `daily_bars` 采集只走 akshare 全市场快照 `stock_zh_a_spot_em`，一次请求覆盖全市场；快照缺字段（停牌无最新价等）的行丢弃，**不再回退到逐支全市场**（那会串行数千次上游调用并拖死主应用请求）。快照失败直接返回错误，由调度下一轮重试。历史区间/单日历史必须携带显式 `codes` 批次（回填规划器默认如此）；无 `codes` 的全市场历史请求快速返回 400，不再静默逐支。运行记录 `meta.path` 标明 `snapshot` / `per_code`。
 - 增量采集：单日 `daily_bars` 采集只请求该日尚无数据的代码（按 `date+code` 判断存在性，`_incremental_daily_bars_params`）。已齐的代码跳过；当日全齐时短路返回 `rows_written=0`、`meta.skipped=all_present`，不产生上游请求。重复调用廉价。显式 `codes` 列表与区间采集不做增量收窄。
-- 区间分批回填（T-71）［已实现］：历史区间由后台回填作业按「`start`/`end` + `codes` 代码批」调用逐支接口，每批默认 60 只（10–100），批间沿用上述节流；每批独立事务、按 `(date,code)` 幂等 upsert，失败批次只影响自身单元、可单独重试。区间首日 `pre_close` 保留回看：新浪路径保留回看窗口内 close 链式推导；东财回退路径同样保留 `start` 之前回看行的 close 作为首日 `pre_close`（`_rows_from_em`），避免区间首日 `pre_close` 为空。区间单批请求的桥接超时放宽到 300s（正常批 60–90s 完成），单日采集仍用 120s。
+- 区间分批回填（T-71）［已实现］：历史区间由后台回填作业按「`start`/`end` + `codes` 代码批」调用逐支接口；新规划批大小默认 **25**、服务端上限 25（API 仍接受 10–100，超出按 25 收敛，避免单批超过 HTTP 超时），批间沿用上述节流；每批独立事务、按 `(date,code)` 幂等 upsert，失败批次只影响自身单元、可单独重试。区间首日 `pre_close` 保留回看：新浪路径保留回看窗口内 close 链式推导；东财回退路径同样保留 `start` 之前回看行的 close 作为首日 `pre_close`（`_rows_from_em`），避免区间首日 `pre_close` 为空。区间单批请求的桥接超时放宽到 600s（正常批 60–90s 完成），单日采集/快照也用 600s 客户端超时。每个日线批次在处理代码时还有 420s 内部时间预算；到预算后停止发起新的逐支请求并返回已收集行，剩余代码留给下一单元。北交所代码不走 Sina 回退，单代码超时收短到 10s，避免 25 个 BSE 代码串行超时拖过 600s。
 - 限流识别与退避：捕获上游 `rate_limited` 时本轮立即停止（不硬顶、不重试限流调用），本轮已采集的行照常 upsert 保留（`ProviderError.partial_rows`），进入指数退避 `DATASOURCE_RATE_LIMIT_BACKOFF_BASE_SECONDS`（默认 30s）× 2^(n-1)，上限 `DATASOURCE_RATE_LIMIT_BACKOFF_MAX_SECONDS`（默认 600s）。下一轮从剩余代码继续补。`fetch_runs` 记 `status=failed`、`error_code=rate_limited`、已写行数与退避信息。
 - 限流状态可查询：`GET /routing` 新增 `rate_limit` 字段：`{rate_limited, backing_off, consecutive_limits, last_limited_at, backoff_remaining_seconds, backoff_seconds}`，并新增 `jitter_seconds`。主应用 `GET /api/datasource/routing` 透传该结构，供前端消费。
 - 幂等与运行记录保持现状：仍按 `date+code` upsert，仍写 `fetch_runs`；`attempts` 记录所用路径（`snapshot`/`per_code`/`incremental`）、限流与退避信息。
@@ -497,6 +505,26 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/strategies/parse　［已实现·T-82］　body `{detail, date?}`（date 缺省最近交易日）；规则解析策略内容为 IR 并试算该日，**不写策略表**；返回 `{detail, date, parser:"rule", ir, explanation:[可读条件], warnings:[未识别片段], preview:SelectionResult}`；全部未识别时返回空 IR 与 warnings，不报错；日期非法 400 `invalid_params`；数据缺失 422；数据源不可用 503；未识别片段同时写入 `strategy_parse_unknowns`
 - POST /api/selection/preview　［已实现·T-82］　body `{date, ir}`；按 IR 计算该日命中票但**不写任何表**，返回 `SelectionResult`（status=computed）；用于表单预览命中数与名单。date 非法 400 `invalid_params`；IR 非法 400 `invalid_ir`；`daily_bars` 缺失 422 `no_data`；数据源不可用 503。
 
+### 策略回测（backtest）［已实现·T-88］
+回测使用独立交易剧本，不复用手动/自动指标表。候选股票仍由选股 IR 产生，但买入/加仓/卖出由交易引擎按配置执行；主应用只读 `datasource` schema。
+- 请求 body：`{strategy_id, revision_id?, from, to, config?}`。`revision_id` 省略取最新修订；`config` 省略使用默认打板模板。
+- 默认剧本：T 日触板且非一字/非开盘涨停买入，按**当前账户权益 33%**、100 股整手；T+1 若持有满 1 个交易日、前一日收盘封板且再次触板，可加仓一次（仍 33% 当前权益）；T+2 开盘不涨停则开盘卖，开盘涨停则收盘判断，收盘未封板卖出，封板继续持有；最多持有 5 个交易日强制卖出；最多 3 个持仓 / 2 笔同票买入。
+- 成交假设（保守）：`high >= limit_price`、`low < limit_price`、`open < limit_price` 才可按涨停价买入；开盘即涨停、一字板、停牌、跌停不成交；T+1 才能卖；跌停或停牌卖不出顺延。买入/加仓的条件只允许使用触发时点已知字段（`price/limit_price/open/prev_close/pct_chg/open_limit/one_word/touched_limit/prev_sealed/holding_days/tranche/consecutive_count/board/is_st`），禁止用当日 `sealed`、收盘价等未来数据；退出规则可用 `sealed`，按日线开盘/收盘近似。
+- 条件引擎：`{logic: and|or, conditions:[{field, op, value}]}`，操作符 `eq/neq/gt/gte/lt/lte/in/between`；默认 `entry` 无额外过滤（由策略 IR + 触板决定），`add` 为 `holding_days=1 且 prev_sealed=true`，`exit` 为上述开盘/收盘两条。
+- 数据完整性：仅当 T、T+1、T+2 三个交易日的 `daily_bars` 行数 >= 当前活跃票数 × `completeness_ratio`（默认 0.9），且 T-1 的 `limit_pool` 为 success（默认要求）时才纳入；不足窗口跳过并在 summary.warnings 说明。开始日期前需预留给策略窗口使用的历史数据。
+- 费用：佣金（默认 0.00025，最低 5 元）、过户费（0.00001，双边）、印花税（0.0005，卖出）、滑点默认 0；费用按成交金额计入。
+- 资金：初始资金默认 1,000,000；每次买入/加仓按当时账户权益（现金 + 持仓按当日开盘价估值；当日新仓按买入价）的 `equity_pct`；股数向下取整到 `lot`；现金不足按可买整手成交，仍不足则记 `no_cash`。
+- 排名：同一天候选按连板数降序、开盘涨幅降序、代码升序，依次尝试，直到现金/最大持仓约束。
+- 结果：`summary` 含初始/期末权益、总收益、年化、最大回撤、交易数、胜负、胜率、平均/中位收益、盈亏比、平均持有天数、信号/买入/加仓/卖出数、T+1/T+2 封板延续计数、跳过原因；`backtest_daily` 为逐日权益/回撤，`backtest_orders` 为成交明细。
+- 前端 `/backtest`：左侧配置候选策略/修订/区间/资金/费用与可组合的入场、加仓、开盘卖出、收盘卖出条件；右侧展示运行进度、汇总、资金曲线、成交明细与跳过原因。桌面端页面固定、成交表独立滚动；窄屏退回页面滚动。顶部固定标注「回测 · 模拟」。
+- POST /api/backtests　［已实现·T-88］　创建并异步执行，返回 202 与 run；strategy_id 必填、revision 必须属于策略、日期/区间/config 非法 400；已有活动回测 409 `backtest_in_progress`；策略不存在 404。
+- GET /api/backtests?limit=　［已实现·T-88］　最近运行记录（默认 50，上限 200，id 倒序）。
+- GET /api/backtests/:id　［已实现·T-88］　运行状态、配置、IR、汇总、数据版本；不存在 404。
+- GET /api/backtests/:id/orders　［已实现·T-88］　成交明细（日期、代码、名称、side、tranche、价格、股数、金额、费用、盈亏、原因）。
+- GET /api/backtests/:id/daily　［已实现·T-88］　逐日权益、现金、市值、持仓数、信号/买卖数、回撤、跳过原因。
+- POST /api/backtests/:id/cancel　［已实现·T-88］　取消 pending/running；保留部分结果；已结束返回 400。
+- DELETE /api/backtests/:id　［已实现·T-88］　删除 run 及其 orders/daily；不存在 404。
+
 ### 定时调度（schedule）［已实现］
 盘后对交易日执行「采集 + 选股」全流程，并记录每次执行。每个交易日是一个采集会话（`schedule_sessions`），在时间窗内按轮次重试直到当日数据齐全或到截止。配置项（后端环境变量）：
 - `SCHEDULE_ENABLED`（缺省 true）：关闭后不启动后台循环，仍可手动触发
@@ -505,7 +533,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - `SCHEDULE_RETRY_INTERVAL_SECONDS`（缺省 900，即 15 分钟）：每轮重试间隔；仅外层节奏，防上游限流靠 T-58 的节流与增量
 - `SCHEDULE_DATASETS`（缺省空 = 完全按数据源服务契约的 `default_scheduled`）：显式覆盖采集集合，只能收窄/指定；被排除但契约标记应自动采集的数据集会在启动日志与 `/api/schedule/config` 的 `excluded_datasets` 中可见，未知名称记入 `unknown_override`；`securities` 为快照（无 date），其余带当日 date
 - 数据集契约：采集集合与齐全判据唯一来源为数据源服务 `GET /contract`（见「数据源服务」），主应用不得再内置数据集清单或按名称硬编码齐全阈值；契约不可用时本轮记 `skipped`，不写指标、不误判齐全
+- 休市短路：手动/重试/自动运行统一先判断交易日；非交易日直接记录 `skipped`（原因「非交易日，跳过采集」），不创建采集会话、不调用数据源。自动 tick 原本已跳过休市，本规则补齐手动与重试入口。
 - 执行流程：每轮只采集「当日未齐」的数据集（依赖 T-58 增量，已齐不重复抓）→ 重新判定各数据集是否齐全 → 全部齐全才调选股引擎写 `source='auto'` 指标；数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
+- 客户端超时：主应用调用数据源服务普通请求 600s、回填请求 600s；全市场快照/长批次在数据源服务单锁后排队时，不再因 120s 被误报为 `datasource_unavailable`。
 - 齐全判据：按契约逐数据集计算，`rows >= min_rows`，若声明 `coverage_of` 还要求覆盖被引用数据集行数的 `coverage_ratio`；被引用数据集为快照（`securities`）时按活跃票数（`retired_date IS NULL`）计算；`empty_ok=true` 的数据集（如 `suspension`）必须有当日成功采集记录，空结果才合法，「从未采集」不算齐全
 - 当前契约值：`securities` min_rows=500（快照）；`daily_bars` min_rows=500 且覆盖 `securities` 的 0.9；`limit_pool` min_rows=1；`free_float` min_rows=500；`suspension` min_rows=0 且 `empty_ok=true`
 - 状态：会话 `pending`（等待下一轮）/ `running` / `success`（全部齐全且选股成功）/ `needs_attention`（截止仍不齐或选股失败，需人工关注，不阻塞其它流程）；单轮 run 仍为 success / failed / skipped / running

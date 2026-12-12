@@ -44,6 +44,7 @@ type Service struct {
 	datasource *DatasourceService
 	selection  *SelectionService
 	scheduler  *SchedulerService
+	backtest   *BacktestService
 }
 
 func New(
@@ -53,6 +54,7 @@ func New(
 	datasource *DatasourceService,
 	selection *SelectionService,
 	scheduler *SchedulerService,
+	backtest *BacktestService,
 ) *Service {
 	return &Service{
 		strategies: strategies,
@@ -61,6 +63,7 @@ func New(
 		datasource: datasource,
 		selection:  selection,
 		scheduler:  scheduler,
+		backtest:   backtest,
 	}
 }
 
@@ -69,6 +72,8 @@ func (s *Service) Datasource() *DatasourceService { return s.datasource }
 func (s *Service) Selection() *SelectionService { return s.selection }
 
 func (s *Service) Scheduler() *SchedulerService { return s.scheduler }
+
+func (s *Service) Backtest() *BacktestService { return s.backtest }
 
 // ListScheduleRuns returns recent schedule executions (newest first).
 func (s *Service) ListScheduleRuns(ctx context.Context, limit int) ([]model.ScheduleRun, error) {

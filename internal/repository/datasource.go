@@ -703,6 +703,56 @@ type MarketBar struct {
 	IsST     bool
 }
 
+// DailyBarCounts returns the stored daily_bars row count per date in a range.
+// The backtest planner uses it to reject incomplete market days.
+func (r *DatasourceRepository) DailyBarCounts(ctx context.Context, from, to string) (map[string]int, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT date, COUNT(*) FROM datasource.daily_bars
+		 WHERE date >= $1 AND date <= $2 GROUP BY date`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var date string
+		var n int
+		if err := rows.Scan(&date, &n); err != nil {
+			return nil, err
+		}
+		out[date] = n
+	}
+	return out, rows.Err()
+}
+
+// ActiveSecurityCount returns the current active universe size.
+func (r *DatasourceRepository) ActiveSecurityCount(ctx context.Context) (int, error) {
+	var n int
+	err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM datasource.securities WHERE retired_date IS NULL`).Scan(&n)
+	return n, err
+}
+
+// DatasetStatuses returns dataset_days statuses per date for one dataset.
+func (r *DatasourceRepository) DatasetStatuses(ctx context.Context, dataset, from, to string) (map[string]string, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT date, status FROM datasource.dataset_days
+		 WHERE dataset = $1 AND date >= $2 AND date <= $3`, dataset, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var date, status string
+		if err := rows.Scan(&date, &status); err != nil {
+			return nil, err
+		}
+		out[date] = status
+	}
+	return out, rows.Err()
+}
+
 // MarketBars returns every daily bar for a date joined with securities
 // board/is_st, for market breadth aggregation.
 func (r *DatasourceRepository) MarketBars(ctx context.Context, date string) ([]MarketBar, error) {
