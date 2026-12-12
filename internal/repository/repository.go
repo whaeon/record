@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/whaeon/record/internal/model"
@@ -469,4 +470,157 @@ func (r *NoteRepository) Upsert(ctx context.Context, date, content, updatedAt st
 		return nil, err
 	}
 	return r.GetByDate(ctx, date)
+}
+
+// LatestRevisionID returns the newest strategy revision id, or 0 when the
+// strategy has never been revised. Picks store it so a snapshot can be traced
+// back to the params that produced it.
+func (r *MetricRepository) LatestRevisionID(ctx context.Context, strategyID int64) (int64, error) {
+	var id int64
+	err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(id), 0) FROM strategy_revisions WHERE strategy_id = $1`,
+		strategyID).Scan(&id)
+	return id, err
+}
+
+// ReplacePicks rewrites one strategy/date snapshot. Picks from other dates are
+// never touched; rerunning a date is idempotent and clears stale codes.
+func (r *MetricRepository) ReplacePicks(
+	ctx context.Context,
+	date string,
+	strategyID int64,
+	revisionID int64,
+	paramsJSON string,
+	picks []model.Pick,
+	now string,
+) error {
+	tx, err := beginTx(ctx, r.db)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM selection_picks WHERE strategy_id = $1 AND date = $2`,
+		strategyID, date); err != nil {
+		return err
+	}
+	for _, p := range picks {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO selection_picks
+			 (date, strategy_id, code, name, board, close, pct_chg, amplitude,
+			  free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit,
+			  strategy_revision_id, params, created_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+			date, strategyID, p.Code, p.Name, p.Board, p.Close, p.PctChg, p.Amplitude,
+			p.FreeFloatMktcap, p.ConsecutiveCount, p.IsLimitUp, p.IsFailedLimit,
+			revisionID, paramsJSON, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Picks returns one strategy/date snapshot plus its aggregate counts. The
+// strategy name is resolved even when the snapshot is empty.
+func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date string) (model.SelectionPickList, error) {
+	out := model.SelectionPickList{
+		Date:       date,
+		StrategyID: strategyID,
+		Picks:      []model.SelectionPick{},
+	}
+	if err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT name FROM strategies WHERE id = $1`, strategyID).Scan(&out.StrategyName); err != nil {
+		return out, err
+	}
+	// Attach the same day's metric so the UI can flag manual overrides whose
+	// total intentionally differs from the engine snapshot.
+	var metricTotal int
+	var metricSource string
+	if err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT total_picks, source FROM strategy_metrics
+		 WHERE date = $2 AND strategy_id = $1`, strategyID, date,
+	).Scan(&metricTotal, &metricSource); err == nil {
+		out.MetricTotal = metricTotal
+		out.MetricSource = metricSource
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT date, strategy_id, code, name, board, close, pct_chg, amplitude,
+		        free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit,
+		        strategy_revision_id, created_at, params
+		 FROM selection_picks
+		 WHERE strategy_id = $1 AND date = $2
+		 ORDER BY pct_chg DESC, code ASC`, strategyID, date)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	paramsRaw := ""
+	revisionID := int64(0)
+	for rows.Next() {
+		var p model.SelectionPick
+		var params string
+		if err := rows.Scan(&p.Date, &p.StrategyID, &p.Code, &p.Name, &p.Board,
+			&p.Close, &p.PctChg, &p.Amplitude, &p.FreeFloatMktcap,
+			&p.ConsecutiveCount, &p.IsLimitUp, &p.IsFailedLimit,
+			&p.StrategyRevisionID, &p.CreatedAt, &params); err != nil {
+			return out, err
+		}
+		if paramsRaw == "" {
+			paramsRaw = params
+			revisionID = p.StrategyRevisionID
+		}
+		out.Picks = append(out.Picks, p)
+		if p.IsLimitUp {
+			out.LimitUp++
+		}
+		if p.IsFailedLimit {
+			out.FailedLimit++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	out.Total = len(out.Picks)
+	out.Params = decodeParams(paramsRaw)
+	// Snapshot-time detail: the revision that produced these picks, not the
+	// strategy's current text (which may have changed since).
+	if revisionID > 0 {
+		var detail string
+		if err := q(ctx, r.db).QueryRowContext(ctx,
+			`SELECT detail FROM strategy_revisions WHERE id = $1 AND strategy_id = $2`,
+			revisionID, strategyID).Scan(&detail); err == nil {
+			out.Detail = detail
+		}
+	}
+	return out, nil
+}
+
+// PickDays lists dates that have picks for a strategy, newest first, with
+// per-day counts for the history navigator.
+func (r *MetricRepository) PickDays(ctx context.Context, strategyID int64, from, to string) ([]model.SelectionPickDay, error) {
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT date, COUNT(*), COUNT(*) FILTER (WHERE is_limit_up)
+		 FROM selection_picks
+		 WHERE strategy_id = $1
+		   AND ($2 = '' OR date >= $2)
+		   AND ($3 = '' OR date <= $3)
+		 GROUP BY date
+		 ORDER BY date DESC
+		 LIMIT 200`, strategyID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []model.SelectionPickDay{}
+	for rows.Next() {
+		var d model.SelectionPickDay
+		if err := rows.Scan(&d.Date, &d.Total, &d.LimitUp); err != nil {
+			return nil, err
+		}
+		list = append(list, d)
+	}
+	return list, rows.Err()
 }

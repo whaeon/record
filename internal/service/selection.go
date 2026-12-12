@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -367,9 +368,55 @@ func (s *SelectionService) RunAutoMetrics(ctx context.Context, req AutoMetricsRe
 		case "inserted", "updated":
 			res.Status = "written"
 		}
+		// Persist the pick snapshot for this strategy/date. Rerunning the date
+		// replaces it; other dates are untouched.
+		revisionID, rerr := s.metrics.LatestRevisionID(ctx, st.ID)
+		if rerr != nil {
+			return results, rerr
+		}
+		paramsJSON, perr := json.Marshal(st.Params)
+		if perr != nil {
+			return results, perr
+		}
+		if werr := s.metrics.ReplacePicks(
+			ctx, req.Date, st.ID, revisionID, string(paramsJSON),
+			res.Picks, time.Now().UTC().Format(time.RFC3339),
+		); werr != nil {
+			return results, werr
+		}
 		results = append(results, res)
 	}
 	return results, nil
+}
+
+// Picks returns one strategy/date pick snapshot.
+func (s *SelectionService) Picks(ctx context.Context, strategyID int64, date string) (model.SelectionPickList, error) {
+	if _, err := parseSelectionDate(date); err != nil {
+		return model.SelectionPickList{}, err
+	}
+	list, err := s.metrics.Picks(ctx, strategyID, date)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.SelectionPickList{}, ErrNotFound
+	}
+	return list, err
+}
+
+// PickDays lists dates with pick snapshots for the history navigator.
+func (s *SelectionService) PickDays(ctx context.Context, strategyID int64, from, to string) ([]model.SelectionPickDay, error) {
+	for _, v := range []string{from, to} {
+		if v == "" {
+			continue
+		}
+		if _, err := parseSelectionDate(v); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := s.metrics.Picks(ctx, strategyID, ""); errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	return s.metrics.PickDays(ctx, strategyID, from, to)
 }
 
 // buildProvenance encodes the strategy-params version (revision id fallback to

@@ -82,7 +82,7 @@ src/pages, src/components, src/api
 
 ## 多用户架构［已确认］
 - 每个用户对应一个独立 PostgreSQL schema，命名规则 `user_<id>`（例如 `user_1`）。
-- `public.users` 存用户元数据与登录凭证；业务四表（strategies / strategy_revisions / strategy_metrics / review_notes）建在该用户 schema 内。
+- `public.users` 存用户元数据与登录凭证；业务表（strategies / strategy_revisions / strategy_metrics / selection_picks / review_notes）建在该用户 schema 内。
 - 建表脚本参数化：传入 schema 名执行，repository 不硬编码 schema 名。
 - 请求级 `search_path` 指向当前用户 schema；数据访问走当前请求绑定的连接。
 - auth 为可插拔中间件：Cookie 会话鉴权；除 `POST /api/login` 外全部 `/api/*` 未登录返回 401。handler / service 业务逻辑不感知认证方式。
@@ -157,6 +157,22 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 规则：PUT 更新时若原 source 为 auto，更新后置为 manual，并把修正前的三列自动值快照进 auto_* 列、写入 corrected_at，同时保留 auto 行的 provenance；对已是 manual 的行再次修正，保留首次记录的 auto_* 快照与 corrected_at，只更新当前值
 - 规则：自动写入（source=auto）按 (date, strategy_id) 幂等；已存在的 manual 行不被覆盖，保留原值（返回 kept_manual）
 - 规则：修正痕迹（原自动值 + 修正时间）通过 GET /api/metrics 返回并在图表 tooltip 展示，可追溯
+
+### selection_picks（策略命中票快照）［已实现·T-80］
+- date TEXT NOT NULL（YYYY-MM-DD）
+- strategy_id INTEGER NOT NULL（FK strategies.id ON DELETE CASCADE）
+- code TEXT NOT NULL
+- name / board TEXT NOT NULL DEFAULT ''
+- close / pct_chg / amplitude / free_float_mktcap DOUBLE PRECISION NOT NULL DEFAULT 0
+- consecutive_count INTEGER NOT NULL DEFAULT 0
+- is_limit_up / is_failed_limit BOOLEAN NOT NULL DEFAULT FALSE
+- strategy_revision_id INTEGER NOT NULL DEFAULT 0　—— 生成该快照时的最新策略修订 id（0 表示从未修订）
+- params TEXT NOT NULL DEFAULT '{}'　—— 该次筛选使用的结构化参数快照
+- created_at TEXT NOT NULL（ISO8601）
+- PRIMARY KEY (date, strategy_id, code)；索引：idx_selection_picks_strategy_date (strategy_id, date DESC)
+- 规则：选股成功（`RunAutoMetrics`）后按策略+日期整体替换该日快照（先删后插），同日重跑幂等，其它日期不受影响；即使同日指标被手动覆盖（kept_manual），快照仍按引擎计算落库
+- 规则：无选股数据（`no_data`）时不写空快照；历史读取只读快照，不用当前数据重算
+- 规则：`total_picks` 由快照行数派生；与同日 `strategy_metrics` 的手动值可能不同，读取接口同时返回 `metric_total` / `metric_source` 供前端提示
 
 ### schedule_runs（定时调度执行记录）［已实现］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -425,6 +441,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PUT    /api/strategies/:id/active ［已实现］　body `{ "is_active": true|false }`；停用不删历史数据、不生成 revision
 - DELETE /api/strategies/:id?confirm=true ［已实现］　未带 confirm 且存在关联数据 409；带 confirm 级联删除
 - GET    /api/strategies/:id/revisions ［已实现］　changed_at 倒序，每条含 detail 与 params 快照
+- GET    /api/strategies/:id/picks ［已实现·T-80］　查询参数 `date`（必填）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`params` 为快照时点的结构化筛选参数；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404
+- GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up}]`，按日期倒序，最多 200 条；策略不存在 404
 
 ### 指标
 - GET  /api/metrics?from=&to=&strategy_id= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate（当日任一条 source=auto 则聚合 source=auto）；省略或数字为单策略/未筛选明细；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source

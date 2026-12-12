@@ -16,6 +16,41 @@ type autoMetricsRequest struct {
 func (h *Handler) registerSelection(api *gin.RouterGroup) {
 	api.POST("/selection/run", h.RunAutoMetrics)
 	api.POST("/strategies/:id/auto", h.RunStrategyAutoMetrics)
+	api.GET("/strategies/:id/picks", h.StrategyPicks)
+	api.GET("/strategies/:id/pick-days", h.StrategyPickDays)
+}
+
+// StrategyPicks returns one strategy/date pick snapshot (date required).
+func (h *Handler) StrategyPicks(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	date := c.Query("date")
+	if date == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "date is required", "code": "invalid_params"})
+		return
+	}
+	list, err := h.svc.StrategyPicks(c.Request.Context(), id, date)
+	if err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+// StrategyPickDays lists dates that have pick snapshots, newest first.
+func (h *Handler) StrategyPickDays(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	list, err := h.svc.StrategyPickDays(c.Request.Context(), id, c.Query("from"), c.Query("to"))
+	if err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, list)
 }
 
 // RunAutoMetrics computes auto metrics for a date across all active strategies

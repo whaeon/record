@@ -105,6 +105,16 @@ func (s *Service) RunAutoMetrics(ctx context.Context, req AutoMetricsRequest) ([
 	return s.selection.RunAutoMetrics(ctx, req, s.ListStrategies)
 }
 
+// StrategyPicks returns one strategy/date pick snapshot.
+func (s *Service) StrategyPicks(ctx context.Context, strategyID int64, date string) (model.SelectionPickList, error) {
+	return s.selection.Picks(ctx, strategyID, date)
+}
+
+// StrategyPickDays lists dates that have pick snapshots for a strategy.
+func (s *Service) StrategyPickDays(ctx context.Context, strategyID int64, from, to string) ([]model.SelectionPickDay, error) {
+	return s.selection.PickDays(ctx, strategyID, from, to)
+}
+
 func (s *Service) ListStrategies(ctx context.Context) ([]model.Strategy, error) {
 	return s.strategies.List(ctx)
 }

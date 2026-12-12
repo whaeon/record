@@ -102,3 +102,25 @@ CREATE INDEX IF NOT EXISTS idx_backfill_jobs_status ON __SCHEMA__.backfill_jobs 
 -- T-71: persist which units failed so a failed batch can be retried on its own
 -- without re-running the whole job.
 ALTER TABLE __SCHEMA__.backfill_jobs ADD COLUMN IF NOT EXISTS failed_unit_keys TEXT NOT NULL DEFAULT '[]';
+-- T-80: immutable snapshot of each strategy's daily picks. One row per
+-- (date, strategy, code); rerunning the same date replaces that date's rows.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.selection_picks (
+	date TEXT NOT NULL,
+	strategy_id INTEGER NOT NULL,
+	code TEXT NOT NULL,
+	name TEXT NOT NULL DEFAULT '',
+	board TEXT NOT NULL DEFAULT '',
+	close DOUBLE PRECISION NOT NULL DEFAULT 0,
+	pct_chg DOUBLE PRECISION NOT NULL DEFAULT 0,
+	amplitude DOUBLE PRECISION NOT NULL DEFAULT 0,
+	free_float_mktcap DOUBLE PRECISION NOT NULL DEFAULT 0,
+	consecutive_count INTEGER NOT NULL DEFAULT 0,
+	is_limit_up BOOLEAN NOT NULL DEFAULT FALSE,
+	is_failed_limit BOOLEAN NOT NULL DEFAULT FALSE,
+	strategy_revision_id INTEGER NOT NULL DEFAULT 0,
+	params TEXT NOT NULL DEFAULT '{}',
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (date, strategy_id, code),
+	FOREIGN KEY (strategy_id) REFERENCES __SCHEMA__.strategies(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_selection_picks_strategy_date ON __SCHEMA__.selection_picks (strategy_id, date DESC);

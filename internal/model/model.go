@@ -128,6 +128,47 @@ type StrategyRevision struct {
 	ChangedAt  string         `json:"changed_at"`
 }
 
+// SelectionPick is one stock in a strategy's daily snapshot. The values are
+// frozen at screening time so historical views never drift with later data.
+type SelectionPick struct {
+	Date               string  `json:"date"`
+	StrategyID         int64   `json:"strategy_id"`
+	Code               string  `json:"code"`
+	Name               string  `json:"name"`
+	Board              string  `json:"board"`
+	Close              float64 `json:"close"`
+	PctChg             float64 `json:"pct_chg"`
+	Amplitude          float64 `json:"amplitude"`
+	FreeFloatMktcap    float64 `json:"free_float_mktcap"`
+	ConsecutiveCount   int     `json:"consecutive_count"`
+	IsLimitUp          bool    `json:"is_limit_up"`
+	IsFailedLimit      bool    `json:"is_failed_limit"`
+	StrategyRevisionID int64   `json:"strategy_revision_id"`
+	CreatedAt          string  `json:"created_at"`
+}
+
+// SelectionPickList is one strategy/date's snapshot of screened stocks.
+type SelectionPickList struct {
+	Date         string          `json:"date"`
+	StrategyID   int64           `json:"strategy_id"`
+	StrategyName string          `json:"strategy_name"`
+	Total        int             `json:"total"`
+	LimitUp      int             `json:"limit_up"`
+	FailedLimit  int             `json:"failed_limit"`
+	MetricTotal  int             `json:"metric_total"`  // 同日指标里的命中数（可能来自手动覆盖）
+	MetricSource string          `json:"metric_source"` // auto / manual / ""
+	Detail       string          `json:"detail"`        // 快照时点的策略说明（来自修订）
+	Params       StrategyParams  `json:"params"`        // 快照时点的筛选参数
+	Picks        []SelectionPick `json:"picks"`
+}
+
+// SelectionPickDay summarizes how many stocks a strategy picked on one day.
+type SelectionPickDay struct {
+	Date    string `json:"date"`
+	Total   int    `json:"total"`
+	LimitUp int    `json:"limit_up"`
+}
+
 type StrategyMetric struct {
 	ID               int64  `json:"id"`
 	Date             string `json:"date"`

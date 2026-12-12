@@ -113,3 +113,69 @@ export async function reorderStrategies(ids: number[]): Promise<void> {
     throw new ApiError(res.status, await readError(res))
   }
 }
+
+export type SelectionPick = {
+  date: string
+  strategy_id: number
+  code: string
+  name: string
+  board: string
+  close: number
+  pct_chg: number
+  amplitude: number
+  free_float_mktcap: number
+  consecutive_count: number
+  is_limit_up: boolean
+  is_failed_limit: boolean
+  strategy_revision_id: number
+  created_at: string
+}
+
+export type SelectionPickList = {
+  date: string
+  strategy_id: number
+  strategy_name: string
+  total: number
+  limit_up: number
+  failed_limit: number
+  metric_total: number
+  metric_source: string
+  detail: string
+  params: StrategyParams
+  picks: SelectionPick[]
+}
+
+export type SelectionPickDay = {
+  date: string
+  total: number
+  limit_up: number
+}
+
+export async function getStrategyPicks(id: number, date: string): Promise<SelectionPickList> {
+  const res = await apiFetch(`/api/strategies/${id}/picks?date=${encodeURIComponent(date)}`)
+  return parseJson<SelectionPickList>(res)
+}
+
+export async function getStrategyPickDays(
+  id: number,
+  opts: { from?: string; to?: string } = {}
+): Promise<SelectionPickDay[]> {
+  const params = new URLSearchParams()
+  if (opts.from) params.set("from", opts.from)
+  if (opts.to) params.set("to", opts.to)
+  const qs = params.toString()
+  const res = await apiFetch(`/api/strategies/${id}/pick-days${qs ? `?${qs}` : ""}`)
+  return parseJson<SelectionPickDay[]>(res)
+}
+
+// runStrategyAutoMetrics recomputes one strategy's picks and metrics for a date.
+export async function runStrategyAutoMetrics(id: number, date: string): Promise<void> {
+  const res = await apiFetch(`/api/strategies/${id}/auto`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ date }),
+  })
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res))
+  }
+}
