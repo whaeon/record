@@ -119,6 +119,11 @@ assert set(READ_SPECS) == set(DATASETS), "read catalog out of sync with DATASETS
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 5000
 
+# Snapshot datasets have no date column, so their coverage ledger row uses this
+# sentinel date. It keeps dataset_days keyed uniformly without inventing a real
+# trade date.
+SNAPSHOT_DATE = "1970-01-01"
+
 
 @dataclass(frozen=True)
 class WriteSpec:

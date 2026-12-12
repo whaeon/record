@@ -19,6 +19,7 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.GET("/datasource/runs/:id", h.DatasourceRun)
 	api.POST("/datasource/test", h.DatasourceTest)
 	api.GET("/datasource/data/:dataset", h.DatasourceData)
+	api.GET("/datasource/coverage", h.DatasourceCoverage)
 	api.POST("/datasource/backfill", h.DatasourceBackfill)
 }
 
@@ -47,6 +48,17 @@ func (h *Handler) DatasourceDatasets(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+}
+
+// DatasourceCoverage returns per-dataset coverage over the last N trading days.
+func (h *Handler) DatasourceCoverage(c *gin.Context) {
+	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
+	list, err := h.svc.Datasource().Coverage(c.Request.Context(), days)
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"datasets": list})
 }
 
 func (h *Handler) DatasourceRuns(c *gin.Context) {

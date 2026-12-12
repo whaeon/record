@@ -9,14 +9,13 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-67 | dataset_days 与覆盖度接口 | 数据源 | 中 | — |
-| T-68 | limit_pool 增加跌停池 | 数据源 | 中 | T-67 |
-| T-69 | free_float 改为股本变更时点模型 | 数据源/后端 | 高 | T-67 |
-| T-70 | 后台回填作业框架 | 后端 | 高 | T-67 |
+| T-68 | limit_pool 增加跌停池 | 数据源 | 中 | — |
+| T-69 | free_float 改为股本变更时点模型 | 数据源/后端 | 高 | — |
+| T-70 | 后台回填作业框架 | 后端 | 高 | — |
 | T-71 | daily_bars 区间分批回填 | 数据源/后端 | 中 | T-70 |
 | T-72 | limit_pool/suspension/free_float 历史补齐 | 数据源/后端 | 中 | T-70, T-68, T-69 |
-| T-73 | 数据健康总览 | 前端 | 高 | T-67, T-70 |
-| T-74 | 采集记录统一与错误归一化 | 前端/后端 | 中 | T-67, T-70 |
+| T-73 | 数据健康总览 | 前端 | 高 | T-70 |
+| T-74 | 采集记录统一与错误归一化 | 前端/后端 | 中 | T-70 |
 | T-75 | 数据集详情与数据浏览整合 | 前端 | 中 | T-73, T-74 |
 
 ## 数据源服务架构约定（长期遵守）
@@ -32,13 +31,6 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-**T-67 dataset_days 与覆盖度接口**
-- **目标**：新增 `datasource.dataset_days` 每日数据集状态表与主应用 `GET /api/datasource/coverage`，为调度、健康页、补齐提供准确覆盖数据；改 SPEC 数据模型与接口契约。
-- **范围边界**：允许修改 `services/datasource/app/{schema.sql,ingestion.py,api_datasets.py,catalog.py}`、`internal/{repository/datasource.go,service/datasource.go,handler/datasource.go,model/model.go}`、`docs/SPEC.md`；禁止修改 provider 字段映射与选股逻辑。
-- **关键约束**：每次 fetch 结束按 `dataset + 日期` upsert 一行，成功空结果也写 `success, rows=0`；快照类（`securities`、切模型后的 `free_float`）用文档约定的哨兵日期；coverage 返回每数据集 `latest_date/earliest_date/days/recent_missing/last_success_at/last_error_code`，近 N 天缺口按内置交易日历算；查询走索引。
-- **验收标准**：成功、失败、空结果三种情况都留痕；`suspension` 空结果在 coverage 中为 success 且 rows=0，不显示缺口；数据源服务不可达时 coverage 返回 503 且不影响主应用其它功能。
-- **完成后**：停止等待验收。
 
 **T-68 limit_pool 增加跌停池**
 - **目标**：扩展 `limit_pool` 支持 `status='limit_down'`，把涨停、炸板、跌停收进同一数据集；改 SPEC 的 `limit_pool` 表与「大盘全景」口径、DATASETS 映射。

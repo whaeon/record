@@ -1,5 +1,21 @@
 package model
 
+// DatasetCoverage is the read-side coverage summary for one dataset. It is
+// derived from datasource.dataset_days plus the trading calendar, so the UI
+// never has to guess gaps from fetch_runs.
+type DatasetCoverage struct {
+	Dataset       string   `json:"dataset"`
+	Snapshot      bool     `json:"snapshot"`
+	Status        string   `json:"status"` // ok / missing / failed / no_data
+	LatestDate    string   `json:"latest_date"`
+	EarliestDate  string   `json:"earliest_date"`
+	Days          int      `json:"days"`
+	RecentMissing []string `json:"recent_missing"`
+	LastSuccessAt string   `json:"last_success_at"`
+	LastAttemptAt string   `json:"last_attempt_at"`
+	LastErrorCode string   `json:"last_error_code"`
+}
+
 // StrategyParams is the structured, executable form of a strategy's screening
 // conditions. Nil numeric fields mean "no bound" (filter disabled). It is stored
 // as JSON on the strategy and snapshotted per revision alongside detail.

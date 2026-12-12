@@ -214,7 +214,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 详见 QUEUE.md 想法池。
 
 ### datasource schema（数据源服务，全局共享，非用户 schema）［已实现］
-独立于 `user_<id>`，由数据源服务独占写入，主应用只读。规范数据集按「数据集」命名，上游源差异不下沉到表结构。建表 SQL 在 `services/datasource/app/schema.sql`，幂等执行；字段语义与上游映射见 `docs/DATASETS.md`。所有表带 `schema_version`（INTEGER）与 `fetched_at`（ISO8601 TEXT）。
+独立于 `user_<id>`，由数据源服务独占写入，主应用只读。规范数据集按「数据集」命名，上游源差异不下沉到表结构。建表 SQL 在 `services/datasource/app/schema.sql`，幂等执行；字段语义与上游映射见 `docs/DATASETS.md`。规范数据集表带 `schema_version`（INTEGER）与 `fetched_at`（ISO8601 TEXT）；`fetch_runs` 与 `dataset_days` 是服务内部运行/覆盖台账，不参与数据集契约。
 
 #### securities（证券基础）
 - code TEXT PRIMARY KEY　—— 证券代码（6 位）
@@ -289,6 +289,18 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - raw_payload TEXT　—— 原始响应（截断）
 - attempts TEXT NOT NULL DEFAULT ''　—— 回退链 JSON（每源 outcome/code/elapsed_ms，含 circuit_open 跳过记录）
 - 索引：idx_fetch_runs_dataset_started (dataset, started_at)、idx_fetch_runs_status (status)
+
+#### dataset_days（每日覆盖台账）
+- dataset TEXT NOT NULL
+- date TEXT NOT NULL　—— 交易日；快照类数据集使用哨兵日期 `1970-01-01`
+- status TEXT NOT NULL　—— `success` / `failed`，CHECK 约束
+- rows INTEGER NOT NULL DEFAULT 0　—— 该数据集该日实际存储行数；成功空结果写 `0`
+- last_error_code TEXT
+- fetched_at TEXT NOT NULL　—— 最近一次成功时间
+- last_attempt_at TEXT NOT NULL　—— 最近一次尝试时间（成功或失败）
+- PRIMARY KEY (dataset, date)；索引：idx_dataset_days_dataset_date (dataset, date DESC)、idx_dataset_days_status_date (status, date DESC)
+- 写入规则：每次采集结束按 `dataset + date` upsert。失败重试不降级已有成功行（`status`/`rows`/`fetched_at` 保留成功值），只刷新 `last_attempt_at` 与 `last_error_code`；后续成功清除错误码。
+- 语义：区分「采过且为空」「从未采集」「最近一次失败」三种状态，是覆盖度与缺口的权威来源。
 
 ### Provider 端口与能力矩阵［已实现］
 数据源适配统一走 Provider 端口（`services/datasource/app/provider`）。新增/替换源只加一个 adapter 并在注册表注册，不改服务编排与对外契约。
@@ -461,6 +473,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /api/datasource/runs　［已实现］　读 `datasource.fetch_runs`，查询参数 `dataset` / `status` / `from` / `to`（均可选，`from`/`to` 为 `YYYY-MM-DD` 含端点）/ `limit`（默认 50，上限 500）；返回运行记录数组，按 id 倒序（含 `attempts`、`raw_payload`）；`from`/`to` 非法返回 400 `invalid_params`
 - GET  /api/datasource/runs/{id}　［已实现］　读单条运行记录；非法 id 400，不存在 404
 - GET  /api/datasource/data/{dataset}　［已实现］　代理服务 `/datasets/{name}` 只读浏览，透传 `date/start/end/code/codes/board/status/limit/offset`；返回 `{dataset, rows, total, limit, offset}`；上游错误码与状态原样透传（未知数据集 404、参数非法 400）
+- GET  /api/datasource/coverage　［已实现］　读 `datasource.dataset_days` 返回每数据集覆盖摘要，查询参数 `days`（近 N 个交易日，默认 7，范围 1–30）。返回 `{datasets:[{dataset, snapshot, status, latest_date, earliest_date, days, recent_missing, last_success_at, last_attempt_at, last_error_code}]}`；`status` 为 `ok` / `missing` / `failed` / `no_data`；近 N 天缺口由后端按内置交易日历计算；快照数据集不参与缺口判断；服务不可达 503 `datasource_unavailable`
 - POST /api/datasource/test　［已实现］　body `{dataset, params}`，转发服务 `/datasets/{name}/fetch`，返回 `{dataset, ok, status, elapsed_ms, sample, count, schema_version, attempts, error, error_code, raw}`；上游非 200 作为结构化失败返回（`ok:false`），非桥接错误
 - POST /api/datasource/backfill　［已实现］　body `{dataset, from, to, params?}`；按日串行回填 `[from, to]`（`YYYY-MM-DD`，最多 31 天），复用同一采集逻辑，逐日返回 `{date, ok, status, run_id, rows_written, elapsed_ms, error, error_code}`；区间非法/超限 400 `invalid_params`；不并发压上游、不新增旁路写
 - 代理层错误：服务不可达/非 200（非浏览透传）→ 503 `datasource_unavailable`

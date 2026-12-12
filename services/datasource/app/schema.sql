@@ -90,3 +90,20 @@ CREATE INDEX IF NOT EXISTS idx_fetch_runs_dataset_started ON __SCHEMA__.fetch_ru
 CREATE INDEX IF NOT EXISTS idx_fetch_runs_status ON __SCHEMA__.fetch_runs (status);
 -- Idempotent column add for existing deployments.
 ALTER TABLE __SCHEMA__.fetch_runs ADD COLUMN IF NOT EXISTS attempts TEXT NOT NULL DEFAULT '';
+
+-- One row per dataset per collection day. This is the authoritative coverage
+-- ledger: it distinguishes "collected and empty" (success, rows=0) from "never
+-- collected" (no row) and "last attempt failed". Snapshot datasets use the
+-- sentinel date from catalog.SNAPSHOT_DATE because they have no date column.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.dataset_days (
+	dataset TEXT NOT NULL,
+	date TEXT NOT NULL,
+	status TEXT NOT NULL CHECK (status IN ('success', 'failed')),
+	rows INTEGER NOT NULL DEFAULT 0,
+	last_error_code TEXT,
+	fetched_at TEXT NOT NULL,
+	last_attempt_at TEXT NOT NULL,
+	PRIMARY KEY (dataset, date)
+);
+CREATE INDEX IF NOT EXISTS idx_dataset_days_dataset_date ON __SCHEMA__.dataset_days (dataset, date DESC);
+CREATE INDEX IF NOT EXISTS idx_dataset_days_status_date ON __SCHEMA__.dataset_days (status, date DESC);

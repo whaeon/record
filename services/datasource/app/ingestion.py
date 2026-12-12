@@ -21,7 +21,7 @@ from typing import Any
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from .catalog import WRITE_SPECS, WriteSpec
+from .catalog import READ_SPECS, SNAPSHOT_DATE, WRITE_SPECS, WriteSpec
 from .config import Settings
 from .db import connect
 from .provider import ProviderError, UnsupportedDataset
@@ -97,9 +97,103 @@ def _start_run(
             return int(cur.fetchone()[0])
 
 
+def _dataset_day_date(dataset: str, params: dict[str, Any]) -> str | None:
+    """Resolve the coverage-ledger date for one run.
+
+    Snapshots use the sentinel date; dated datasets use the run's ``date``
+    parameter. A range fetch without a single date is not attributed here (the
+    backfill job records per-day rows when it lands).
+    """
+    spec = READ_SPECS.get(dataset)
+    if spec is not None and spec.date_col is None:
+        return SNAPSHOT_DATE
+    date = params.get("date")
+    if not date:
+        return None
+    return str(date)
+
+
+def _dataset_row_count(
+    conn: Any, settings: Settings, dataset: str, date: str
+) -> int:
+    """Count what is actually stored for this dataset/day.
+
+    Using the real row count (instead of rows written by this run) keeps the
+    ledger accurate for incremental daily_bars runs and for the ``all_present``
+    short-circuit, where a success writes 0 rows but the day is fully covered.
+    """
+    spec = READ_SPECS.get(dataset)
+    if spec is None:
+        return 0
+    table = sql.Identifier(settings.datasource_schema, spec.table)
+    if spec.date_col is None:
+        query = sql.SQL("SELECT count(*) FROM {}").format(table)
+        params: tuple[Any, ...] = ()
+    else:
+        query = sql.SQL("SELECT count(*) FROM {} WHERE {} = %s").format(
+            table, sql.Identifier(spec.date_col)
+        )
+        params = (date,)
+    with conn.cursor() as cur:
+        cur.execute(query, params)
+        return int(cur.fetchone()[0])
+
+
+def _record_dataset_day(
+    settings: Settings,
+    dataset: str,
+    date: str | None,
+    *,
+    status: str,
+    error_code: str | None,
+) -> None:
+    """Upsert the daily coverage row for one dataset.
+
+    A failed retry never downgrades an earlier success for the same day: the
+    canonical rows are still there. It does refresh ``last_attempt_at`` and
+    ``last_error_code`` so the failure stays visible. A later success clears the
+    error and recomputes ``rows`` from the stored data.
+    """
+    if not date:
+        return
+    day_status = "success" if status == "success" else "failed"
+    now = _now_iso()
+    with connect(settings) as conn:
+        rows = _dataset_row_count(conn, settings, dataset, date) if day_status == "success" else 0
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL(
+                    "INSERT INTO {schema}.dataset_days "
+                    "(dataset, date, status, rows, last_error_code, fetched_at, last_attempt_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                    "ON CONFLICT (dataset, date) DO UPDATE SET "
+                    "status = CASE WHEN EXCLUDED.status = 'success' THEN 'success' "
+                    "ELSE dataset_days.status END, "
+                    "rows = CASE WHEN EXCLUDED.status = 'success' THEN EXCLUDED.rows "
+                    "ELSE dataset_days.rows END, "
+                    "last_error_code = CASE WHEN EXCLUDED.status = 'success' THEN NULL "
+                    "ELSE EXCLUDED.last_error_code END, "
+                    "fetched_at = CASE WHEN EXCLUDED.status = 'success' THEN EXCLUDED.fetched_at "
+                    "ELSE dataset_days.fetched_at END, "
+                    "last_attempt_at = EXCLUDED.last_attempt_at"
+                ).format(schema=sql.Identifier(settings.datasource_schema)),
+                (
+                    dataset,
+                    date,
+                    day_status,
+                    rows,
+                    error_code,
+                    now,
+                    now,
+                ),
+            )
+
+
 def _finish_run(
     settings: Settings,
     run_id: int,
+    dataset: str,
+    day_date: str | None,
     *,
     status: str,
     rows_fetched: int,
@@ -130,6 +224,13 @@ def _finish_run(
                     run_id,
                 ),
             )
+    _record_dataset_day(
+        settings,
+        dataset,
+        day_date,
+        status=status,
+        error_code=error_code,
+    )
 
 
 def _all_security_codes(settings: Settings) -> list[str]:
@@ -291,6 +392,7 @@ def run_fetch(
     raises ``invalid_data`` (mapped to 502).
     """
     spec = WRITE_SPECS[dataset]
+    day_date = _dataset_day_date(dataset, params)
     router = get_router(settings)
     # Incremental daily_bars: only request codes still missing for the day.
     # Pinned-source debug runs and explicit code lists skip this. ``run_params``
@@ -304,7 +406,7 @@ def run_fetch(
         if all_present:
             run_id = _start_run(settings, dataset, params, "")
             _finish_run(
-                settings, run_id, status="success", rows_fetched=0,
+                settings, run_id, dataset, day_date, status="success", rows_fetched=0,
                 attempts=[{"source": "incremental", "outcome": "skipped", "code": "all_present"}],
                 raw_payload="all codes already present for the day",
             )
@@ -335,7 +437,7 @@ def run_fetch(
         chain = [registry.get(source)] if registry.get(source) else []
         if not chain:
             _finish_run(
-                settings, run_id, status="failed", rows_fetched=0,
+                settings, run_id, dataset, day_date, status="failed", rows_fetched=0,
                 error_code="unknown_source", error_detail=f"unknown source {source!r}",
                 attempts=attempts,
             )
@@ -346,7 +448,7 @@ def run_fetch(
         all_ordered = router.ordered_sources(dataset)
         if not all_ordered:
             _finish_run(
-                settings, run_id, status="failed", rows_fetched=0,
+                settings, run_id, dataset, day_date, status="failed", rows_fetched=0,
                 error_code="unsupported_dataset",
                 error_detail=f"no source serves {dataset!r}", attempts=attempts,
             )
@@ -358,7 +460,7 @@ def run_fetch(
             attempts.append({"source": name, "outcome": "skipped", "code": "circuit_open"})
         if not chain:
             _finish_run(
-                settings, run_id, status="failed", rows_fetched=0,
+                settings, run_id, dataset, day_date, status="failed", rows_fetched=0,
                 error_code="all_sources_failed",
                 error_detail="all sources are circuit-open (cooling down)",
                 attempts=attempts,
@@ -395,7 +497,7 @@ def run_fetch(
                 )
                 backoff = router.rate_limit_guard.remaining_seconds()
                 _finish_run(
-                    settings, run_id, status="failed", rows_fetched=written,
+                    settings, run_id, dataset, day_date, status="failed", rows_fetched=written,
                     source=provider.name, attempts=attempts,
                     error_code="rate_limited",
                     error_detail=(
@@ -467,7 +569,7 @@ def run_fetch(
             }
         )
         _finish_run(
-            settings, run_id, status="success", rows_fetched=written,
+            settings, run_id, dataset, day_date, status="success", rows_fetched=written,
             source=provider.name, attempts=attempts, raw_payload=result.raw,
         )
         return {
@@ -482,7 +584,7 @@ def run_fetch(
     # Every candidate failed or was invalid.
     final_code = "all_sources_failed" if source is None else (last_error.code if last_error else "upstream_error")
     _finish_run(
-        settings, run_id, status="failed", rows_fetched=0,
+        settings, run_id, dataset, day_date, status="failed", rows_fetched=0,
         error_code=final_code,
         error_detail=last_error.message if last_error else "all sources failed",
         attempts=attempts,

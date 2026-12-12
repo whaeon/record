@@ -233,6 +233,88 @@ func (r *DatasourceRepository) DatasetFetched(ctx context.Context, dataset, date
 	return exists, err
 }
 
+// DatasetDayStats aggregates the coverage ledger per dataset.
+type DatasetDayStats struct {
+	Dataset       string
+	LatestDate    string
+	EarliestDate  string
+	Days          int
+	LastSuccessAt string
+	LastStatus    string
+	LastErrorCode string
+	LastAttemptAt string
+}
+
+// DatasetDayStats returns one aggregate row per dataset that has any ledger
+// entry. Latest/earliest/days/last_success_at only count successful days; the
+// last_* fields describe the most recent attempt of any status.
+func (r *DatasourceRepository) DatasetDayStats(ctx context.Context) ([]DatasetDayStats, error) {
+	query := `
+		WITH success AS (
+			SELECT dataset,
+			       MAX(date) AS latest_date,
+			       MIN(date) AS earliest_date,
+			       COUNT(*) AS days,
+			       MAX(fetched_at) AS last_success_at
+			FROM datasource.dataset_days
+			WHERE status = 'success'
+			GROUP BY dataset
+		), last AS (
+			SELECT DISTINCT ON (dataset) dataset, status, last_error_code, last_attempt_at
+			FROM datasource.dataset_days
+			ORDER BY dataset, last_attempt_at DESC, date DESC
+		)
+		SELECT last.dataset,
+		       COALESCE(success.latest_date, ''),
+		       COALESCE(success.earliest_date, ''),
+		       COALESCE(success.days, 0),
+		       COALESCE(success.last_success_at, ''),
+		       COALESCE(last.status, ''),
+		       COALESCE(last.last_error_code, ''),
+		       COALESCE(last.last_attempt_at, '')
+		FROM last LEFT JOIN success ON success.dataset = last.dataset
+		ORDER BY last.dataset`
+	rows, err := r.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []DatasetDayStats{}
+	for rows.Next() {
+		var s DatasetDayStats
+		if err := rows.Scan(&s.Dataset, &s.LatestDate, &s.EarliestDate, &s.Days,
+			&s.LastSuccessAt, &s.LastStatus, &s.LastErrorCode, &s.LastAttemptAt); err != nil {
+			return nil, err
+		}
+		list = append(list, s)
+	}
+	return list, rows.Err()
+}
+
+// DatasetSuccessDates returns the set of dates a dataset was collected
+// successfully within [from, to], keyed by dataset.
+func (r *DatasourceRepository) DatasetSuccessDates(ctx context.Context, from, to string) (map[string]map[string]bool, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT dataset, date FROM datasource.dataset_days
+		 WHERE status = 'success' AND date >= $1 AND date <= $2`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]bool{}
+	for rows.Next() {
+		var dataset, date string
+		if err := rows.Scan(&dataset, &date); err != nil {
+			return nil, err
+		}
+		if out[dataset] == nil {
+			out[dataset] = map[string]bool{}
+		}
+		out[dataset][date] = true
+	}
+	return out, rows.Err()
+}
+
 // DatasetVersion summarizes one dataset's rows for a date (max schema_version
 // and fetched_at, plus row count). Returns zero when no rows exist.
 func (r *DatasourceRepository) DatasetVersion(ctx context.Context, dataset, date string) (model.DatasetVersion, error) {

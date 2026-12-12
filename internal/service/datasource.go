@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/whaeon/record/internal/calendar"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
 )
@@ -160,6 +161,97 @@ func (s *DatasourceService) Contract(ctx context.Context) ([]DatasetContract, er
 // (e.g. no suspended stocks) differently from "never collected".
 func (s *DatasourceService) DatasetFetched(ctx context.Context, dataset, date string, snapshot bool) (bool, error) {
 	return s.runs.DatasetFetched(ctx, dataset, date, snapshot)
+}
+
+// Coverage summarizes the daily coverage ledger per dataset over the last
+// recentDays trading days. It is the single source for the health UI: gaps are
+// computed here with the trading calendar, not inferred in the browser.
+func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]model.DatasetCoverage, error) {
+	if recentDays <= 0 {
+		recentDays = 7
+	}
+	if recentDays > 30 {
+		recentDays = 30
+	}
+	contract, err := s.Contract(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stats, err := s.runs.DatasetDayStats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byName := make(map[string]repository.DatasetDayStats, len(stats))
+	for _, st := range stats {
+		byName[st.Dataset] = st
+	}
+
+	trading := lastTradingDays(time.Now().In(marketLocation), recentDays)
+	successDates := map[string]map[string]bool{}
+	if len(trading) > 0 {
+		successDates, err = s.runs.DatasetSuccessDates(ctx, trading[0], trading[len(trading)-1])
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	out := make([]model.DatasetCoverage, 0, len(contract))
+	for _, c := range contract {
+		st := byName[c.Name]
+		cov := model.DatasetCoverage{
+			Dataset:       c.Name,
+			Snapshot:      c.Snapshot,
+			LatestDate:    st.LatestDate,
+			EarliestDate:  st.EarliestDate,
+			Days:          st.Days,
+			RecentMissing: []string{},
+			LastSuccessAt: st.LastSuccessAt,
+			LastAttemptAt: st.LastAttemptAt,
+			LastErrorCode: st.LastErrorCode,
+		}
+		if c.Snapshot {
+			// The sentinel date is an implementation detail; snapshots are
+			// judged by whether a successful collection exists at all.
+			cov.LatestDate = ""
+			cov.EarliestDate = ""
+		} else {
+			for _, date := range trading {
+				if !successDates[c.Name][date] {
+					cov.RecentMissing = append(cov.RecentMissing, date)
+				}
+			}
+		}
+		switch {
+		case st.Days == 0 && st.LastAttemptAt == "":
+			cov.Status = "no_data"
+		case st.Days == 0:
+			cov.Status = "failed"
+		case !c.Snapshot && len(cov.RecentMissing) > 0:
+			cov.Status = "missing"
+		default:
+			cov.Status = "ok"
+		}
+		out = append(out, cov)
+	}
+	return out, nil
+}
+
+// lastTradingDays returns the most recent n trading days up to end, ascending.
+func lastTradingDays(end time.Time, n int) []string {
+	days := make([]string, 0, n)
+	for d := end; len(days) < n; d = d.AddDate(0, 0, -1) {
+		iso := d.Format("2006-01-02")
+		if iso < calendar.MinDate {
+			break
+		}
+		if calendar.IsTradingDay(iso) {
+			days = append(days, iso)
+		}
+	}
+	for i, j := 0, len(days)-1; i < j; i, j = i+1, j-1 {
+		days[i], days[j] = days[j], days[i]
+	}
+	return days
 }
 
 // TestConnection triggers a fetch for one dataset and reports timing, status,
