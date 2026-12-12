@@ -30,15 +30,57 @@ export const DEFAULT_STRATEGY_PARAMS: StrategyParams = {
   max_price: null,
 }
 
+export type StrategyCondition = {
+  field: string
+  op: string
+  value: unknown
+  window?: number
+}
+
+export type StrategyIR = {
+  version: number
+  logic: "and" | "or"
+  conditions: StrategyCondition[]
+}
+
 export type Strategy = {
   id: number
   name: string
   current_detail: string
   params: StrategyParams
+  ir: StrategyIR
   is_active: boolean
   sort_order: number
   created_at: string
   updated_at: string
+}
+
+// compileParamsToIR mirrors the backend migration so new strategies start from
+// an equivalent condition tree instead of an empty one.
+export function compileParamsToIR(p: StrategyParams): StrategyIR {
+  const conditions: StrategyCondition[] = []
+  const num = (field: string, op: string, value: number) => conditions.push({ field, op, value })
+  if (p.amplitude_min != null && p.amplitude_max != null) {
+    conditions.push({ field: "amplitude", op: "between", value: [p.amplitude_min, p.amplitude_max] })
+  } else if (p.amplitude_min != null) num("amplitude", "gte", p.amplitude_min)
+  else if (p.amplitude_max != null) num("amplitude", "lte", p.amplitude_max)
+  if (p.exclude_st) conditions.push({ field: "is_st", op: "eq", value: false })
+  if (p.exclude_new) num("list_days", "gte", 60)
+  if (p.main_board_only) conditions.push({ field: "board", op: "in", value: ["main"] })
+  if (p.high_over_preclose != null) num("high_ratio", "gt", p.high_over_preclose)
+  if (p.open_not_limit) conditions.push({ field: "open_limit", op: "eq", value: false })
+  if (p.free_float_mktcap_min != null && p.free_float_mktcap_max != null) {
+    conditions.push({
+      field: "free_float_mktcap",
+      op: "between",
+      value: [p.free_float_mktcap_min, p.free_float_mktcap_max],
+    })
+  } else if (p.free_float_mktcap_min != null) num("free_float_mktcap", "gte", p.free_float_mktcap_min)
+  else if (p.free_float_mktcap_max != null) num("free_float_mktcap", "lte", p.free_float_mktcap_max)
+  if (p.max_consecutive != null) num("consecutive_count", "lt", p.max_consecutive)
+  if (p.min_pct != null) num("pct_chg", "gt", p.min_pct)
+  if (p.max_price != null) num("close", "lte", p.max_price)
+  return { version: 1, logic: "and", conditions }
 }
 
 export async function listStrategies(): Promise<Strategy[]> {
@@ -50,6 +92,7 @@ export async function createStrategy(input: {
   name: string
   current_detail: string
   params?: StrategyParams
+  ir?: StrategyIR
 }): Promise<Strategy> {
   const res = await apiFetch("/api/strategies", {
     method: "POST",
@@ -88,7 +131,13 @@ export async function setStrategyActive(id: number, is_active: boolean): Promise
 
 export async function updateStrategy(
   id: number,
-  input: { name: string; current_detail: string; params?: StrategyParams; note?: string }
+  input: {
+    name: string
+    current_detail: string
+    params?: StrategyParams
+    ir?: StrategyIR
+    note?: string
+  }
 ): Promise<Strategy> {
   const res = await apiFetch(`/api/strategies/${id}`, {
     method: "PUT",
@@ -142,6 +191,7 @@ export type SelectionPickList = {
   metric_source: string
   detail: string
   params: StrategyParams
+  ir: StrategyIR
   picks: SelectionPick[]
 }
 
@@ -178,4 +228,52 @@ export async function runStrategyAutoMetrics(id: number, date: string): Promise<
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res))
   }
+}
+
+export type PreviewResult = {
+  date: string
+  strategy_id: number
+  strategy_name: string
+  status: string
+  total_picks: number
+  limit_up_count: number
+  failed_limit_count: number
+  picks: Array<{ code: string; name: string; close: number; pct_chg: number }>
+  message?: string
+}
+
+// previewSelection screens an IR for a date without writing anything.
+export async function previewSelection(date: string, ir: StrategyIR): Promise<PreviewResult> {
+  const res = await apiFetch("/api/selection/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ date, ir }),
+  })
+  return parseJson<PreviewResult>(res)
+}
+
+export type ParsedStrategy = {
+  detail: string
+  date: string
+  ir: StrategyIR
+  explanation: string[]
+  warnings: string[]
+  preview: {
+    date: string
+    status: string
+    total_picks: number
+    limit_up_count: number
+    failed_limit_count: number
+    picks: Array<{ code: string; name: string; close: number; pct_chg: number }>
+  }
+}
+
+// parseStrategy compiles prose into IR and previews the matches (no writes).
+export async function parseStrategy(detail: string, date: string): Promise<ParsedStrategy> {
+  const res = await apiFetch("/api/strategies/parse", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ detail, date }),
+  })
+  return parseJson<ParsedStrategy>(res)
 }

@@ -24,6 +24,8 @@ var ErrDetailRequired = errors.New("current_detail is required")
 var ErrStrategyRequired = errors.New("strategy_id is required")
 var ErrNameConflict = errors.New("strategy name already exists")
 var ErrNotFound = errors.New("not found")
+var ErrInvalidIR = errors.New("invalid strategy ir")
+var ErrUnparseable = errors.New("strategy text cannot be parsed")
 var ErrDeleteConfirmRequired = errors.New("confirm=true is required")
 var ErrReorderInvalid = errors.New("ids must list every strategy exactly once")
 
@@ -105,6 +107,29 @@ func (s *Service) RunAutoMetrics(ctx context.Context, req AutoMetricsRequest) ([
 	return s.selection.RunAutoMetrics(ctx, req, s.ListStrategies)
 }
 
+// ParseStrategy compiles prose and previews the matches for a date.
+func (s *Service) ParseStrategy(ctx context.Context, detail, date string) (ParsedStrategy, error) {
+	res, err := s.selection.ParseAndPreview(ctx, detail, date)
+	if err != nil {
+		return ParsedStrategy{}, err
+	}
+	s.recordParseUnknowns(ctx, res.Warnings, detail)
+	return res, nil
+}
+
+// recordParseUnknowns logs unrecognised fragments without affecting the save.
+func (s *Service) recordParseUnknowns(ctx context.Context, warnings []string, detail string) {
+	if len(warnings) == 0 || s.metrics == nil {
+		return
+	}
+	_ = s.metrics.RecordParseUnknowns(ctx, warnings, detail, ParserVersion, nowISO())
+}
+
+// PreviewSelection screens a date against an IR without persisting anything.
+func (s *Service) PreviewSelection(ctx context.Context, date string, ir model.StrategyIR) (model.SelectionResult, error) {
+	return s.selection.Preview(ctx, date, ir)
+}
+
 // StrategyPicks returns one strategy/date pick snapshot.
 func (s *Service) StrategyPicks(ctx context.Context, strategyID int64, date string) (model.SelectionPickList, error) {
 	return s.selection.Picks(ctx, strategyID, date)
@@ -130,7 +155,7 @@ func (s *Service) GetStrategy(ctx context.Context, id int64) (*model.Strategy, e
 	return st, nil
 }
 
-func (s *Service) CreateStrategy(ctx context.Context, name, detail string, params model.StrategyParams) (*model.Strategy, error) {
+func (s *Service) CreateStrategy(ctx context.Context, name, detail string, params model.StrategyParams, ir *model.StrategyIR) (*model.Strategy, error) {
 	name = strings.TrimSpace(name)
 	detail = strings.TrimSpace(detail)
 	if name == "" {
@@ -138,6 +163,20 @@ func (s *Service) CreateStrategy(ctx context.Context, name, detail string, param
 	}
 	if detail == "" {
 		return nil, ErrDetailRequired
+	}
+	var compiled model.StrategyIR
+	if ir != nil {
+		if err := model.ValidateIR(*ir); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidIR, err)
+		}
+		compiled = *ir
+	} else {
+		parsed, _, warnings, perr := ParseStrategyText(detail)
+		if perr != nil {
+			return nil, perr
+		}
+		compiled = parsed
+		s.recordParseUnknowns(ctx, warnings, detail)
 	}
 	existing, err := s.strategies.GetByName(ctx, name)
 	if err != nil {
@@ -151,6 +190,7 @@ func (s *Service) CreateStrategy(ctx context.Context, name, detail string, param
 		Name:          name,
 		CurrentDetail: detail,
 		Params:        params,
+		IR:            compiled,
 		IsActive:      true,
 		CreatedAt:     now,
 		UpdatedAt:     now,
@@ -158,6 +198,7 @@ func (s *Service) CreateStrategy(ctx context.Context, name, detail string, param
 	rev := &model.StrategyRevision{
 		Detail:    detail,
 		Params:    params,
+		IR:        compiled,
 		Note:      "",
 		ChangedAt: now,
 	}
@@ -170,7 +211,7 @@ func (s *Service) CreateStrategy(ctx context.Context, name, detail string, param
 	return st, nil
 }
 
-func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail string, params model.StrategyParams, note string) (*model.Strategy, error) {
+func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail string, params model.StrategyParams, ir *model.StrategyIR, note string) (*model.Strategy, error) {
 	name = strings.TrimSpace(name)
 	detail = strings.TrimSpace(detail)
 	if name == "" {
@@ -195,11 +236,26 @@ func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail str
 			return nil, ErrNameConflict
 		}
 	}
+	var compiled model.StrategyIR
+	if ir != nil {
+		if err := model.ValidateIR(*ir); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidIR, err)
+		}
+		compiled = *ir
+	} else {
+		parsed, _, warnings, perr := ParseStrategyText(detail)
+		if perr != nil {
+			return nil, perr
+		}
+		compiled = parsed
+		s.recordParseUnknowns(ctx, warnings, detail)
+	}
 	now := nowISO()
-	contentChanged := detail != st.CurrentDetail || !paramsEqual(params, st.Params)
+	contentChanged := detail != st.CurrentDetail || !paramsEqual(params, st.Params) || !irEqual(compiled, st.IR)
 	st.Name = name
 	st.CurrentDetail = detail
 	st.Params = params
+	st.IR = compiled
 	st.UpdatedAt = now
 
 	var rev *model.StrategyRevision
@@ -208,6 +264,7 @@ func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail str
 			StrategyID: id,
 			Detail:     detail,
 			Params:     params,
+			IR:         compiled,
 			Note:       strings.TrimSpace(note),
 			ChangedAt:  now,
 		}
@@ -567,6 +624,16 @@ func nowISO() string {
 
 // paramsEqual compares two structured param sets by their JSON encoding, which
 // is stable for the fixed struct layout.
+// irEqual compares two IR trees by their canonical JSON encoding.
+func irEqual(a, b model.StrategyIR) bool {
+	ab, err1 := json.Marshal(a)
+	bb, err2 := json.Marshal(b)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return string(ab) == string(bb)
+}
+
 func paramsEqual(a, b model.StrategyParams) bool {
 	ab, err1 := json.Marshal(a)
 	bb, err2 := json.Marshal(b)

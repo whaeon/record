@@ -124,3 +124,20 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.selection_picks (
 	FOREIGN KEY (strategy_id) REFERENCES __SCHEMA__.strategies(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_selection_picks_strategy_date ON __SCHEMA__.selection_picks (strategy_id, date DESC);
+-- T-82: every strategy and revision carries its executable IR (condition tree).
+ALTER TABLE __SCHEMA__.strategies ADD COLUMN IF NOT EXISTS ir TEXT NOT NULL DEFAULT '';
+ALTER TABLE __SCHEMA__.strategy_revisions ADD COLUMN IF NOT EXISTS ir TEXT NOT NULL DEFAULT '';
+ALTER TABLE __SCHEMA__.selection_picks ADD COLUMN IF NOT EXISTS ir TEXT NOT NULL DEFAULT '';
+ALTER TABLE __SCHEMA__.selection_picks ADD COLUMN IF NOT EXISTS ir_version INTEGER NOT NULL DEFAULT 0;
+-- T-82: unresolved strategy-text fragments, recorded so the deterministic
+-- parser's lexicon can be extended without blocking saves.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_parse_unknowns (
+	normalized TEXT PRIMARY KEY,
+	fragment TEXT NOT NULL,
+	count INTEGER NOT NULL DEFAULT 1,
+	first_seen TEXT NOT NULL,
+	last_seen TEXT NOT NULL,
+	sample_detail TEXT NOT NULL DEFAULT '',
+	parser_version INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_parse_unknowns_count ON __SCHEMA__.strategy_parse_unknowns (count DESC, last_seen DESC);

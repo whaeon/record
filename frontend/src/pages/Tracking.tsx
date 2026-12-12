@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 import { toastApiError } from "@/lib/notify"
 import { toast } from "sonner"
+import { explainIR } from "@/lib/strategy-ir"
 import { cn } from "cn"
 
 const BOARD_LABEL: Record<string, string> = {
@@ -241,7 +242,7 @@ export default function TrackingPage() {
             </span>
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {criteria(data.params).map((c) => (
+            {(data.ir?.conditions?.length ? explainIR(data.ir) : criteria(data.params)).map((c) => (
               <span
                 key={c}
                 className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground"
@@ -249,7 +250,7 @@ export default function TrackingPage() {
                 {c}
               </span>
             ))}
-            {criteria(data.params).length === 0 ? (
+            {(data.ir?.conditions?.length ? explainIR(data.ir) : criteria(data.params)).length === 0 ? (
               <span className="text-[11px] text-muted-foreground">无额外限制</span>
             ) : null}
           </div>

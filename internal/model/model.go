@@ -113,6 +113,7 @@ type Strategy struct {
 	Name          string         `json:"name"`
 	CurrentDetail string         `json:"current_detail"`
 	Params        StrategyParams `json:"params"`
+	IR            StrategyIR     `json:"ir"`
 	IsActive      bool           `json:"is_active"`
 	SortOrder     int            `json:"sort_order"`
 	CreatedAt     string         `json:"created_at"`
@@ -124,6 +125,7 @@ type StrategyRevision struct {
 	StrategyID int64          `json:"strategy_id"`
 	Detail     string         `json:"detail"`
 	Params     StrategyParams `json:"params"`
+	IR         StrategyIR     `json:"ir"`
 	Note       string         `json:"note"`
 	ChangedAt  string         `json:"changed_at"`
 }
@@ -158,7 +160,8 @@ type SelectionPickList struct {
 	MetricTotal  int             `json:"metric_total"`  // 同日指标里的命中数（可能来自手动覆盖）
 	MetricSource string          `json:"metric_source"` // auto / manual / ""
 	Detail       string          `json:"detail"`        // 快照时点的策略说明（来自修订）
-	Params       StrategyParams  `json:"params"`        // 快照时点的筛选参数
+	Params       StrategyParams  `json:"params"`        // 旧版结构化参数（兼容）
+	IR           StrategyIR      `json:"ir"`            // 快照时点的执行条件树
 	Picks        []SelectionPick `json:"picks"`
 }
 
@@ -208,6 +211,14 @@ type SelectionBar struct {
 	ConsecutiveCount *int
 	IsLimitUp        bool
 	IsFailedLimit    bool
+	// IR-derived fields (T-82).
+	OpenPct     float64
+	HighRatio   float64
+	ListDays    int
+	PrevLimitUp bool
+	OpenLimit   bool
+	// WindowRange maps lookback (trading days) -> (max high - min low)/min low *100.
+	WindowRange map[int]float64
 }
 
 // Pick is a code that passed all screening conditions.

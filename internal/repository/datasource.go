@@ -192,6 +192,29 @@ func (r *DatasourceRepository) BarsByCode(ctx context.Context, code, from, to st
 	return list, rows.Err()
 }
 
+// WindowAggregates returns (max high - min low)/min low * 100 per code over
+// [from,to], used by windowed IR conditions (e.g. 近10日区间振幅 > 15%).
+func (r *DatasourceRepository) WindowAggregates(ctx context.Context, from, to string) (map[string]float64, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT code, MAX(high), MIN(low) FROM datasource.daily_bars
+		 WHERE date >= $1 AND date <= $2 AND low > 0
+		 GROUP BY code`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]float64{}
+	for rows.Next() {
+		var code string
+		var hi, lo float64
+		if err := rows.Scan(&code, &hi, &lo); err != nil {
+			return nil, err
+		}
+		out[code] = (hi - lo) / lo * 100
+	}
+	return out, rows.Err()
+}
+
 // DailyBars returns all bars for a date.
 func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]BarRow, error) {
 	rows, err := r.db.QueryContext(ctx,

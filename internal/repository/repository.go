@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/whaeon/record/internal/model"
 )
@@ -18,6 +19,28 @@ func encodeParams(p model.StrategyParams) string {
 		return "{}"
 	}
 	return string(b)
+}
+
+// encodeIR serializes the executable condition tree.
+func encodeIR(ir model.StrategyIR) string {
+	b, err := json.Marshal(ir)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}
+
+// decodeIR parses a stored IR blob; empty/malformed values return the zero IR
+// so callers can fall back to compiling legacy params.
+func decodeIR(raw string) model.StrategyIR {
+	if raw == "" || raw == "{}" {
+		return model.StrategyIR{}
+	}
+	var ir model.StrategyIR
+	if err := json.Unmarshal([]byte(raw), &ir); err != nil {
+		return model.StrategyIR{}
+	}
+	return ir
 }
 
 // decodeParams parses a stored params JSON blob; malformed values fall back to
@@ -51,10 +74,10 @@ func (r *StrategyRepository) Create(ctx context.Context, s *model.Strategy, revi
 	defer tx.Rollback()
 
 	err = tx.QueryRowContext(ctx,
-		`INSERT INTO strategies (name, current_detail, params, is_active, sort_order, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, COALESCE((SELECT MAX(sort_order) FROM strategies), 0) + 1, $5, $6)
+		`INSERT INTO strategies (name, current_detail, params, ir, is_active, sort_order, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT MAX(sort_order) FROM strategies), 0) + 1, $6, $7)
 		 RETURNING id, sort_order`,
-		s.Name, s.CurrentDetail, encodeParams(s.Params), s.IsActive, s.CreatedAt, s.UpdatedAt,
+		s.Name, s.CurrentDetail, encodeParams(s.Params), encodeIR(s.IR), s.IsActive, s.CreatedAt, s.UpdatedAt,
 	).Scan(&s.ID, &s.SortOrder)
 	if err != nil {
 		return err
@@ -62,10 +85,10 @@ func (r *StrategyRepository) Create(ctx context.Context, s *model.Strategy, revi
 	revision.StrategyID = s.ID
 
 	err = tx.QueryRowContext(ctx,
-		`INSERT INTO strategy_revisions (strategy_id, detail, params, note, changed_at)
-		 VALUES ($1, $2, $3, $4, $5)
+		`INSERT INTO strategy_revisions (strategy_id, detail, params, ir, note, changed_at)
+		 VALUES ($1, $2, $3, $4, $5, $6)
 		 RETURNING id`,
-		revision.StrategyID, revision.Detail, encodeParams(revision.Params), revision.Note, revision.ChangedAt,
+		revision.StrategyID, revision.Detail, encodeParams(revision.Params), encodeIR(revision.IR), revision.Note, revision.ChangedAt,
 	).Scan(&revision.ID)
 	if err != nil {
 		return err
@@ -75,11 +98,11 @@ func (r *StrategyRepository) Create(ctx context.Context, s *model.Strategy, revi
 
 func (r *StrategyRepository) GetByID(ctx context.Context, id int64) (*model.Strategy, error) {
 	var s model.Strategy
-	var paramsRaw string
+	var paramsRaw, irRaw string
 	err := q(ctx, r.db).QueryRowContext(ctx,
-		`SELECT id, name, current_detail, params, is_active, sort_order, created_at, updated_at FROM strategies WHERE id = $1`,
+		`SELECT id, name, current_detail, params, ir, is_active, sort_order, created_at, updated_at FROM strategies WHERE id = $1`,
 		id,
-	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
+	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &irRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -87,16 +110,17 @@ func (r *StrategyRepository) GetByID(ctx context.Context, id int64) (*model.Stra
 		return nil, err
 	}
 	s.Params = decodeParams(paramsRaw)
+	s.IR = decodeIR(irRaw)
 	return &s, nil
 }
 
 func (r *StrategyRepository) GetByName(ctx context.Context, name string) (*model.Strategy, error) {
 	var s model.Strategy
-	var paramsRaw string
+	var paramsRaw, irRaw string
 	err := q(ctx, r.db).QueryRowContext(ctx,
-		`SELECT id, name, current_detail, params, is_active, sort_order, created_at, updated_at FROM strategies WHERE name = $1`,
+		`SELECT id, name, current_detail, params, ir, is_active, sort_order, created_at, updated_at FROM strategies WHERE name = $1`,
 		name,
-	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
+	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &irRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -104,12 +128,13 @@ func (r *StrategyRepository) GetByName(ctx context.Context, name string) (*model
 		return nil, err
 	}
 	s.Params = decodeParams(paramsRaw)
+	s.IR = decodeIR(irRaw)
 	return &s, nil
 }
 
 func (r *StrategyRepository) List(ctx context.Context) ([]model.Strategy, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT id, name, current_detail, params, is_active, sort_order, created_at, updated_at FROM strategies ORDER BY sort_order ASC, id ASC`,
+		`SELECT id, name, current_detail, params, ir, is_active, sort_order, created_at, updated_at FROM strategies ORDER BY sort_order ASC, id ASC`,
 	)
 	if err != nil {
 		return nil, err
@@ -119,11 +144,12 @@ func (r *StrategyRepository) List(ctx context.Context) ([]model.Strategy, error)
 	list := make([]model.Strategy, 0)
 	for rows.Next() {
 		var s model.Strategy
-		var paramsRaw string
-		if err := rows.Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		var paramsRaw, irRaw string
+		if err := rows.Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &irRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
 		s.Params = decodeParams(paramsRaw)
+		s.IR = decodeIR(irRaw)
 		list = append(list, s)
 	}
 	return list, rows.Err()
@@ -137,18 +163,18 @@ func (r *StrategyRepository) Update(ctx context.Context, s *model.Strategy, revi
 	defer tx.Rollback()
 
 	_, err = tx.ExecContext(ctx,
-		`UPDATE strategies SET name = $1, current_detail = $2, params = $3, is_active = $4, sort_order = $5, updated_at = $6 WHERE id = $7`,
-		s.Name, s.CurrentDetail, encodeParams(s.Params), s.IsActive, s.SortOrder, s.UpdatedAt, s.ID,
+		`UPDATE strategies SET name = $1, current_detail = $2, params = $3, ir = $4, is_active = $5, sort_order = $6, updated_at = $7 WHERE id = $8`,
+		s.Name, s.CurrentDetail, encodeParams(s.Params), encodeIR(s.IR), s.IsActive, s.SortOrder, s.UpdatedAt, s.ID,
 	)
 	if err != nil {
 		return err
 	}
 	if revision != nil {
 		err = tx.QueryRowContext(ctx,
-			`INSERT INTO strategy_revisions (strategy_id, detail, params, note, changed_at)
-			 VALUES ($1, $2, $3, $4, $5)
+			`INSERT INTO strategy_revisions (strategy_id, detail, params, ir, note, changed_at)
+			 VALUES ($1, $2, $3, $4, $5, $6)
 			 RETURNING id`,
-			revision.StrategyID, revision.Detail, encodeParams(revision.Params), revision.Note, revision.ChangedAt,
+			revision.StrategyID, revision.Detail, encodeParams(revision.Params), encodeIR(revision.IR), revision.Note, revision.ChangedAt,
 		).Scan(&revision.ID)
 		if err != nil {
 			return err
@@ -199,7 +225,7 @@ func (r *StrategyRepository) CountRevisions(ctx context.Context, strategyID int6
 
 func (r *StrategyRepository) ListRevisions(ctx context.Context, strategyID int64) ([]model.StrategyRevision, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT id, strategy_id, detail, params, note, changed_at
+		`SELECT id, strategy_id, detail, params, ir, note, changed_at
 		 FROM strategy_revisions WHERE strategy_id = $1
 		 ORDER BY changed_at DESC, id DESC`,
 		strategyID,
@@ -212,11 +238,12 @@ func (r *StrategyRepository) ListRevisions(ctx context.Context, strategyID int64
 	list := make([]model.StrategyRevision, 0)
 	for rows.Next() {
 		var rev model.StrategyRevision
-		var paramsRaw string
-		if err := rows.Scan(&rev.ID, &rev.StrategyID, &rev.Detail, &paramsRaw, &rev.Note, &rev.ChangedAt); err != nil {
+		var paramsRaw, irRaw string
+		if err := rows.Scan(&rev.ID, &rev.StrategyID, &rev.Detail, &paramsRaw, &irRaw, &rev.Note, &rev.ChangedAt); err != nil {
 			return nil, err
 		}
 		rev.Params = decodeParams(paramsRaw)
+		rev.IR = decodeIR(irRaw)
 		list = append(list, rev)
 	}
 	return list, rows.Err()
@@ -472,6 +499,31 @@ func (r *NoteRepository) Upsert(ctx context.Context, date, content, updatedAt st
 	return r.GetByDate(ctx, date)
 }
 
+// RecordParseUnknowns upserts unrecognised strategy-text fragments so the
+// lexicon can be extended later. It never fails the caller's parse/save.
+func (r *MetricRepository) RecordParseUnknowns(ctx context.Context, fragments []string, sample string, parserVersion int, now string) error {
+	for _, raw := range fragments {
+		normalized := strings.TrimSpace(strings.TrimPrefix(raw, "未识别："))
+		if normalized == "" {
+			continue
+		}
+		if _, err := q(ctx, r.db).ExecContext(ctx,
+			`INSERT INTO strategy_parse_unknowns
+			 (normalized, fragment, count, first_seen, last_seen, sample_detail, parser_version)
+			 VALUES ($1, $2, 1, $3, $3, $4, $5)
+			 ON CONFLICT (normalized) DO UPDATE SET
+			   count = strategy_parse_unknowns.count + 1,
+			   last_seen = EXCLUDED.last_seen,
+			   fragment = EXCLUDED.fragment,
+			   sample_detail = EXCLUDED.sample_detail,
+			   parser_version = EXCLUDED.parser_version`,
+			normalized, normalized, now, sample, parserVersion); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // LatestRevisionID returns the newest strategy revision id, or 0 when the
 // strategy has never been revised. Picks store it so a snapshot can be traced
 // back to the params that produced it.
@@ -491,6 +543,8 @@ func (r *MetricRepository) ReplacePicks(
 	strategyID int64,
 	revisionID int64,
 	paramsJSON string,
+	irJSON string,
+	irVersion int,
 	picks []model.Pick,
 	now string,
 ) error {
@@ -510,11 +564,11 @@ func (r *MetricRepository) ReplacePicks(
 			`INSERT INTO selection_picks
 			 (date, strategy_id, code, name, board, close, pct_chg, amplitude,
 			  free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit,
-			  strategy_revision_id, params, created_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+			  strategy_revision_id, params, ir, ir_version, created_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 			date, strategyID, p.Code, p.Name, p.Board, p.Close, p.PctChg, p.Amplitude,
 			p.FreeFloatMktcap, p.ConsecutiveCount, p.IsLimitUp, p.IsFailedLimit,
-			revisionID, paramsJSON, now); err != nil {
+			revisionID, paramsJSON, irJSON, irVersion, now); err != nil {
 			return err
 		}
 	}
@@ -549,7 +603,7 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT date, strategy_id, code, name, board, close, pct_chg, amplitude,
 		        free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit,
-		        strategy_revision_id, created_at, params
+		        strategy_revision_id, created_at, params, ir
 		 FROM selection_picks
 		 WHERE strategy_id = $1 AND date = $2
 		 ORDER BY pct_chg DESC, code ASC`, strategyID, date)
@@ -558,18 +612,20 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 	}
 	defer rows.Close()
 	paramsRaw := ""
+	irRaw := ""
 	revisionID := int64(0)
 	for rows.Next() {
 		var p model.SelectionPick
-		var params string
+		var params, ir string
 		if err := rows.Scan(&p.Date, &p.StrategyID, &p.Code, &p.Name, &p.Board,
 			&p.Close, &p.PctChg, &p.Amplitude, &p.FreeFloatMktcap,
 			&p.ConsecutiveCount, &p.IsLimitUp, &p.IsFailedLimit,
-			&p.StrategyRevisionID, &p.CreatedAt, &params); err != nil {
+			&p.StrategyRevisionID, &p.CreatedAt, &params, &ir); err != nil {
 			return out, err
 		}
 		if paramsRaw == "" {
 			paramsRaw = params
+			irRaw = ir
 			revisionID = p.StrategyRevisionID
 		}
 		out.Picks = append(out.Picks, p)
@@ -585,6 +641,7 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 	}
 	out.Total = len(out.Picks)
 	out.Params = decodeParams(paramsRaw)
+	out.IR = decodeIR(irRaw)
 	// Snapshot-time detail: the revision that produced these picks, not the
 	// strategy's current text (which may have changed since).
 	if revisionID > 0 {

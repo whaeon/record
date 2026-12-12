@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whaeon/record/internal/calendar"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
 )
@@ -159,6 +160,12 @@ type SelectionInput struct {
 // to be present (the primary dataset); missing optional datasets yield absent
 // fields so corresponding conditions simply exclude those codes.
 func (s *SelectionService) LoadInput(ctx context.Context, date string) (*SelectionInput, error) {
+	return s.loadInput(ctx, date, []int{10})
+}
+
+// loadInput assembles one date's screening input, precomputing windowed ranges
+// for the requested lookbacks.
+func (s *SelectionService) loadInput(ctx context.Context, date string, windows []int) (*SelectionInput, error) {
 	bars, err := s.repo.DailyBars(ctx, date)
 	if err != nil {
 		return nil, err
@@ -189,7 +196,31 @@ func (s *SelectionService) LoadInput(ctx context.Context, date string) (*Selecti
 			bar.Board = sec.Board
 			bar.ListDate = sec.ListDate
 			bar.IsST = sec.IsST
+			if sec.ListDate != "" {
+				if days, derr := daysBetween(sec.ListDate, date); derr == nil && days >= 0 {
+					bar.ListDays = days
+				}
+			}
+			if bar.PreClose > 0 {
+				bar.HighRatio = bar.High / bar.PreClose
+				bar.OpenPct = (bar.Open - bar.PreClose) / bar.PreClose * 100
+				if ratio := limitRatio(bar.Board); ratio > 0 {
+					bar.OpenLimit = roundToCent(bar.Open) >= roundToCent(bar.PreClose*ratio)
+				}
+			}
 			input.Bars[sec.Code] = bar
+		}
+	}
+
+	// Previous trading day's limit-ups feed the "昨日涨停" condition.
+	if prev := previousTradingDay(date); prev != "" {
+		if up, uerr := s.repo.LimitUpCodes(ctx, prev); uerr == nil {
+			for code := range up {
+				if bar, ok := input.Bars[code]; ok {
+					bar.PrevLimitUp = true
+					input.Bars[code] = bar
+				}
+			}
 		}
 	}
 
@@ -215,6 +246,33 @@ func (s *SelectionService) LoadInput(ctx context.Context, date string) (*Selecti
 			continue
 		}
 		input.Bars[l.Code] = bar
+	}
+
+	if len(windows) > 0 {
+		for _, w := range windows {
+			if w < 1 {
+				continue
+			}
+			start := nthTradingDayBack(date, w-1)
+			if start == "" {
+				continue
+			}
+			ranges, rerr := s.repo.WindowAggregates(ctx, start, date)
+			if rerr != nil {
+				return nil, rerr
+			}
+			for code, rng := range ranges {
+				bar, ok := input.Bars[code]
+				if !ok {
+					continue
+				}
+				if bar.WindowRange == nil {
+					bar.WindowRange = map[int]float64{}
+				}
+				bar.WindowRange[w] = rng
+				input.Bars[code] = bar
+			}
+		}
 	}
 
 	floats, err := s.repo.FreeFloats(ctx, date)
@@ -243,6 +301,260 @@ func (s *SelectionService) LoadInput(ctx context.Context, date string) (*Selecti
 	return input, nil
 }
 
+// previousTradingDay returns the last trading day strictly before date.
+func previousTradingDay(date string) string {
+	d, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return ""
+	}
+	for i := 0; i < 30; i++ {
+		d = d.AddDate(0, 0, -1)
+		iso := d.Format("2006-01-02")
+		if calendar.IsTradingDay(iso) {
+			return iso
+		}
+	}
+	return ""
+}
+
+// nthTradingDayBack returns the trading day n steps before date (0 = date).
+func nthTradingDayBack(date string, n int) string {
+	d, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return ""
+	}
+	count := 0
+	for i := 0; i < 400; i++ {
+		iso := d.Format("2006-01-02")
+		if calendar.IsTradingDay(iso) {
+			if count == n {
+				return iso
+			}
+			count++
+		}
+		d = d.AddDate(0, 0, -1)
+	}
+	return ""
+}
+
+// irOf returns a strategy's executable IR, compiling legacy params when the
+// stored IR is absent or invalid.
+func irOf(st model.Strategy) model.StrategyIR {
+	ir := st.IR
+	if ir.Version == 0 {
+		ir.Version = model.IRVersion
+	}
+	if ir.Logic == "" {
+		ir.Logic = "and"
+	}
+	if len(ir.Conditions) == 0 || model.ValidateIR(ir) != nil {
+		return model.CompileIR(st.Params)
+	}
+	return ir
+}
+
+// MatchIR evaluates an IR tree against one stock's daily values. A condition
+// whose input is unavailable (e.g. no free-float row) fails rather than passing.
+func MatchIR(ir model.StrategyIR, b model.SelectionBar) bool {
+	if len(ir.Conditions) == 0 {
+		return false
+	}
+	logic := ir.Logic
+	if logic == "" {
+		logic = "and"
+	}
+	for _, c := range ir.Conditions {
+		ok := matchCondition(c, b)
+		if logic == "or" {
+			if ok {
+				return true
+			}
+			continue
+		}
+		if !ok {
+			return false
+		}
+	}
+	return logic != "or"
+}
+
+func matchCondition(c model.StrategyCondition, b model.SelectionBar) bool {
+	switch model.FieldKind(c.Field) {
+	case "number":
+		var v float64
+		var ok bool
+		if c.Field == model.FieldWindowRangePct {
+			v, ok = windowRange(b, c.Window)
+		} else {
+			v, ok = barNumber(c.Field, b)
+		}
+		if !ok {
+			return false
+		}
+		return compareNumber(v, c)
+	case "bool":
+		v, ok := barBool(c.Field, b)
+		if !ok {
+			return false
+		}
+		want, ok := c.Value.(bool)
+		if !ok {
+			return false
+		}
+		if c.Op == "neq" {
+			return v != want
+		}
+		return v == want
+	case "board":
+		if c.Op == "in" {
+			list, ok := stringList(c.Value)
+			if !ok {
+				return false
+			}
+			for _, item := range list {
+				if item == b.Board {
+					return true
+				}
+			}
+			return false
+		}
+		want, ok := c.Value.(string)
+		if !ok {
+			return false
+		}
+		if c.Op == "neq" {
+			return b.Board != want
+		}
+		return b.Board == want
+	}
+	return false
+}
+
+func barNumber(field string, b model.SelectionBar) (float64, bool) {
+	switch field {
+	case model.FieldPctChg:
+		return b.PctChg, true
+	case model.FieldAmplitude:
+		if b.PreClose <= 0 {
+			return 0, false
+		}
+		return (b.High - b.Low) / b.PreClose * 100, true
+	case model.FieldOpenPct:
+		return b.OpenPct, true
+	case model.FieldHighRatio:
+		return b.HighRatio, true
+	case model.FieldClose:
+		return b.Close, true
+	case model.FieldFreeFloatCap:
+		if b.FreeFloatMktcap == nil {
+			return 0, false
+		}
+		return *b.FreeFloatMktcap / yi, true
+	case model.FieldConsecutive:
+		return float64(derefInt(b.ConsecutiveCount)), true
+	case model.FieldListDays:
+		return float64(b.ListDays), b.ListDate != ""
+	}
+	return 0, false
+}
+
+// windowRange returns the precomputed amplitude for a lookback.
+func windowRange(b model.SelectionBar, window int) (float64, bool) {
+	if b.WindowRange == nil {
+		return 0, false
+	}
+	v, ok := b.WindowRange[window]
+	return v, ok
+}
+
+func barBool(field string, b model.SelectionBar) (bool, bool) {
+	switch field {
+	case model.FieldPrevLimitUp:
+		return b.PrevLimitUp, true
+	case model.FieldIsST:
+		return b.IsST, true
+	case model.FieldOpenLimit:
+		return b.OpenLimit, true
+	}
+	return false, false
+}
+
+func compareNumber(v float64, c model.StrategyCondition) bool {
+	switch c.Op {
+	case "between":
+		pair, ok := numberPair(c.Value)
+		if !ok {
+			return false
+		}
+		return v >= pair[0] && v <= pair[1]
+	}
+	want, ok := toFloatAny(c.Value)
+	if !ok {
+		return false
+	}
+	switch c.Op {
+	case "gt":
+		return v > want
+	case "gte":
+		return v >= want
+	case "lt":
+		return v < want
+	case "lte":
+		return v <= want
+	case "eq":
+		return v == want
+	case "neq":
+		return v != want
+	}
+	return false
+}
+
+func toFloatAny(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+func numberPair(v any) ([2]float64, bool) {
+	list, ok := v.([]any)
+	if !ok || len(list) != 2 {
+		return [2]float64{}, false
+	}
+	a, ok1 := toFloatAny(list[0])
+	b, ok2 := toFloatAny(list[1])
+	if !ok1 || !ok2 {
+		return [2]float64{}, false
+	}
+	return [2]float64{a, b}, true
+}
+
+func stringList(v any) ([]string, bool) {
+	list, ok := v.([]any)
+	if !ok {
+		if list2, ok2 := v.([]string); ok2 {
+			return list2, true
+		}
+		return nil, false
+	}
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		s, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
+}
+
 // ScreenStrategy computes picks for one strategy/date and returns the result
 // with limit-up/failed counts among the picks. It does not write.
 func ScreenStrategy(date string, st model.Strategy, input *SelectionInput) model.SelectionResult {
@@ -252,8 +564,9 @@ func ScreenStrategy(date string, st model.Strategy, input *SelectionInput) model
 		StrategyName: st.Name,
 		Datasets:     input.Datasets,
 	}
+	ir := irOf(st)
 	for _, bar := range input.Bars {
-		if !Screen(st.Params, bar) {
+		if !MatchIR(ir, bar) {
 			continue
 		}
 		pick := model.Pick{
@@ -340,7 +653,19 @@ func (s *SelectionService) RunAutoMetrics(ctx context.Context, req AutoMetricsRe
 		return nil, ErrNoActiveStrategies
 	}
 
-	input, err := s.LoadInput(ctx, req.Date)
+	windows := map[int]bool{}
+	for _, st := range targets {
+		for _, c := range irOf(st).Conditions {
+			if c.Window > 0 {
+				windows[c.Window] = true
+			}
+		}
+	}
+	windowList := make([]int, 0, len(windows))
+	for w := range windows {
+		windowList = append(windowList, w)
+	}
+	input, err := s.loadInput(ctx, req.Date, windowList)
 	if err != nil {
 		return nil, err
 	}
@@ -378,8 +703,13 @@ func (s *SelectionService) RunAutoMetrics(ctx context.Context, req AutoMetricsRe
 		if perr != nil {
 			return results, perr
 		}
+		ir := irOf(st)
+		irJSON, ierr := json.Marshal(ir)
+		if ierr != nil {
+			return results, ierr
+		}
 		if werr := s.metrics.ReplacePicks(
-			ctx, req.Date, st.ID, revisionID, string(paramsJSON),
+			ctx, req.Date, st.ID, revisionID, string(paramsJSON), string(irJSON), ir.Version,
 			res.Picks, time.Now().UTC().Format(time.RFC3339),
 		); werr != nil {
 			return results, werr
@@ -399,6 +729,35 @@ func (s *SelectionService) Picks(ctx context.Context, strategyID int64, date str
 		return model.SelectionPickList{}, ErrNotFound
 	}
 	return list, err
+}
+
+// Preview screens a date against an IR without writing anything.
+func (s *SelectionService) Preview(ctx context.Context, date string, ir model.StrategyIR) (model.SelectionResult, error) {
+	d, derr := parseSelectionDate(date)
+	if derr != nil {
+		return model.SelectionResult{}, derr
+	}
+	if err := model.ValidateIR(ir); err != nil {
+		return model.SelectionResult{}, fmt.Errorf("%w: %v", ErrInvalidIR, err)
+	}
+	windows := map[int]bool{}
+	for _, c := range ir.Conditions {
+		if c.Window > 0 {
+			windows[c.Window] = true
+		}
+	}
+	windowList := make([]int, 0, len(windows))
+	for w := range windows {
+		windowList = append(windowList, w)
+	}
+	input, err := s.loadInput(ctx, d, windowList)
+	if err != nil {
+		return model.SelectionResult{}, err
+	}
+	st := model.Strategy{Name: "预览", IR: ir}
+	res := ScreenStrategy(d, st, input)
+	res.Status = "computed"
+	return res, nil
 }
 
 // PickDays lists dates with pick snapshots for the history navigator.

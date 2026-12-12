@@ -3,8 +3,10 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/service"
 )
 
@@ -16,8 +18,54 @@ type autoMetricsRequest struct {
 func (h *Handler) registerSelection(api *gin.RouterGroup) {
 	api.POST("/selection/run", h.RunAutoMetrics)
 	api.POST("/strategies/:id/auto", h.RunStrategyAutoMetrics)
+	api.POST("/selection/preview", h.PreviewSelection)
+	api.POST("/strategies/parse", h.ParseStrategy)
 	api.GET("/strategies/:id/picks", h.StrategyPicks)
 	api.GET("/strategies/:id/pick-days", h.StrategyPickDays)
+}
+
+// ParseStrategy compiles prose into IR and previews the matches for a date.
+func (h *Handler) ParseStrategy(c *gin.Context) {
+	var req struct {
+		Detail string `json:"detail"`
+		Date   string `json:"date"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		return
+	}
+	if strings.TrimSpace(req.Detail) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "detail is required", "code": "invalid_params"})
+		return
+	}
+	res, err := h.svc.ParseStrategy(c.Request.Context(), req.Detail, req.Date)
+	if err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+// PreviewSelection screens an IR for one date without writing anything.
+func (h *Handler) PreviewSelection(c *gin.Context) {
+	var req struct {
+		Date string           `json:"date"`
+		IR   model.StrategyIR `json:"ir"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		return
+	}
+	if req.Date == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "date is required", "code": "invalid_params"})
+		return
+	}
+	res, err := h.svc.PreviewSelection(c.Request.Context(), req.Date, req.IR)
+	if err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
 }
 
 // StrategyPicks returns one strategy/date pick snapshot (date required).
@@ -114,6 +162,10 @@ func writeSelectionError(c *gin.Context, err error) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "no selection data for date (run collection first)", "code": "no_data"})
 	case errors.Is(err, service.ErrNoActiveStrategies):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "no active strategies", "code": "no_active_strategies"})
+	case errors.Is(err, service.ErrUnparseable):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "unparseable"})
+	case errors.Is(err, service.ErrInvalidIR):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_ir"})
 	case errors.Is(err, service.ErrInvalidDate):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
 	default:

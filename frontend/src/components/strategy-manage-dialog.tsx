@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react"
-import { ClipboardList, Ellipsis, GripVertical, History, Plus, Search, Trash2 } from "lucide-react"
+import { ClipboardList, Ellipsis, GripVertical, History, Loader2, Plus, Search, Trash2 } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { toast } from "sonner"
 import {
@@ -11,7 +11,11 @@ import {
   setStrategyActive,
   updateStrategy,
   DEFAULT_STRATEGY_PARAMS,
+  compileParamsToIR,
+  parseStrategy,
+  type ParsedStrategy,
   type Strategy,
+  type StrategyIR,
   type StrategyParams,
   type StrategyRevision,
 } from "@/api/strategies"
@@ -23,7 +27,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { StrategyParamsEditor } from "@/components/strategy-params-editor"
+import { StrategyIREditor } from "@/components/strategy-ir-editor"
+import { explainIR } from "@/lib/strategy-ir"
+import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -84,6 +90,10 @@ export function StrategyManageDialog({
   const [name, setName] = useState("")
   const [detail, setDetail] = useState("")
   const [params, setParams] = useState<StrategyParams>(DEFAULT_STRATEGY_PARAMS)
+  const [ir, setIr] = useState<StrategyIR>(() => compileParamsToIR(DEFAULT_STRATEGY_PARAMS))
+  const [parsed, setParsed] = useState<ParsedStrategy | null>(null)
+  const [parsing, setParsing] = useState(false)
+  const previewDate = lastTradingDayOnOrBefore(todayISO())
   const [note, setNote] = useState("")
   const [saving, setSaving] = useState(false)
 
@@ -116,6 +126,12 @@ export function StrategyManageDialog({
     setName(selected.name)
     setDetail(selected.current_detail)
     setParams(selected.params ?? DEFAULT_STRATEGY_PARAMS)
+    setIr(
+      selected.ir?.conditions?.length
+        ? selected.ir
+        : compileParamsToIR(selected.params ?? DEFAULT_STRATEGY_PARAMS)
+    )
+    setParsed(null)
     setNote("")
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedKey, isCreating])
@@ -124,6 +140,8 @@ export function StrategyManageDialog({
     setName("")
     setDetail("")
     setParams(DEFAULT_STRATEGY_PARAMS)
+    setIr(compileParamsToIR(DEFAULT_STRATEGY_PARAMS))
+    setParsed(null)
     setNote("")
   }
 
@@ -172,6 +190,26 @@ export function StrategyManageDialog({
     setSelectedId(s.id)
   }
 
+  async function onParse() {
+    if (!detail.trim()) {
+      toast.error("请先填写策略内容")
+      return
+    }
+    setParsing(true)
+    try {
+      const res = await parseStrategy(detail.trim(), previewDate)
+      setParsed(res)
+      setIr(res.ir)
+      if (res.warnings.length > 0) {
+        toast.warning("部分内容未识别，请查看解析结果")
+      }
+    } catch (err) {
+      toastApiError(err, "解析策略内容失败")
+    } finally {
+      setParsing(false)
+    }
+  }
+
   async function onSave(e: FormEvent) {
     e.preventDefault()
     const trimmedName = name.trim()
@@ -195,6 +233,7 @@ export function StrategyManageDialog({
           name: trimmedName,
           current_detail: trimmedDetail,
           params,
+          ir: ir.conditions.length > 0 ? ir : undefined,
         })
         await refreshStrategies(true)
         setIsCreating(false)
@@ -205,6 +244,7 @@ export function StrategyManageDialog({
           name: trimmedName,
           current_detail: trimmedDetail,
           params,
+          ir: ir.conditions.length > 0 ? ir : undefined,
           note: note.trim(),
         })
         await refreshStrategies(true)
@@ -500,12 +540,107 @@ export function StrategyManageDialog({
                       <Textarea
                         id="strategy-detail"
                         value={detail}
-                        onChange={(e) => setDetail(e.target.value)}
+                        onChange={(e) => {
+                          setDetail(e.target.value)
+                          setParsed(null)
+                        }}
                         placeholder="用文字描述策略逻辑、适用场景与观察要点，内容不可为空。"
                         rows={5}
                       />
                     </div>
-                    <StrategyParamsEditor value={params} onChange={setParams} idPrefix="manage" />
+                    <div className="space-y-2 rounded-lg border p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-medium">解析与试算</span>
+                        <span className="text-[11px] text-muted-foreground">
+                          按策略内容解析成执行条件，并直接显示能筛出多少票
+                        </span>
+                        <div className="flex-1" />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={() => void onParse()}
+                          disabled={parsing}
+                        >
+                          {parsing ? <Loader2 className="animate-spin" /> : null}
+                          解析并试算（{previewDate}）
+                        </Button>
+                      </div>
+
+                      {parsed ? (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap gap-1.5">
+                            {parsed.explanation.map((c) => (
+                              <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
+                                {c}
+                              </span>
+                            ))}
+                          </div>
+                          {parsed.warnings.length > 0 ? (
+                            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                              未识别：{parsed.warnings.map((w) => w.replace(/^未识别：/, "")).join("；")}
+                              （已记录，保存不受影响）
+                            </p>
+                          ) : null}
+                          {parsed.explanation.length === 0 ? (
+                            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                              未识别出任何条件，保存后该策略不会选出股票；可改写内容或展开高级条件编辑。
+                            </p>
+                          ) : null}
+                          <div className="flex flex-wrap items-center gap-3 text-xs">
+                            <span>
+                              命中 <span className="font-semibold tabular-nums">{parsed.preview.total_picks}</span> 只
+                            </span>
+                            <span className="text-red-600 dark:text-red-400">
+                              涨停 {parsed.preview.limit_up_count}
+                            </span>
+                            <span className="text-amber-600 dark:text-amber-400">
+                              炸板 {parsed.preview.failed_limit_count}
+                            </span>
+                          </div>
+                          {parsed.preview.picks.length > 0 ? (
+                            <p className="text-[11px] text-muted-foreground">
+                              {parsed.preview.picks
+                                .slice(0, 10)
+                                .map((p) => `${p.name}(${p.code})`)
+                                .join("、")}
+                              {parsed.preview.picks.length > 10 ? "…" : ""}
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : ir.conditions.length > 0 ? (
+                        <div className="space-y-1">
+                          <p className="text-[11px] text-muted-foreground">已保存的条件</p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {explainIR(ir).map((c) => (
+                              <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
+                                {c}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">
+                          还没有解析结果；点「解析并试算」或直接保存（保存时会自动解析）。
+                        </p>
+                      )}
+
+                      <details className="rounded-md border bg-muted/10 px-2 py-1.5">
+                        <summary className="cursor-pointer text-[11px] text-muted-foreground">
+                          高级：手动调整条件
+                        </summary>
+                        <div className="mt-2">
+                          <StrategyIREditor
+                            value={ir}
+                            onChange={(next) => {
+                              setIr(next)
+                              setParsed(null)
+                            }}
+                            previewDate={previewDate}
+                          />
+                        </div>
+                      </details>
+                    </div>
                     {formMode === "edit" ? (
                       <div className="grid gap-1.5">
                         <Label htmlFor="strategy-note">本次改动说明（可选）</Label>
@@ -533,6 +668,11 @@ export function StrategyManageDialog({
                           setName(selected.name)
                           setDetail(selected.current_detail)
                           setParams(selected.params ?? DEFAULT_STRATEGY_PARAMS)
+                          setIr(
+                            selected.ir?.conditions?.length
+                              ? selected.ir
+                              : compileParamsToIR(selected.params ?? DEFAULT_STRATEGY_PARAMS)
+                          )
                           setNote("")
                         }}
                       >

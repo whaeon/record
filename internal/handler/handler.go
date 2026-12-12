@@ -66,6 +66,7 @@ type strategyRequest struct {
 	Name          string                `json:"name"`
 	CurrentDetail string                `json:"current_detail"`
 	Params        *model.StrategyParams `json:"params"`
+	IR            *model.StrategyIR     `json:"ir"`
 	Note          string                `json:"note"`
 }
 
@@ -113,7 +114,7 @@ func (h *Handler) CreateStrategy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	st, err := h.svc.CreateStrategy(c.Request.Context(), req.Name, req.CurrentDetail, paramsOrDefault(req.Params, model.DefaultStrategyParams()))
+	st, err := h.svc.CreateStrategy(c.Request.Context(), req.Name, req.CurrentDetail, paramsOrDefault(req.Params, model.DefaultStrategyParams()), req.IR)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -162,7 +163,7 @@ func (h *Handler) UpdateStrategy(c *gin.Context) {
 	if gerr == nil && current != nil {
 		fallback = current.Params
 	}
-	st, err := h.svc.UpdateStrategy(c.Request.Context(), id, req.Name, req.CurrentDetail, paramsOrDefault(req.Params, fallback), req.Note)
+	st, err := h.svc.UpdateStrategy(c.Request.Context(), id, req.Name, req.CurrentDetail, paramsOrDefault(req.Params, fallback), req.IR, req.Note)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -361,6 +362,8 @@ func writeError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, service.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, service.ErrInvalidIR):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_ir"})
 	case errors.Is(err, service.ErrInvalidDate),
 		errors.Is(err, service.ErrInvalidMetric),
 		errors.Is(err, service.ErrInvalidID),

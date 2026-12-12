@@ -49,6 +49,9 @@ func main() {
 	}); err != nil {
 		log.Fatalf("bootstrap: %v", err)
 	}
+	if err := db.MigrateStrategyIR(context.Background(), database, defaultUserID); err != nil {
+		log.Printf("strategy IR migration: %v", err)
+	}
 
 	dsRepo := repository.NewDatasourceRepository(database)
 	strategyRepo := repository.NewStrategyRepository(database)

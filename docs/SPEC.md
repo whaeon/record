@@ -104,7 +104,8 @@ src/pages, src/components, src/api
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - name TEXT NOT NULL UNIQUE
 - current_detail TEXT NOT NULL　—— 仅存人类可读的策略说明
-- params TEXT NOT NULL DEFAULT '{}'　—— 可执行选股参数（JSON），与 current_detail 分离；见下方「策略可执行参数」
+- ir TEXT NOT NULL DEFAULT ''　—— 可执行条件树（JSON），引擎只执行它；见下方「策略 IR（条件树）」（T-82）
+- params TEXT NOT NULL DEFAULT '{}'　—— 旧版固定参数（JSON），仅作兼容与迁移来源；引擎不再读取
 - is_active BOOLEAN NOT NULL DEFAULT TRUE　—— 停用后仍保留历史指标，但不出现在录入选项
 - sort_order INTEGER NOT NULL　—— 展示顺序，越小越前；创建时接到当前最大值 + 1
 - created_at TEXT NOT NULL（ISO8601）
@@ -118,13 +119,25 @@ src/pages, src/components, src/api
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - strategy_id INTEGER NOT NULL（FK strategies.id ON DELETE CASCADE）
 - detail TEXT NOT NULL　—— 该版本完整内容快照
-- params TEXT NOT NULL DEFAULT '{}'　—— 该版本结构化参数快照（与 detail 同步）
+- ir TEXT NOT NULL DEFAULT ''　—— 该版本条件树快照（T-82）
+- params TEXT NOT NULL DEFAULT '{}'　—— 该版本旧版参数快照（仅兼容）
 - note TEXT NOT NULL DEFAULT ''　—— 本次改动说明（可选）
 - changed_at TEXT NOT NULL（ISO8601）
 - 索引：idx_revisions_strategy (strategy_id, changed_at)
-- 规则：创建策略时自动插入首条；只改名不改内容不生成；内容（detail 或 params）变化即生成新版本
+- 规则：创建策略时自动插入首条；只改名不改内容不生成；内容（detail / ir / params）变化即生成新版本
 
-### 策略可执行参数（strategies.params）［已实现］
+### 策略 IR（条件树）［已实现·T-82］
+JSON：`{version, logic, conditions:[{field, op, value}]}`；`version=1`，`logic` 为 `and` / `or`，`conditions` 至少一条。
+- 字段（白名单）：`pct_chg`（当日涨幅%）、`amplitude`（振幅%）、`open_pct`（开盘涨幅%）、`high_ratio`（最高/昨收）、`close`（元）、`free_float_mktcap`（亿元）、`consecutive_count`、`list_days`（上市自然日）、`prev_limit_up`（上一交易日涨停）、`is_st`、`board`（main/gem/star/bse）、`open_limit`（开盘价=涨停价）、`window_range_pct`（近 N 个交易日区间振幅%，条件需带 `window`，1–250 个交易日，计算 `(区间最高-区间最低)/区间最低*100`）
+- 操作符：数值字段 `gt/gte/lt/lte/eq/neq/between`（between 为 `[min,max]`）；布尔字段 `eq/neq`；`board` 为 `in`（数组）/`eq`/`neq`
+- 校验：未知字段/操作符/类型、非有限数值、`between` 区间倒置一律 400 `invalid_ir`；允许空条件（保存后不命中任何票，用于「全部未识别」的策略，页面会提示）；无法表达的条件不改写、不静默丢弃，由文本解析记录为未识别片段
+- 执行：引擎逐票计算上述字段并求值；需要但缺失的字段（如无自由流通市值）视为该条件不满足
+- 迁移：启动时把 `ir` 为空的策略与修订按旧 `params` 编译为等价 IR（幂等）；之后引擎只读 IR
+- 文本解析（T-82，parser_version=2）：确定性流水线「归一化 → 同义词/否定词典 → 槽位模板」，不调用外部模型。同义词覆盖 ST 的多种说法（非/不是/去除/排除/不要/避开/规避）、次新/新股、涨停/封板、连板/几连板、开盘/高开、自由流通市值/流通市值等；数字支持中文数字与单位（二十亿到一百五十亿）。模板覆盖：近 N 个交易日区间振幅、排除 ST/次新、主板/创业板/科创板/北交所、开盘≠涨停、自由流通市值区间、昨日涨停/未涨停、股价上限、涨幅下限、连板上限、开盘涨幅、振幅区间。未识别片段以 `warnings` 返回并异步记录（不阻断保存）
+- 未识别记录（T-82）：`strategy_parse_unknowns`（用户 schema）保存 `normalized`（唯一）、原文片段、出现次数、首次/最近时间、示例策略、解析器版本；解析与保存都会 upsert 计数，供后续补词条（维护页见 T-83）
+- 兼容：创建/更新省略 `ir` 时按 `params` 编译（旧客户端可用）；建议新客户端总是提交 IR
+
+### 策略可执行参数（strategies.params）［旧版·仅兼容］
 JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默认值映射自十项选股条件：
 - amplitude_min / amplitude_max（number|null）：振幅区间（%）
 - exclude_st（bool）：非 ST
@@ -167,7 +180,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - consecutive_count INTEGER NOT NULL DEFAULT 0
 - is_limit_up / is_failed_limit BOOLEAN NOT NULL DEFAULT FALSE
 - strategy_revision_id INTEGER NOT NULL DEFAULT 0　—— 生成该快照时的最新策略修订 id（0 表示从未修订）
-- params TEXT NOT NULL DEFAULT '{}'　—— 该次筛选使用的结构化参数快照
+- ir TEXT NOT NULL DEFAULT '{}'　—— 该次筛选使用的条件树快照（T-82）
+- ir_version INTEGER NOT NULL DEFAULT 0
+- params TEXT NOT NULL DEFAULT '{}'　—— 旧版参数快照（仅兼容）
 - created_at TEXT NOT NULL（ISO8601）
 - PRIMARY KEY (date, strategy_id, code)；索引：idx_selection_picks_strategy_date (strategy_id, date DESC)
 - 规则：选股成功（`RunAutoMetrics`）后按策略+日期整体替换该日快照（先删后插），同日重跑幂等，其它日期不受影响；即使同日指标被手动覆盖（kept_manual），快照仍按引擎计算落库
@@ -433,15 +448,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 ## API 契约
 
 ### 策略
-- GET    /api/strategies ［已实现］　返回全部策略（含停用），含 is_active、sort_order、params；按 sort_order、id 升序
-- POST   /api/strategies ［已实现］　body `{name, current_detail, params?}`；name 重复 409；current_detail 空 400；省略 params 用默认值；成功后同时插入首条 revision（含 params 快照）；is_active 默认 true；sort_order 接到当前最大值 + 1
+- GET    /api/strategies ［已实现］　返回全部策略（含停用），含 is_active、sort_order、ir、params；按 sort_order、id 升序
+- POST   /api/strategies ［已实现］　body `{name, current_detail, ir?, params?}`；name 重复 409；current_detail 空 400；提供 ir 时校验（非法 400 `invalid_ir`），省略 ir 时按 current_detail 规则解析（未识别片段记录但不阻断，允许空 IR）；成功后同时插入首条 revision（含 ir/params 快照）；is_active 默认 true；sort_order 接到当前最大值 + 1
 - GET    /api/strategies/:id ［已实现］　含 params
 - PUT    /api/strategies/reorder ［已实现］　body `{ "ids": number[] }`，必须恰好为全部策略 id 的一个排列，否则 400；按数组下标写入 sort_order；不写 revision、不改 updated_at
-- PUT    /api/strategies/:id ［已实现］　body `{name, current_detail, params?, note?}`；改名冲突 409；detail 或 params 变化插入新 revision（含 params 快照，可带 note）；省略 params 沿用当前参数；更新 updated_at
+- PUT    /api/strategies/:id ［已实现］　body `{name, current_detail, ir?, params?, note?}`；改名冲突 409；detail / ir / params 任一变化插入新 revision（含 ir 与 params 快照，可带 note）；省略 ir 时：detail 变化则按新内容规则解析（未识别片段记录、允许空 IR），未变化则沿用当前 IR；省略 params 沿用当前参数；更新 updated_at
 - PUT    /api/strategies/:id/active ［已实现］　body `{ "is_active": true|false }`；停用不删历史数据、不生成 revision
 - DELETE /api/strategies/:id?confirm=true ［已实现］　未带 confirm 且存在关联数据 409；带 confirm 级联删除
-- GET    /api/strategies/:id/revisions ［已实现］　changed_at 倒序，每条含 detail 与 params 快照
-- GET    /api/strategies/:id/picks ［已实现·T-80］　查询参数 `date`（必填）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`params` 为快照时点的结构化筛选参数；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404
+- GET    /api/strategies/:id/revisions ［已实现］　changed_at 倒序，每条含 detail、ir 与 params 快照
+- GET    /api/strategies/:id/picks ［已实现·T-80］　查询参数 `date`（必填）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404
 - GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up}]`，按日期倒序，最多 200 条；策略不存在 404
 
 ### 指标
@@ -451,9 +466,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /api/metrics/dates ［待实现］　已有指标日期，升序去重
 
 ### 自动选股（selection）［已实现］
-主应用只读 `datasource` schema，按策略结构化参数（strategies.params）对指定交易日做全市场筛选，把结果写为 `strategy_metrics` 的 `source='auto'` 行。数据源服务不可用时不计算、不写库，返回 503 `datasource_unavailable`。
+主应用只读 `datasource` schema，按策略 IR（条件树）对指定交易日做全市场筛选，把结果写为 `strategy_metrics` 的 `source='auto'` 行并保存命中票快照。旧策略启动时按 params 编译为等价 IR；引擎不再读取 params。数据源服务不可用时不计算、不写库，返回 503 `datasource_unavailable`。
 - 输入装配：以 `daily_bars(date)` 为主表（缺失或为空返回 422 `no_data`，不写脏数据），按 code 左连 `securities`（name/board/list_date/is_st）、`limit_pool(date)`（status、consecutive_count）、`free_float`（按 `effective_date <= date` 取每 code 最新变更点的 `free_float_shares`，再乘当日 close 得自由流通市值）。
-- 十项条件判定（对应 strategies.params 字段；字段为 null 表示不启用）：
+- 旧版十项条件（仅作为 params→IR 的编译映射；IR 执行器按「策略 IR」章节的字段与操作符求值）：
   1. 振幅：`(high-low)/pre_close*100`，落入 `[amplitude_min, amplitude_max]`（含端点，边界为 null 不限）
   2. 排除 ST：`exclude_st` 且 securities.is_st 为真则剔除
   3. 排除次新：`exclude_new` 且 list_date 距今 < 60 天剔除；无 list_date 视为非次新
@@ -468,6 +483,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 写库与幂等：按 (date, strategy_id) upsert 到 `strategy_metrics`，写 `source='auto'` 及 provenance；重复执行同参数结果为 update，不产生重复行；若目标行已是 `manual`，保留原值并返回 `kept_manual`。
 - POST /api/selection/run　［已实现］　body `{date, strategy_ids?}`；无 strategy_ids 时对全部启用策略计算。返回 `{date, results:[SelectionResult]}`；`SelectionResult` 含 date、strategy_id、strategy_name、status（computed / written / kept_manual）、total_picks、limit_up_count、failed_limit_count、picks、datasets（各数据集 schema_version / rows 版本快照）。错误：date 非法 400 `invalid_params`；`daily_bars` 缺失 422 `no_data`；无启用策略 422 `no_active_strategies`；数据源服务不可用 503 `datasource_unavailable`。
 - POST /api/strategies/:id/auto　［已实现］　body `{date}`；对单个策略计算并写库，返回单个 `SelectionResult`；策略不存在 404。错误码同上。
+- POST /api/strategies/parse　［已实现·T-82］　body `{detail, date?}`（date 缺省最近交易日）；规则解析策略内容为 IR 并试算该日，**不写策略表**；返回 `{detail, date, parser:"rule", ir, explanation:[可读条件], warnings:[未识别片段], preview:SelectionResult}`；全部未识别时返回空 IR 与 warnings，不报错；日期非法 400 `invalid_params`；数据缺失 422；数据源不可用 503；未识别片段同时写入 `strategy_parse_unknowns`
+- POST /api/selection/preview　［已实现·T-82］　body `{date, ir}`；按 IR 计算该日命中票但**不写任何表**，返回 `SelectionResult`（status=computed）；用于表单预览命中数与名单。date 非法 400 `invalid_params`；IR 非法 400 `invalid_ir`；`daily_bars` 缺失 422 `no_data`；数据源不可用 503。
 
 ### 定时调度（schedule）［已实现］
 盘后对交易日执行「采集 + 选股」全流程，并记录每次执行。每个交易日是一个采集会话（`schedule_sessions`），在时间窗内按轮次重试直到当日数据齐全或到截止。配置项（后端环境变量）：
