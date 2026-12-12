@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -804,6 +805,196 @@ func (s *SchedulerService) withUserSchema(ctx context.Context, fn func(context.C
 
 // --- backfill job engine -------------------------------------------------
 
+// daily_bars jobs split the code universe into small batches so every fetch
+// stays around 60-90s under per-code throttling (measured: 60 codes ~50-80s).
+const (
+	defaultDailyBarsBatch = 60
+	minDailyBarsBatch     = 10
+	maxDailyBarsBatch     = 100
+)
+
+// backfillUnit is one atomic step of a job. Key identifies the unit for
+// retry/progress, Label is shown in the UI, Params is sent to the fetch API.
+type backfillUnit struct {
+	Key    string
+	Label  string
+	Params map[string]any
+}
+
+// planDailyBarsRange turns [from,to] into a code-batch plan. The resolved code
+// universe (or the caller's explicit subset) is stored in the job params so a
+// restart regenerates identical batches and progress stays resumable.
+func (s *SchedulerService) planDailyBarsRange(
+	ctx context.Context, from, to string, params map[string]any,
+) (map[string]any, int, error) {
+	codes, err := codesFromParams(params)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(codes) == 0 {
+		secs, serr := s.ds.Securities(ctx)
+		if serr != nil {
+			return nil, 0, serr
+		}
+		for _, sec := range secs {
+			if sec.Code != "" {
+				codes = append(codes, sec.Code)
+			}
+		}
+	}
+	if len(codes) == 0 {
+		return nil, 0, fmt.Errorf("%w: no securities universe; collect securities before backfilling daily_bars", ErrInvalidBackfill)
+	}
+	sort.Strings(codes)
+	batch := batchSizeFromParams(params)
+	return map[string]any{
+		"start":       from,
+		"end":         to,
+		"_codes":      codes,
+		"_batch_size": batch,
+	}, (len(codes) + batch - 1) / batch, nil
+}
+
+// batchSizeFromParams reads the batch size from explicit params (planning) or
+// from the stored plan (execution) and clamps it to a safe range.
+func batchSizeFromParams(params map[string]any) int {
+	raw, ok := params["_batch_size"]
+	if !ok {
+		raw, ok = params["batch_size"]
+	}
+	n := defaultDailyBarsBatch
+	if ok {
+		n = intParam(raw, n)
+	}
+	if n < minDailyBarsBatch {
+		n = minDailyBarsBatch
+	}
+	if n > maxDailyBarsBatch {
+		n = maxDailyBarsBatch
+	}
+	return n
+}
+
+func intParam(v any, def int) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int32:
+		return int(n)
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	}
+	return def
+}
+
+// toStringSlice normalizes a JSON-decoded list of strings.
+func toStringSlice(v any) []string {
+	switch list := v.(type) {
+	case []string:
+		return append([]string(nil), list...)
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// codesFromParams validates an explicit codes subset supplied by the caller.
+func codesFromParams(params map[string]any) ([]string, error) {
+	raw, ok := params["codes"]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	list := toStringSlice(raw)
+	out := make([]string, 0, len(list))
+	for _, c := range list {
+		if c = strings.TrimSpace(c); c != "" {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: codes must be a non-empty string list", ErrInvalidBackfill)
+	}
+	return out, nil
+}
+
+// unitParams copies a job's stored params minus internal keys (underscore
+// prefixed planning/retry metadata) for the fetch body.
+func unitParams(base map[string]any) map[string]any {
+	out := make(map[string]any, len(base)+1)
+	for k, v := range base {
+		if strings.HasPrefix(k, "_") {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// buildBackfillUnits materializes the job's units. daily_bars jobs produce one
+// unit per code batch; every other dataset produces one unit per calendar day.
+// A retry job filters down to the units recorded in _retry_units.
+func (s *SchedulerService) buildBackfillUnits(job *model.BackfillJob) ([]backfillUnit, error) {
+	units := make([]backfillUnit, 0)
+	if job.Dataset == "daily_bars" && job.Params["_codes"] != nil {
+		codes := toStringSlice(job.Params["_codes"])
+		if len(codes) == 0 {
+			return nil, fmt.Errorf("daily_bars job has no code plan")
+		}
+		batch := batchSizeFromParams(job.Params)
+		start, _ := job.Params["start"].(string)
+		end, _ := job.Params["end"].(string)
+		total := (len(codes) + batch - 1) / batch
+		for i := 0; i < len(codes); i += batch {
+			j := i + batch
+			if j > len(codes) {
+				j = len(codes)
+			}
+			chunk := codes[i:j]
+			units = append(units, backfillUnit{
+				Key:   strconv.Itoa(i / batch),
+				Label: fmt.Sprintf("批次 %d/%d · %s~%s", i/batch+1, total, chunk[0], chunk[len(chunk)-1]),
+				Params: map[string]any{
+					"start": start,
+					"end":   end,
+					"codes": chunk,
+				},
+			})
+		}
+	} else {
+		days, err := dateRange(job.From, job.To)
+		if err != nil {
+			return nil, err
+		}
+		for _, day := range days {
+			params := unitParams(job.Params)
+			params["date"] = day
+			units = append(units, backfillUnit{Key: day, Label: day, Params: params})
+		}
+	}
+	if keys := toStringSlice(job.Params["_retry_units"]); len(keys) > 0 {
+		want := make(map[string]bool, len(keys))
+		for _, k := range keys {
+			want[k] = true
+		}
+		filtered := make([]backfillUnit, 0, len(units))
+		for _, u := range units {
+			if want[u.Key] {
+				filtered = append(filtered, u)
+			}
+		}
+		units = filtered
+	}
+	return units, nil
+}
+
 // acquire/release guard the in-process "one upstream collection at a time"
 // invariant shared by the auto scheduler and the backfill worker.
 func (s *SchedulerService) acquire() bool { return atomic.CompareAndSwapInt32(&s.busy, 0, 1) }
@@ -829,6 +1020,16 @@ func (s *SchedulerService) CreateBackfillJob(ctx context.Context, dataset, from,
 	if params == nil {
 		params = map[string]any{}
 	}
+	jobParams := params
+	totalUnits := len(days)
+	// daily_bars is fetched as ranges per code batch (never one full-market
+	// request per day), so its units are code batches, not calendar days.
+	if dataset == "daily_bars" {
+		jobParams, totalUnits, err = s.planDailyBarsRange(ctx, from, to, params)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var job *model.BackfillJob
 	err = s.withUserSchema(ctx, func(ctx context.Context) error {
 		active, err := s.backfill.Active(ctx)
@@ -840,14 +1041,15 @@ func (s *SchedulerService) CreateBackfillJob(ctx context.Context, dataset, from,
 		}
 		now := nowISO()
 		job = &model.BackfillJob{
-			Dataset:    dataset,
-			Status:     "pending",
-			From:       from,
-			To:         to,
-			Params:     params,
-			TotalUnits: len(days),
-			CreatedAt:  now,
-			UpdatedAt:  now,
+			Dataset:        dataset,
+			Status:         "pending",
+			From:           from,
+			To:             to,
+			Params:         jobParams,
+			TotalUnits:     totalUnits,
+			FailedUnitKeys: []string{},
+			CreatedAt:      now,
+			UpdatedAt:      now,
 		}
 		return s.backfill.Create(ctx, job)
 	})
@@ -902,6 +1104,70 @@ func (s *SchedulerService) CancelBackfillJob(ctx context.Context, id int64) (*mo
 	return job, err
 }
 
+// RetryBackfillJob creates a new job that re-runs only the units that failed in
+// a finished job. Because upserts are idempotent, retrying a batch never
+// duplicates rows and successful batches are not re-fetched.
+func (s *SchedulerService) RetryBackfillJob(ctx context.Context, id int64) (*model.BackfillJob, error) {
+	var job *model.BackfillJob
+	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+		active, aerr := s.backfill.Active(ctx)
+		if aerr != nil {
+			return aerr
+		}
+		if active != nil {
+			return ErrBackfillActive
+		}
+		src, gerr := s.backfill.Get(ctx, id)
+		if gerr == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		if gerr != nil {
+			return gerr
+		}
+		if src.Status == "pending" || src.Status == "running" {
+			return fmt.Errorf("%w: job is still %s", ErrInvalidBackfill, src.Status)
+		}
+		if len(src.FailedUnitKeys) == 0 {
+			return fmt.Errorf("%w: job #%d has no failed units to retry", ErrInvalidBackfill, src.ID)
+		}
+		params := make(map[string]any, len(src.Params)+1)
+		for k, v := range src.Params {
+			params[k] = v
+		}
+		params["_retry_units"] = src.FailedUnitKeys
+		units, uerr := s.buildBackfillUnits(&model.BackfillJob{
+			Dataset: src.Dataset,
+			From:    src.From,
+			To:      src.To,
+			Params:  params,
+		})
+		if uerr != nil {
+			return uerr
+		}
+		if len(units) == 0 {
+			return fmt.Errorf("%w: job #%d failed units no longer match", ErrInvalidBackfill, src.ID)
+		}
+		now := nowISO()
+		job = &model.BackfillJob{
+			Dataset:        src.Dataset,
+			Status:         "pending",
+			From:           src.From,
+			To:             src.To,
+			Params:         params,
+			TotalUnits:     len(units),
+			FailedUnitKeys: []string{},
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		}
+		return s.backfill.Create(ctx, job)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.wakeBackfill()
+	return job, nil
+}
+
 // backfillLoop is the single worker that runs queued jobs one at a time.
 func (s *SchedulerService) backfillLoop() {
 	// Resume jobs left running by a crash. Per-unit progress is retained and
@@ -939,12 +1205,12 @@ func (s *SchedulerService) runNextBackfill() {
 	}
 }
 
-// executeBackfill runs the job's remaining day units, persisting progress after
-// each unit so a restart resumes from the next day.
+// executeBackfill runs the job's remaining units, persisting progress after
+// each unit so a restart resumes from the next one.
 func (s *SchedulerService) executeBackfill(ctx context.Context, job *model.BackfillJob) error {
-	days, err := dateRange(job.From, job.To)
+	units, err := s.buildBackfillUnits(job)
 	if err != nil {
-		return s.backfill.Finalize(ctx, job.ID, "failed", err.Error(), nowISO(), nowISO())
+		return s.backfill.Finalize(ctx, job.ID, "failed", truncateError(err.Error()), nowISO(), nowISO())
 	}
 	if job.Status == "pending" {
 		if err := s.backfill.MarkRunning(ctx, job.ID, nowISO(), nowISO()); err != nil {
@@ -952,7 +1218,18 @@ func (s *SchedulerService) executeBackfill(ctx context.Context, job *model.Backf
 		}
 		job.Status = "running"
 	}
-	for i := job.DoneUnits; i < len(days); i++ {
+	// Keep failed units recorded earlier in this same job (e.g. before a crash)
+	// so the final status and retry list stay accurate across resumes.
+	failedKeys := append([]string(nil), job.FailedUnitKeys...)
+	failedSet := make(map[string]bool, len(failedKeys))
+	for _, k := range failedKeys {
+		failedSet[k] = true
+	}
+	start := job.DoneUnits
+	if start > len(units) {
+		start = len(units)
+	}
+	for i := start; i < len(units); i++ {
 		// Check cancellation at unit boundaries so already-written data is kept
 		// and no partial unit is left in limbo.
 		cur, gerr := s.backfill.Get(ctx, job.ID)
@@ -965,32 +1242,31 @@ func (s *SchedulerService) executeBackfill(ctx context.Context, job *model.Backf
 		if !s.acquireUpstream(ctx) {
 			return ctx.Err()
 		}
-		params := make(map[string]any, len(job.Params)+1)
-		for k, v := range job.Params {
-			params[k] = v
-		}
-		params["date"] = days[i]
-		res, ferr := s.ds.Fetch(ctx, job.Dataset, params)
+		res, ferr := s.ds.FetchBackfill(ctx, job.Dataset, units[i].Params)
 		s.release()
 
 		job.DoneUnits = i + 1
 		job.RowsWritten += int64(res.RowsWritten)
-		job.CurrentUnit = days[i]
+		job.CurrentUnit = units[i].Label
 		if ferr != nil {
-			job.FailedUnits++
-			job.Error = truncateError(ferr.Error())
-			if errors.Is(ferr, ErrDatasourceUnavailable) {
-				// Upstream is down: fail fast instead of hammering every day.
-				_ = s.backfill.UpdateProgress(ctx, job.ID, job.CurrentUnit, job.DoneUnits,
-					job.FailedUnits, job.RowsWritten, job.Error, nowISO())
-				return s.backfill.Finalize(ctx, job.ID, "failed", job.Error, nowISO(), nowISO())
+			if !failedSet[units[i].Key] {
+				failedSet[units[i].Key] = true
+				failedKeys = append(failedKeys, units[i].Key)
 			}
+			job.Error = truncateError(ferr.Error())
 		}
+		job.FailedUnits = len(failedKeys)
 		if perr := s.backfill.UpdateProgress(ctx, job.ID, job.CurrentUnit, job.DoneUnits,
-			job.FailedUnits, job.RowsWritten, job.Error, nowISO()); perr != nil {
+			job.FailedUnits, job.RowsWritten, failedKeys, job.Error, nowISO()); perr != nil {
 			return perr
 		}
+		if ferr != nil && errors.Is(ferr, ErrDatasourceUnavailable) {
+			// Upstream is down: fail fast instead of hammering every remaining
+			// batch; the failed keys stay recorded for a later retry.
+			return s.backfill.Finalize(ctx, job.ID, "failed", job.Error, nowISO(), nowISO())
+		}
 	}
+	job.FailedUnitKeys = failedKeys
 	status := "success"
 	if job.FailedUnits > 0 {
 		if job.FailedUnits >= job.TotalUnits {

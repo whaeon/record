@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.backfill_jobs (
 	failed_units INTEGER NOT NULL DEFAULT 0,
 	rows_written BIGINT NOT NULL DEFAULT 0,
 	current_unit TEXT NOT NULL DEFAULT '',
+	failed_unit_keys TEXT NOT NULL DEFAULT '[]',
 	error TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	started_at TEXT NOT NULL DEFAULT '',
@@ -98,3 +99,6 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.backfill_jobs (
 	updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_backfill_jobs_status ON __SCHEMA__.backfill_jobs (status, id DESC);
+-- T-71: persist which units failed so a failed batch can be retried on its own
+-- without re-running the whole job.
+ALTER TABLE __SCHEMA__.backfill_jobs ADD COLUMN IF NOT EXISTS failed_unit_keys TEXT NOT NULL DEFAULT '[]';

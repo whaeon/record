@@ -508,9 +508,18 @@ class AkshareProvider:
 
     def _rows_from_em(self, df: Any, start: str, end: str) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
+        # Track the close of rows before `start` (the lookback window) so the
+        # first row of a range still carries pre_close. Without this a range
+        # backfill would leave the first day's pre_close NULL.
+        prev_close: float | None = None
         for _, r in df.iterrows():
             d = self._norm_date(r.get("日期"))
-            if not d or d < start or d > end:
+            if not d or d > end:
+                continue
+            close = _to_float(r.get("收盘"))
+            if d < start:
+                if close is not None:
+                    prev_close = close
                 continue
             volume_lots = _to_float(r.get("成交量"))
             out.append(
@@ -519,15 +528,17 @@ class AkshareProvider:
                     "open": _to_float(r.get("开盘")),
                     "high": _to_float(r.get("最高")),
                     "low": _to_float(r.get("最低")),
-                    "close": _to_float(r.get("收盘")),
+                    "close": close,
                     "volume": volume_lots * 100 if volume_lots is not None else None,  # 手→股
                     "amount": _to_float(r.get("成交额")),
                     "turnover": _to_float(r.get("换手率")),  # already %
-                    "_pre_close": None,
+                    "_pre_close": prev_close,
                     "_pct_chg": _to_float(r.get("涨跌幅")),
                     "_pre_close_direct": _to_float(r.get("昨收")) if "昨收" in df.columns else None,
                 }
             )
+            if close is not None:
+                prev_close = close
         return out
 
     def _normalize_series(
@@ -537,9 +548,11 @@ class AkshareProvider:
         prev_close: float | None = None
         for item in series:
             close = item.get("close")
-            pre_close = item.get("_pre_close")
+            # Prefer the upstream's explicit previous close (correct across
+            # ex-dividend days); fall back to the chained close / lookback.
+            pre_close = item.get("_pre_close_direct")
             if pre_close is None:
-                pre_close = item.get("_pre_close_direct")
+                pre_close = item.get("_pre_close")
             if pre_close is None:
                 pre_close = prev_close
             pct = item.get("_pct_chg")

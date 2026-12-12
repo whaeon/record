@@ -4,9 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
 	"github.com/whaeon/record/internal/service"
 )
@@ -24,6 +26,7 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.GET("/datasource/backfill", h.DatasourceBackfillJobs)
 	api.GET("/datasource/backfill/:id", h.DatasourceBackfillJob)
 	api.POST("/datasource/backfill/:id/cancel", h.DatasourceBackfillCancel)
+	api.POST("/datasource/backfill/:id/retry", h.DatasourceBackfillRetry)
 }
 
 func (h *Handler) DatasourceCapabilities(c *gin.Context) {
@@ -179,7 +182,7 @@ func (h *Handler) DatasourceBackfill(c *gin.Context) {
 		}
 		return
 	}
-	c.JSON(http.StatusAccepted, job)
+	c.JSON(http.StatusAccepted, publicBackfillJob(job))
 }
 
 // DatasourceBackfillJobs lists recent backfill jobs, newest first.
@@ -189,6 +192,12 @@ func (h *Handler) DatasourceBackfillJobs(c *gin.Context) {
 	if err != nil {
 		writeError(c, err)
 		return
+	}
+	if list == nil {
+		list = []model.BackfillJob{}
+	}
+	for i := range list {
+		list[i] = *publicBackfillJob(&list[i])
 	}
 	c.JSON(http.StatusOK, list)
 }
@@ -205,7 +214,7 @@ func (h *Handler) DatasourceBackfillJob(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, job)
+	c.JSON(http.StatusOK, publicBackfillJob(job))
 }
 
 // DatasourceBackfillCancel requests cancellation of a pending/running job.
@@ -220,7 +229,49 @@ func (h *Handler) DatasourceBackfillCancel(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, job)
+	c.JSON(http.StatusOK, publicBackfillJob(job))
+}
+
+// DatasourceBackfillRetry re-queues only the failed units of a finished job.
+func (h *Handler) DatasourceBackfillRetry(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "invalid_params"})
+		return
+	}
+	job, err := h.svc.Scheduler().RetryBackfillJob(c.Request.Context(), id)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrBackfillActive):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "backfill_in_progress"})
+		case errors.Is(err, service.ErrInvalidBackfill):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		default:
+			writeError(c, err)
+		}
+		return
+	}
+	c.JSON(http.StatusAccepted, publicBackfillJob(job))
+}
+
+// publicBackfillJob strips internal (underscore prefixed) planning metadata such
+// as the full code universe so list responses stay small.
+func publicBackfillJob(job *model.BackfillJob) *model.BackfillJob {
+	if job == nil {
+		return nil
+	}
+	out := *job
+	if job.Params != nil {
+		params := make(map[string]any, len(job.Params))
+		for k, v := range job.Params {
+			if strings.HasPrefix(k, "_") {
+				continue
+			}
+			params[k] = v
+		}
+		out.Params = params
+	}
+	return &out
 }
 
 func writeDatasourceError(c *gin.Context, err error) {

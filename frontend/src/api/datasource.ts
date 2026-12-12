@@ -159,6 +159,7 @@ export type BackfillJob = {
   failed_units: number
   rows_written: number
   current_unit: string
+  failed_unit_keys: string[]
   error: string
   created_at: string
   started_at: string
@@ -192,6 +193,11 @@ export async function getBackfillJob(id: number): Promise<BackfillJob> {
 
 export async function cancelBackfillJob(id: number): Promise<BackfillJob> {
   const res = await apiFetch(`/api/datasource/backfill/${id}/cancel`, { method: "POST" })
+  return parseJson<BackfillJob>(res)
+}
+
+export async function retryBackfillJob(id: number): Promise<BackfillJob> {
+  const res = await apiFetch(`/api/datasource/backfill/${id}/retry`, { method: "POST" })
   return parseJson<BackfillJob>(res)
 }
 

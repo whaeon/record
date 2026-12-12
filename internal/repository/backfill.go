@@ -21,7 +21,7 @@ func NewBackfillRepository(db *sql.DB) *BackfillRepository {
 
 const backfillColumns = `id, dataset, status, from_date, to_date, params,
 	total_units, done_units, failed_units, rows_written, current_unit,
-	error, created_at, started_at, finished_at, updated_at`
+	failed_unit_keys, error, created_at, started_at, finished_at, updated_at`
 
 func encodeJobParams(params map[string]any) string {
 	if params == nil {
@@ -45,18 +45,41 @@ func decodeJobParams(raw string) map[string]any {
 	return out
 }
 
+func encodeUnitKeys(keys []string) string {
+	if len(keys) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(keys)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func decodeUnitKeys(raw string) []string {
+	out := []string{}
+	if raw == "" {
+		return out
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return []string{}
+	}
+	return out
+}
+
 func scanBackfill(scanner interface{ Scan(...any) error }) (*model.BackfillJob, error) {
 	var job model.BackfillJob
-	var paramsRaw string
+	var paramsRaw, failedRaw string
 	if err := scanner.Scan(
 		&job.ID, &job.Dataset, &job.Status, &job.From, &job.To, &paramsRaw,
 		&job.TotalUnits, &job.DoneUnits, &job.FailedUnits, &job.RowsWritten,
-		&job.CurrentUnit, &job.Error, &job.CreatedAt, &job.StartedAt,
+		&job.CurrentUnit, &failedRaw, &job.Error, &job.CreatedAt, &job.StartedAt,
 		&job.FinishedAt, &job.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
 	job.Params = decodeJobParams(paramsRaw)
+	job.FailedUnitKeys = decodeUnitKeys(failedRaw)
 	return &job, nil
 }
 
@@ -65,14 +88,14 @@ func (r *BackfillRepository) Create(ctx context.Context, job *model.BackfillJob)
 	return q(ctx, r.db).QueryRowContext(ctx,
 		`INSERT INTO backfill_jobs
 			(dataset, status, from_date, to_date, params, total_units, done_units,
-			 failed_units, rows_written, current_unit, error, created_at, started_at,
-			 finished_at, updated_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			 failed_units, rows_written, current_unit, failed_unit_keys, error,
+			 created_at, started_at, finished_at, updated_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		 RETURNING id`,
 		job.Dataset, job.Status, job.From, job.To, encodeJobParams(job.Params),
 		job.TotalUnits, job.DoneUnits, job.FailedUnits, job.RowsWritten,
-		job.CurrentUnit, job.Error, job.CreatedAt, job.StartedAt,
-		job.FinishedAt, job.UpdatedAt,
+		job.CurrentUnit, encodeUnitKeys(job.FailedUnitKeys), job.Error,
+		job.CreatedAt, job.StartedAt, job.FinishedAt, job.UpdatedAt,
 	).Scan(&job.ID)
 }
 
@@ -135,14 +158,15 @@ func (r *BackfillRepository) MarkRunning(ctx context.Context, id int64, startedA
 // concurrent cancel is not overwritten.
 func (r *BackfillRepository) UpdateProgress(
 	ctx context.Context, id int64, currentUnit string, doneUnits, failedUnits int,
-	rowsWritten int64, errText, updatedAt string,
+	rowsWritten int64, failedKeys []string, errText, updatedAt string,
 ) error {
 	_, err := q(ctx, r.db).ExecContext(ctx,
 		`UPDATE backfill_jobs
 		 SET current_unit = $2, done_units = $3, failed_units = $4,
-		     rows_written = $5, error = $6, updated_at = $7
+		     rows_written = $5, failed_unit_keys = $6, error = $7, updated_at = $8
 		 WHERE id = $1`,
-		id, currentUnit, doneUnits, failedUnits, rowsWritten, errText, updatedAt)
+		id, currentUnit, doneUnits, failedUnits, rowsWritten,
+		encodeUnitKeys(failedKeys), errText, updatedAt)
 	return err
 }
 

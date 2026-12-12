@@ -37,14 +37,20 @@ func (e *DatasourceUpstreamError) Error() string {
 type DatasourceService struct {
 	baseURL string
 	client  *http.Client
-	runs    *repository.DatasourceRepository
+	// backfillClient gets a longer timeout: a backfill batch fetches dozens of
+	// codes serially under throttling, and after a crash the datasource service
+	// may still be finishing the orphaned request. Batches are sized so a normal
+	// run stays well under two minutes; this is only headroom.
+	backfillClient *http.Client
+	runs           *repository.DatasourceRepository
 }
 
 func NewDatasourceService(baseURL string, runs *repository.DatasourceRepository) *DatasourceService {
 	return &DatasourceService{
-		baseURL: baseURL,
-		client:  &http.Client{Timeout: 120 * time.Second},
-		runs:    runs,
+		baseURL:        baseURL,
+		client:         &http.Client{Timeout: 120 * time.Second},
+		backfillClient: &http.Client{Timeout: 300 * time.Second},
+		runs:           runs,
 	}
 }
 
@@ -62,6 +68,10 @@ func (s *DatasourceService) get(ctx context.Context, path string) (json.RawMessa
 }
 
 func (s *DatasourceService) post(ctx context.Context, path string, body []byte) (json.RawMessage, int, error) {
+	return s.postWith(ctx, s.client, path, body)
+}
+
+func (s *DatasourceService) postWith(ctx context.Context, client *http.Client, path string, body []byte) (json.RawMessage, int, error) {
 	if !s.Enabled() {
 		return nil, 0, ErrDatasourceUnavailable
 	}
@@ -70,7 +80,7 @@ func (s *DatasourceService) post(ctx context.Context, path string, body []byte) 
 		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %v", ErrDatasourceUnavailable, err)
 	}
@@ -338,12 +348,21 @@ type FetchResult struct {
 // the run metadata. Non-200 responses are returned as errors so the scheduler
 // can record the failure; unreachable service yields ErrDatasourceUnavailable.
 func (s *DatasourceService) Fetch(ctx context.Context, dataset string, params map[string]any) (FetchResult, error) {
+	return s.fetchWith(ctx, s.client, dataset, params)
+}
+
+// FetchBackfill is Fetch with the longer timeout used by backfill batches.
+func (s *DatasourceService) FetchBackfill(ctx context.Context, dataset string, params map[string]any) (FetchResult, error) {
+	return s.fetchWith(ctx, s.backfillClient, dataset, params)
+}
+
+func (s *DatasourceService) fetchWith(ctx context.Context, client *http.Client, dataset string, params map[string]any) (FetchResult, error) {
 	var res FetchResult
 	body, err := json.Marshal(params)
 	if err != nil {
 		return res, err
 	}
-	raw, status, err := s.post(ctx, "/datasets/"+dataset+"/fetch", body)
+	raw, status, err := s.postWith(ctx, client, "/datasets/"+dataset+"/fetch", body)
 	if err != nil {
 		return res, err
 	}
@@ -366,6 +385,12 @@ func (s *DatasourceService) Fetch(ctx context.Context, dataset string, params ma
 		return res, err
 	}
 	return res, nil
+}
+
+// Securities returns the current security master (code universe) from the
+// datasource schema. Backfill planner uses it to size daily_bars code batches.
+func (s *DatasourceService) Securities(ctx context.Context) ([]repository.SecurityRow, error) {
+	return s.runs.Securities(ctx)
 }
 
 // ListRuns mirrors recent fetch runs from the datasource schema.

@@ -199,17 +199,20 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - status TEXT NOT NULL DEFAULT 'pending'　—— pending / running / success / partial / failed / cancelled
 - from_date TEXT NOT NULL（YYYY-MM-DD，区间起始日）
 - to_date TEXT NOT NULL（YYYY-MM-DD，区间结束日）
-- params TEXT NOT NULL DEFAULT '{}'　—— 数据集附加参数 JSON（不含 `date`，每个单元自动补 `date`）
-- total_units INTEGER NOT NULL DEFAULT 0　—— 区间内交易日单元总数（按自然日展开）
+- params TEXT NOT NULL DEFAULT '{}'　—— 数据集附加参数 JSON。日单元作业不含 `date`（每单元自动补 `date`）；`daily_bars` 区间作业存 `{start,end,_codes,_batch_size}`，`_` 前缀键为内部规划元数据（不下发、不返回前端）
+- total_units INTEGER NOT NULL DEFAULT 0　—— 单元总数：`daily_bars` 为代码批数（ceil(代码数/批大小)），其余数据集为自然日展开天数
 - done_units INTEGER NOT NULL DEFAULT 0　—— 已尝试单元数
-- failed_units INTEGER NOT NULL DEFAULT 0　—— 失败单元数
+- failed_units INTEGER NOT NULL DEFAULT 0　—— 失败单元数（= failed_unit_keys 长度）
 - rows_written BIGINT NOT NULL DEFAULT 0　—— 累计写入行数
-- current_unit TEXT NOT NULL DEFAULT ''　—— 当前处理单元（结束为空）
+- current_unit TEXT NOT NULL DEFAULT ''　—— 当前处理单元（日=日期，日线=批次 N/M · 首码~尾码；结束为空）
+- failed_unit_keys TEXT NOT NULL DEFAULT '[]'　—— 失败单元键 JSON 数组（日为日期，日线为批次序号字符串），用于失败批次单独重试
 - error TEXT NOT NULL DEFAULT ''　—— 最近一次失败摘要（截断）
 - created_at / started_at / finished_at / updated_at TEXT（ISO8601）
 - 索引：idx_backfill_jobs_status (status, id DESC)
 - 规则：作业表放用户 schema，不写 `datasource` schema；同一时刻只允许一个 pending/running 作业；每完成一个单元持久化进度；单 worker 串行执行，与自动采集共享进程内互斥，绝不并发压上游；取消在单元边界生效，已写数据保留；重启时把遗留 running 作业复位为 pending 并续跑（按主键幂等，不产生重复行）；数据源不可达时作业置 failed，不卡 running
+- 单元：`daily_bars` 以「区间 + 代码批」为单元（默认每批 60 只，可经 `params.batch_size` 限定在 10–100），其余数据集以自然日为单元
 - 变更（T-70）：替代原同步阻塞的 `POST /api/datasource/backfill` 逐日回填
+- 变更（T-71）：新增 `failed_unit_keys`，失败批次可单独重试；`daily_bars` 改为区间代码批单元
 
 ### review_notes（复盘记录）［已确认］
 
@@ -390,6 +393,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 逐支请求节流：走逐支接口（历史区间/补齐）时，相邻请求之间强制最小间隔 `DATASOURCE_MIN_INTERVAL_SECONDS`（默认 1.0s）并叠加随机抖动 `DATASOURCE_JITTER_SECONDS`（默认 0.5s）。默认值保证全市场一轮不触发常见上游限流（明显大于旧 0.5s 量级）。整次 fetch 之间的限速（`RateLimiter.wait`）与逐支请求之间的限速（`AkshareProvider._throttle`）分别生效。
 - 整市场快照优先：当日（`date` 为今天且为工作日）的全市场 `daily_bars` 采集优先走 akshare 全市场快照 `stock_zh_a_spot_em`，一次请求覆盖全市场，避免逐支请求；快照缺字段（停牌无最新价等）的行丢弃，缺失代码再走逐支补齐。历史区间或无快照时走逐支接口。运行记录 `meta.path` 标明 `snapshot` / `per_code`。
 - 增量采集：单日 `daily_bars` 采集只请求该日尚无数据的代码（按 `date+code` 判断存在性，`_incremental_daily_bars_params`）。已齐的代码跳过；当日全齐时短路返回 `rows_written=0`、`meta.skipped=all_present`，不产生上游请求。重复调用廉价。显式 `codes` 列表与区间采集不做增量收窄。
+- 区间分批回填（T-71）［已实现］：历史区间由后台回填作业按「`start`/`end` + `codes` 代码批」调用逐支接口，每批默认 60 只（10–100），批间沿用上述节流；每批独立事务、按 `(date,code)` 幂等 upsert，失败批次只影响自身单元、可单独重试。区间首日 `pre_close` 保留回看：新浪路径保留回看窗口内 close 链式推导；东财回退路径同样保留 `start` 之前回看行的 close 作为首日 `pre_close`（`_rows_from_em`），避免区间首日 `pre_close` 为空。区间单批请求的桥接超时放宽到 300s（正常批 60–90s 完成），单日采集仍用 120s。
 - 限流识别与退避：捕获上游 `rate_limited` 时本轮立即停止（不硬顶、不重试限流调用），本轮已采集的行照常 upsert 保留（`ProviderError.partial_rows`），进入指数退避 `DATASOURCE_RATE_LIMIT_BACKOFF_BASE_SECONDS`（默认 30s）× 2^(n-1)，上限 `DATASOURCE_RATE_LIMIT_BACKOFF_MAX_SECONDS`（默认 600s）。下一轮从剩余代码继续补。`fetch_runs` 记 `status=failed`、`error_code=rate_limited`、已写行数与退避信息。
 - 限流状态可查询：`GET /routing` 新增 `rate_limit` 字段：`{rate_limited, backing_off, consecutive_limits, last_limited_at, backoff_remaining_seconds, backoff_seconds}`，并新增 `jitter_seconds`。主应用 `GET /api/datasource/routing` 透传该结构，供前端消费。
 - 幂等与运行记录保持现状：仍按 `date+code` upsert，仍写 `fetch_runs`；`attempts` 记录所用路径（`snapshot`/`per_code`/`incremental`）、限流与退避信息。
@@ -503,10 +507,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /api/datasource/data/{dataset}　［已实现］　代理服务 `/datasets/{name}` 只读浏览，透传 `date/start/end/code/codes/board/status/limit/offset`；返回 `{dataset, rows, total, limit, offset}`；上游错误码与状态原样透传（未知数据集 404、参数非法 400）
 - GET  /api/datasource/coverage　［已实现］　读 `datasource.dataset_days` 返回每数据集覆盖摘要，查询参数 `days`（近 N 个交易日，默认 7，范围 1–30）。返回 `{datasets:[{dataset, snapshot, status, latest_date, earliest_date, days, recent_missing, last_success_at, last_attempt_at, last_error_code}]}`；`status` 为 `ok` / `missing` / `failed` / `no_data`；近 N 天缺口由后端按内置交易日历计算；快照数据集不参与缺口判断；服务不可达 503 `datasource_unavailable`
 - POST /api/datasource/test　［已实现］　body `{dataset, params}`，转发服务 `/datasets/{name}/fetch`，返回 `{dataset, ok, status, elapsed_ms, sample, count, schema_version, attempts, error, error_code, raw}`；上游非 200 作为结构化失败返回（`ok:false`），非桥接错误
-- POST /api/datasource/backfill　［已实现］　body `{dataset, from, to, params?}`；创建后台回填作业并**立即**返回 202 与作业对象 `{id, dataset, status, from, to, params, total_units, done_units, failed_units, rows_written, current_unit, error, created_at, started_at, finished_at, updated_at}`；区间为 `YYYY-MM-DD`（自然日展开，最多 1095 天）；已有 pending/running 作业时返回 409 `backfill_in_progress`；区间非法 400 `invalid_params`；作业在后台单 worker 串行执行，逐日复用同一采集逻辑，每完成一天持久化进度，不与自动采集并发压上游
+- POST /api/datasource/backfill　［已实现］　body `{dataset, from, to, params?}`；创建后台回填作业并**立即**返回 202 与作业对象 `{id, dataset, status, from, to, params, total_units, done_units, failed_units, rows_written, current_unit, failed_unit_keys, error, created_at, started_at, finished_at, updated_at}`；区间为 `YYYY-MM-DD`（最多 1095 天）。`daily_bars` 作业按「区间 + 代码批」规划：`params.codes` 缺省为 `securities` 全市场，`params.batch_size` 缺省 60（限定 10–100），`total_units` 为批数；其余数据集按自然日展开，`total_units` 为天数。作业在后台单 worker 串行执行，逐单元复用同一采集逻辑、每单元持久化进度，不与自动采集并发压上游；已有 pending/running 作业时返回 409 `backfill_in_progress`；区间/代码非法 400 `invalid_params`；`params` 中的内部键（`_` 前缀，如 `_codes`/`_batch_size`/`_retry_units`）不返回前端
 - GET  /api/datasource/backfill　［已实现］　查询参数 `limit`（默认 20，上限 200）；返回最近作业数组，按 id 倒序
 - GET  /api/datasource/backfill/{id}　［已实现］　返回单个作业（轮询进度用）；非法 id 400，不存在 404
 - POST /api/datasource/backfill/{id}/cancel　［已实现］　请求取消 pending/running 作业；取消在单元边界生效，已写数据保留；返回更新后的作业；作业不存在或已终态 404
+- POST /api/datasource/backfill/{id}/retry　［已实现］　为已结束作业创建只重跑 `failed_unit_keys` 的新作业（202），新作业 `total_units` = 失败单元数；成功单元不重复抓取（主键幂等）；作业无失败单元或仍在 pending/running 时返回 400 `invalid_params`；已有活动作业 409 `backfill_in_progress`
 - 作业终态：全部成功 `success`；部分失败 `partial`；全部失败或数据源不可达 `failed`；取消 `cancelled`。旧同步 `POST /api/datasource/backfill`（逐日阻塞返回）已删除
 - 代理层错误：服务不可达/非 200（非浏览透传）→ 503 `datasource_unavailable`
 

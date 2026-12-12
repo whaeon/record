@@ -15,6 +15,7 @@ import {
   getBackfillJob,
   getDatasets,
   listRuns,
+  retryBackfillJob,
   type BackfillJob,
   type DatasetSummary,
   type FetchRun,
@@ -322,6 +323,7 @@ function BackfillPanel({ datasets }: { datasets: DatasetSummary[] }) {
   const [job, setJob] = useState<BackfillJob | null>(null)
   const [creating, setCreating] = useState(false)
   const [cancelling, setCancelling] = useState(false)
+  const [retrying, setRetrying] = useState(false)
 
   useEffect(() => {
     if (!dataset && fetchable.length > 0) setDataset(fetchable[0].name)
@@ -383,11 +385,29 @@ function BackfillPanel({ datasets }: { datasets: DatasetSummary[] }) {
     }
   }, [job])
 
+  const retry = useCallback(async () => {
+    if (!job) return
+    setRetrying(true)
+    try {
+      const next = await retryBackfillJob(job.id)
+      setJob(next)
+      toast.success(`已重试失败批次（作业 #${next.id}）`)
+    } catch (err) {
+      toastApiError(err, "重试失败批次失败")
+    } finally {
+      setRetrying(false)
+    }
+  }, [job])
+
+  const canRetry = !running && job !== null && job.failed_units > 0
+
   return (
     <Card>
       <CardHeader>
         <CardTitle>区间回填</CardTitle>
-        <CardDescription>后台按日串行补齐历史，进度可轮询、可取消，已写数据保留</CardDescription>
+        <CardDescription>
+          后台串行补齐历史：日线按代码批、其它按自然日推进；进度可轮询、可取消、失败批次可单独重试
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-end gap-3">
@@ -448,10 +468,24 @@ function BackfillPanel({ datasets }: { datasets: DatasetSummary[] }) {
                 {datasetLabel(job.dataset)} · {job.from} ~ {job.to}
               </span>
               <span className="text-muted-foreground tabular-nums">
-                {job.done_units}/{job.total_units} 天 · 写入 {job.rows_written} 行
+                {job.done_units}/{job.total_units} 单元
+                {job.failed_units > 0 ? ` · 失败 ${job.failed_units}` : ""} · 写入{" "}
+                {job.rows_written} 行
               </span>
               {job.current_unit ? (
                 <span className="text-muted-foreground">当前 {job.current_unit}</span>
+              ) : null}
+              {canRetry ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => void retry()}
+                  disabled={retrying}
+                >
+                  {retrying ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+                  重试失败批次
+                </Button>
               ) : null}
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
