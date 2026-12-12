@@ -58,6 +58,21 @@ type DatasetFailures struct {
 	Acknowledged []DatasetFailure `json:"acknowledged"`
 }
 
+// StockBar is one daily candle for a single code, as returned to the K-line
+// view. It mirrors datasource.daily_bars without any derived fields.
+type StockBar struct {
+	Date     string   `json:"date"`
+	Open     float64  `json:"open"`
+	High     float64  `json:"high"`
+	Low      float64  `json:"low"`
+	Close    float64  `json:"close"`
+	PreClose float64  `json:"pre_close"`
+	PctChg   float64  `json:"pct_chg"`
+	Volume   float64  `json:"volume"`
+	Amount   float64  `json:"amount"`
+	Turnover *float64 `json:"turnover"`
+}
+
 // StrategyParams is the structured, executable form of a strategy's screening
 // conditions. Nil numeric fields mean "no bound" (filter disabled). It is stored
 // as JSON on the strategy and snapshotted per revision alongside detail.

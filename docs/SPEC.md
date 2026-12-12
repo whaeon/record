@@ -32,6 +32,7 @@
 - 样式：Tailwind CSS（dark mode 使用 class 策略）
 - UI 组件：shadcn/ui（通过 CLI 添加）
 - 图表：优先 @tremor/react；双 Y 轴无法实现时回退 shadcn/ui chart（Recharts）
+- K 线：lightweight-charts（T-79 引入，仅用于个股日 K 线）
 - Markdown：react-markdown + remark-gfm + remark-breaks；预览区使用 @tailwindcss/typography 的 prose 类
 - 图标：lucide-react
 - 桌面壳（PAUSED）：Wails v2
@@ -538,6 +539,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 主应用直接只读 `datasource` schema 做 join，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
 - GET /api/stocks/search　［已实现］　查询参数 `q`（代码或名称，名称模糊匹配，如「京」命中多只）、`date`（可选，缺省最新交易日）、`limit`（默认 200，最大 500）；返回 `{date, rows:[{code, name, board, close, pct_chg, turnover, amount, free_float_mktcap, free_float_turnover, is_limit_up, is_failed_limit, is_suspended}]}`，按 `pct_chg` 降序；`q` 为空返回空列表；无当日 `daily_bars` 返回 422 `no_data`
 - GET /api/stocks/{code}　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回单只个股详情 `{date, code, name, board, list_date, is_st, open, high, low, close, pre_close, pct_chg, volume, amount, turnover, free_float_mktcap, free_float_turnover, limit_status, consecutive_count, suspension:{is_suspended, suspend_start, suspend_end, suspend_duration, reason, market, resume_date}|null}`；无该代码当日行情 404 `no_data`
+- GET /api/stocks/{code}/bars　［已实现］　日 K 线只读查询，参数 `from` / `to`（可选，`YYYY-MM-DD`，缺省不设限）、`limit`（默认 1000，上限 2000，取最近 N 根）；返回 `{code, from, to, bars:[{date, open, high, low, close, pre_close, pct_chg, volume, amount, turnover}]}`，按日期升序；参数非法 400 `invalid_params`；无数据返回空数组（不是 404）；只读 `datasource.daily_bars`，不推算缺失交易日
 - `turnover` 为行情换手率（流通口径），`free_float_turnover` 为自由流通换手率（volume / free_float_shares × 100），两者分别命名；`free_float_mktcap` 由当日 close × 最新变更点股本派生
 - 值由前端格式化（% / 亿 / 万 / 手），接口只回原始数值与状态标记
 

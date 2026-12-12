@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react"
-import { BarChart3, PauseCircle } from "lucide-react"
+import { PauseCircle } from "lucide-react"
 import { getStock, type StockDetail } from "@/api/stocks"
+import { StockKline } from "@/components/stock-kline"
 import { ListSkeleton } from "@/components/skeletons"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { toastApiError } from "@/lib/notify"
@@ -128,9 +129,14 @@ export function StockDetailCard({ code }: { code: string }) {
           <div className="py-6 text-sm text-muted-foreground">暂无数据</div>
         )}
 
-        <div className="flex min-h-40 flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/20 text-muted-foreground">
-          <BarChart3 className="size-6" />
-          <span className="text-xs">K 线图（预留位）</span>
+        <div className="border-t pt-3">
+          {detail ? (
+            <StockKline key={`${detail.code}:${detail.date}`} code={detail.code} to={detail.date} />
+          ) : (
+            <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">
+              暂无数据
+            </div>
+          )}
         </div>
       </CardContent>
     </Card>

@@ -12,7 +12,39 @@ import (
 
 func (h *Handler) registerStocks(api *gin.RouterGroup) {
 	api.GET("/stocks/search", h.SearchStocks)
+	api.GET("/stocks/:code/bars", h.StockBars)
 	api.GET("/stocks/:code", h.GetStock)
+}
+
+// StockBars returns daily candles for one code between optional from/to dates.
+func (h *Handler) StockBars(c *gin.Context) {
+	code := c.Param("code")
+	if code == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "code is required", "code": "invalid_params"})
+		return
+	}
+	from := c.Query("from")
+	to := c.Query("to")
+	for _, v := range []string{from, to} {
+		if v == "" {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", v); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "from/to must be YYYY-MM-DD", "code": "invalid_params"})
+			return
+		}
+	}
+	if from != "" && to != "" && from > to {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "from must be <= to", "code": "invalid_params"})
+		return
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "1000"))
+	bars, err := h.svc.Datasource().StockBars(c.Request.Context(), code, from, to, limit)
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": code, "from": from, "to": to, "bars": bars})
 }
 
 func (h *Handler) SearchStocks(c *gin.Context) {

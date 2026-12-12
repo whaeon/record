@@ -154,6 +154,44 @@ func (r *DatasourceRepository) Securities(ctx context.Context) ([]SecurityRow, e
 	return list, rows.Err()
 }
 
+// BarsByCode returns one code's daily bars in ascending date order, optionally
+// bounded by from/to (empty means unbounded). limit caps the newest N bars so a
+// long history cannot flood the chart.
+func (r *DatasourceRepository) BarsByCode(ctx context.Context, code, from, to string, limit int) ([]model.StockBar, error) {
+	if limit <= 0 || limit > 2000 {
+		limit = 1000
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT date, open, high, low, close, pre_close, pct_chg, volume, amount, turnover
+		 FROM (
+			SELECT date, open, high, low, close, pre_close, pct_chg, volume, amount, turnover
+			FROM datasource.daily_bars
+			WHERE code = $1 AND ($2 = '' OR date >= $2) AND ($3 = '' OR date <= $3)
+			ORDER BY date DESC
+			LIMIT $4
+		 ) t
+		 ORDER BY date ASC`, code, from, to, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []model.StockBar{}
+	for rows.Next() {
+		var b model.StockBar
+		var turnover sql.NullFloat64
+		if err := rows.Scan(&b.Date, &b.Open, &b.High, &b.Low, &b.Close, &b.PreClose,
+			&b.PctChg, &b.Volume, &b.Amount, &turnover); err != nil {
+			return nil, err
+		}
+		if turnover.Valid {
+			t := turnover.Float64
+			b.Turnover = &t
+		}
+		list = append(list, b)
+	}
+	return list, rows.Err()
+}
+
 // DailyBars returns all bars for a date.
 func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]BarRow, error) {
 	rows, err := r.db.QueryContext(ctx,

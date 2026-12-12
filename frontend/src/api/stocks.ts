@@ -55,6 +55,39 @@ export type StockDetail = {
   suspension: StockSuspension | null
 }
 
+export type StockBar = {
+  date: string
+  open: number
+  high: number
+  low: number
+  close: number
+  pre_close: number
+  pct_chg: number
+  volume: number
+  amount: number
+  turnover: number | null
+}
+
+export type StockBars = {
+  code: string
+  from: string
+  to: string
+  bars: StockBar[]
+}
+
+export async function getStockBars(
+  code: string,
+  opts: { from?: string; to?: string; limit?: number } = {}
+): Promise<StockBars> {
+  const params = new URLSearchParams()
+  if (opts.from) params.set("from", opts.from)
+  if (opts.to) params.set("to", opts.to)
+  if (opts.limit) params.set("limit", String(opts.limit))
+  const qs = params.toString()
+  const res = await apiFetch(`/api/stocks/${encodeURIComponent(code)}/bars${qs ? `?${qs}` : ""}`)
+  return parseJson<StockBars>(res)
+}
+
 export async function searchStocks(q: string, date?: string): Promise<StockSearchResult> {
   const params = new URLSearchParams()
   params.set("q", q)

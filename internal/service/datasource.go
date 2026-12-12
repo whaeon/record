@@ -470,6 +470,11 @@ func lastTradingDays(end time.Time, n int) []string {
 	return days
 }
 
+// StockBars returns one code's daily candles for the K-line view.
+func (s *DatasourceService) StockBars(ctx context.Context, code, from, to string, limit int) ([]model.StockBar, error) {
+	return s.runs.BarsByCode(ctx, code, from, to, limit)
+}
+
 // TestConnection triggers a fetch for one dataset and reports timing, status,
 // attempt chain and a small sample of rows plus the raw response for expansion.
 // A non-200 datasource response is returned as a structured failure, not an
