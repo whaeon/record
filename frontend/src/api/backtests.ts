@@ -1,0 +1,168 @@
+import { ApiError, apiFetch, parseJson, readError } from "@/lib/http"
+
+export type TradeCondition = {
+  field: string
+  op: string
+  value: unknown
+}
+
+export type TradeRule = {
+  logic: "and" | "or"
+  conditions: TradeCondition[]
+  at?: "open" | "close"
+}
+
+export type BacktestSize = {
+  initial_capital: number
+  equity_pct: number
+  lot: number
+  max_tranches: number
+  max_positions: number
+  min_holding_days: number
+  max_holding_days: number
+}
+
+export type BacktestFees = {
+  commission_rate: number
+  min_commission: number
+  stamp_rate: number
+  transfer_rate: number
+  slippage: number
+}
+
+export type BacktestConfig = {
+  entry: TradeRule
+  add: TradeRule
+  exit: TradeRule[]
+  size: BacktestSize
+  fees: BacktestFees
+  data: {
+    completeness_ratio: number
+    require_limit_pool: boolean
+  }
+}
+
+export type BacktestSummary = {
+  initial_capital: number
+  final_equity: number
+  total_return: number
+  annualized_return: number
+  max_drawdown: number
+  trade_count: number
+  win_count: number
+  loss_count: number
+  win_rate: number
+  avg_return: number
+  median_return: number
+  profit_factor: number
+  avg_holding_days: number
+  signal_count: number
+  buy_count: number
+  add_count: number
+  sell_count: number
+  seal_continue_1: number
+  seal_continue_1_total: number
+  seal_continue_2: number
+  seal_continue_2_total: number
+  skipped: Record<string, number>
+  warnings: string[]
+}
+
+export type BacktestRun = {
+  id: number
+  strategy_id: number
+  strategy_name: string
+  revision_id: number
+  from: string
+  to: string
+  status: "pending" | "running" | "success" | "failed" | "cancelled"
+  config: BacktestConfig
+  summary: BacktestSummary
+  data_versions: Record<string, unknown>
+  progress_done: number
+  progress_total: number
+  current_step: string
+  error: string
+  created_at: string
+  started_at: string
+  finished_at: string
+}
+
+export type BacktestOrder = {
+  id: number
+  run_id: number
+  date: string
+  code: string
+  name: string
+  side: "buy" | "add" | "sell" | "skip"
+  tranche: number
+  price: number
+  shares: number
+  amount: number
+  fee: number
+  pnl: number
+  reason: string
+  created_at: string
+}
+
+export type BacktestDaily = {
+  run_id: number
+  date: string
+  equity: number
+  cash: number
+  market_value: number
+  positions: number
+  signals: number
+  buys: number
+  adds: number
+  sells: number
+  drawdown: number
+  skips: Record<string, number>
+}
+
+export async function listBacktests(limit = 50): Promise<BacktestRun[]> {
+  const res = await apiFetch(`/api/backtests?limit=${limit}`)
+  return parseJson<BacktestRun[]>(res)
+}
+
+export async function getBacktest(id: number): Promise<BacktestRun> {
+  const res = await apiFetch(`/api/backtests/${id}`)
+  return parseJson<BacktestRun>(res)
+}
+
+export async function getBacktestOrders(id: number): Promise<BacktestOrder[]> {
+  const res = await apiFetch(`/api/backtests/${id}/orders`)
+  return parseJson<BacktestOrder[]>(res)
+}
+
+export async function getBacktestDaily(id: number): Promise<BacktestDaily[]> {
+  const res = await apiFetch(`/api/backtests/${id}/daily`)
+  return parseJson<BacktestDaily[]>(res)
+}
+
+export async function createBacktest(input: {
+  strategy_id: number
+  revision_id?: number
+  from: string
+  to: string
+  config?: BacktestConfig
+}): Promise<BacktestRun> {
+  const res = await apiFetch("/api/backtests", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  })
+  return parseJson<BacktestRun>(res)
+}
+
+export async function cancelBacktest(id: number): Promise<BacktestRun> {
+  const res = await apiFetch(`/api/backtests/${id}/cancel`, { method: "POST" })
+  return parseJson<BacktestRun>(res)
+}
+
+export async function deleteBacktest(id: number): Promise<void> {
+  const res = await apiFetch(`/api/backtests/${id}`, { method: "DELETE" })
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res))
+  }
+}
