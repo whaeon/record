@@ -44,7 +44,15 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
       <header className="shrink-0 border-b bg-background">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 md:px-6">
           <span className="font-medium">交易复盘</span>
-          <ThemeToggle />
+          <div className="flex items-center gap-3">
+            <a
+              className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              href="/intro.html"
+            >
+              项目介绍
+            </a>
+            <ThemeToggle />
+          </div>
         </div>
       </header>
       <ConnectionBanner />

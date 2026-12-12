@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#171b22"/>
+      <stop offset="1" stop-color="#2a303b"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <circle cx="1060" cy="80" r="260" fill="#cf3b3b" opacity=".08"/>
+  <circle cx="90" cy="610" r="220" fill="#4bd39b" opacity=".06"/>
+  <g transform="translate(80 64)">
+    <rect width="52" height="52" rx="14" fill="#20242b" stroke="#3a424f"/>
+    <g fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" transform="translate(8 8) scale(.5625)">
+      <path d="M3 3v16a2 2 0 0 0 2 2h16"/>
+      <path d="m19 9-5 5-4-4-3 3"/>
+    </g>
+    <text x="72" y="35" fill="#f4f6fa" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="28" font-weight="700" letter-spacing="-.5">交易复盘</text>
+  </g>
+  <text x="80" y="238" fill="#f4f6fa" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="62" font-weight="700" letter-spacing="-2">把交易复盘，</text>
+  <text x="80" y="306" fill="#f4f6fa" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="62" font-weight="700" letter-spacing="-2">做成一套长期系统</text>
+  <text x="82" y="368" fill="#aab4c4" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="25">策略解析 · 选股追踪 · 条件漏斗</text>
+  <text x="82" y="408" fill="#aab4c4" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="25">每日指标 · 数据自动补齐 · 本地数据</text>
+  <text x="82" y="486" fill="#7f8b9d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="21">自托管 · PostgreSQL · 单用户 · 无第三方 SaaS 依赖</text>
+  <g transform="translate(700 120)">
+    <rect width="420" height="410" rx="24" fill="#1f2530" stroke="#333c4a"/>
+    <rect x="24" y="24" width="372" height="42" rx="10" fill="#262e3a"/>
+    <circle cx="44" cy="45" r="5" fill="#485365"/>
+    <circle cx="62" cy="45" r="5" fill="#485365"/>
+    <circle cx="80" cy="45" r="5" fill="#485365"/>
+    <g fill="#202630" stroke="#333c4a">
+      <rect x="24" y="84" width="112" height="72" rx="10"/>
+      <rect x="148" y="84" width="112" height="72" rx="10"/>
+      <rect x="272" y="84" width="124" height="72" rx="10"/>
+    </g>
+    <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif">
+      <text x="40" y="108" fill="#8d99ab" font-size="13">上涨</text>
+      <text x="40" y="138" fill="#f27474" font-size="28" font-weight="700">2924</text>
+      <text x="164" y="108" fill="#8d99ab" font-size="13">下跌</text>
+      <text x="164" y="138" fill="#4bd39b" font-size="28" font-weight="700">2479</text>
+      <text x="288" y="108" fill="#8d99ab" font-size="13">命中</text>
+      <text x="288" y="138" fill="#f4f6fa" font-size="28" font-weight="700">49</text>
+    </g>
+    <rect x="24" y="174" width="372" height="186" rx="12" fill="#1a2029" stroke="#333c4a"/>
+    <g stroke="#ffffff" stroke-opacity=".08">
+      <path d="M48 218h324M48 258h324M48 298h324M48 338h324"/>
+    </g>
+    <g fill="#cf3b3b" opacity=".2">
+      <rect x="52" y="306" width="18" height="30" rx="3"/>
+      <rect x="78" y="294" width="18" height="42" rx="3"/>
+      <rect x="104" y="314" width="18" height="22" rx="3"/>
+      <rect x="130" y="286" width="18" height="50" rx="3"/>
+      <rect x="156" y="300" width="18" height="36" rx="3"/>
+      <rect x="182" y="276" width="18" height="60" rx="3"/>
+      <rect x="208" y="292" width="18" height="44" rx="3"/>
+      <rect x="234" y="264" width="18" height="72" rx="3"/>
+      <rect x="260" y="278" width="18" height="58" rx="3"/>
+      <rect x="286" y="252" width="18" height="84" rx="3"/>
+      <rect x="312" y="266" width="18" height="70" rx="3"/>
+      <rect x="338" y="238" width="18" height="98" rx="3"/>
+    </g>
+    <path d="M60 294 C104 284 130 244 174 254 S232 276 276 250 S332 210 372 224" fill="none" stroke="#f27474" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="372" cy="224" r="6" fill="#f27474" stroke="#1a2029" stroke-width="3"/>
+    <g>
+      <rect x="24" y="378" width="92" height="26" rx="6" fill="#252d39" stroke="#394454"/>
+      <text x="36" y="396" fill="#aab4c4" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="12">非ST</text>
+      <rect x="124" y="378" width="92" height="26" rx="6" fill="#252d39" stroke="#394454"/>
+      <text x="136" y="396" fill="#aab4c4" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="12">主板</text>
+      <rect x="224" y="378" width="112" height="26" rx="6" fill="#252d39" stroke="#394454"/>
+      <text x="236" y="396" fill="#aab4c4" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="12">昨日涨停</text>
+    </g>
+  </g>
+  <text x="80" y="590" fill="#6f7b8d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="18">策略文字 → 可执行条件 → 命中票与复盘记录</text>
+</svg>

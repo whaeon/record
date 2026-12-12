@@ -1,0 +1,14 @@
+{
+  "name": "交易复盘",
+  "short_name": "交易复盘",
+  "description": "自托管的单用户交易复盘系统：策略解析、选股追踪、每日指标、复盘记录与数据自动补齐。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f3f5f8",
+  "theme_color": "#20242b",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

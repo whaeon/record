@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /intro.html
+Allow: /intro
+Allow: /favicon.svg
+Allow: /og-cover.svg
+Allow: /manifest.webmanifest
+Disallow: /api/
+Disallow: /

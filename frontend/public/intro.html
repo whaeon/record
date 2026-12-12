@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>交易复盘 | 自托管策略复盘与 A 股数据平台</title>
+    <meta
+      name="description"
+      content="交易复盘是一套自托管的单用户交易复盘系统：策略文字解析、选股追踪、条件漏斗、每日指标、大盘全景、个股 K 线、复盘记录与自动数据补齐，全部数据保存在本地 PostgreSQL。"
+    />
+    <meta
+      name="keywords"
+      content="交易复盘,策略复盘,选股策略,涨停池,打板,连板,自托管,交易记录,A股数据,PostgreSQL,Go,React"
+    />
+    <meta name="author" content="交易复盘" />
+    <meta name="robots" content="index,follow" />
+    <meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#20242b" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="canonical" href="/intro.html" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:site_name" content="交易复盘" />
+    <meta property="og:title" content="交易复盘 | 自托管策略复盘与 A 股数据平台" />
+    <meta
+      property="og:description"
+      content="策略文字解析、选股追踪、条件漏斗、每日指标、大盘全景、个股 K 线、复盘记录与自动数据补齐；自托管，数据留在本地。"
+    />
+    <meta property="og:url" content="/intro.html" />
+    <meta property="og:image" content="/og-cover.jpg" />
+    <meta property="og:image:width" content="1500" />
+    <meta property="og:image:height" content="788" />
+    <meta property="og:image:alt" content="交易复盘产品介绍：策略解析、选股追踪、每日指标与数据自动补齐" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="交易复盘 | 自托管策略复盘与 A 股数据平台" />
+    <meta
+      name="twitter:description"
+      content="自托管交易复盘：策略解析、选股追踪、数据自动补齐、复盘记录与本地数据。"
+    />
+    <meta name="twitter:image" content="/og-cover.jpg" />
+    <meta name="twitter:image:alt" content="交易复盘产品介绍：策略解析、选股追踪、每日指标与数据自动补齐" />
+
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f3f5f8;
+        --surface: #ffffff;
+        --surface-2: #f8fafc;
+        --text: #1c2230;
+        --muted: #687386;
+        --line: #e4e9f0;
+        --brand: #20242b;
+        --brand-2: #343b47;
+        --accent: #cf3b3b;
+        --accent-2: #16865b;
+        --chip: #eef2f7;
+        --shadow: 0 24px 60px rgba(28, 34, 48, 0.12);
+        --radius: 18px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --bg: #12151b;
+          --surface: #1b2029;
+          --surface-2: #202631;
+          --text: #edf0f5;
+          --muted: #9da8b8;
+          --line: #2b3442;
+          --brand: #edf0f5;
+          --brand-2: #b9c3d2;
+          --accent: #f27474;
+          --accent-2: #4bd39b;
+          --chip: #232b37;
+          --shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+        }
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+          "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+      }
+      a { color: inherit; }
+      .wrap { width: min(1120px, calc(100% - 40px)); margin: 0 auto; }
+      .top {
+        position: sticky; top: 0; z-index: 10;
+        background: color-mix(in srgb, var(--bg) 86%, transparent);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--line);
+      }
+      .top .wrap {
+        height: 64px; display: flex; align-items: center; gap: 20px;
+      }
+      .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; text-decoration: none; letter-spacing: -0.02em; }
+      .logo {
+        width: 32px; height: 32px; border-radius: 10px; background: #20242b;
+        display: grid; place-items: center; flex: 0 0 auto;
+      }
+      .logo svg { width: 19px; height: 19px; }
+      .nav { margin-left: auto; display: flex; align-items: center; gap: 18px; font-size: 14px; color: var(--muted); }
+      .nav a { text-decoration: none; }
+      .nav a:hover { color: var(--text); }
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+        min-height: 42px; padding: 0 18px; border-radius: 11px;
+        border: 1px solid transparent; text-decoration: none; font-weight: 600; font-size: 14px;
+        transition: transform .15s ease, background .15s ease, border-color .15s ease;
+      }
+      .btn:hover { transform: translateY(-1px); }
+      .btn-primary { background: #20242b; color: #fff; }
+      .btn-primary:hover { background: #343b47; }
+      .btn-ghost { border-color: var(--line); background: var(--surface); color: var(--text); }
+      .btn-ghost:hover { background: var(--surface-2); }
+      @media (prefers-color-scheme: dark) {
+        .btn-primary { background: #edf0f5; color: #1b2029; }
+        .btn-primary:hover { background: #fff; }
+      }
+      .hero { padding: 72px 0 56px; }
+      .hero-grid { display: grid; grid-template-columns: 1.03fr .97fr; gap: 52px; align-items: center; }
+      .eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-2); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-2) 14%, transparent); }
+      h1 { margin: 18px 0 16px; font-size: clamp(36px, 5vw, 60px); line-height: 1.08; letter-spacing: -0.045em; }
+      .lead { margin: 0; max-width: 620px; color: var(--muted); font-size: clamp(16px, 1.8vw, 19px); }
+      .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+      .hero-note { margin-top: 18px; color: var(--muted); font-size: 12px; }
+      .app-card {
+        position: relative; background: var(--surface); border: 1px solid var(--line);
+        border-radius: 22px; box-shadow: var(--shadow); overflow: hidden;
+      }
+      .app-bar { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+      .app-bar i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+      .app-body { padding: 18px; display: grid; gap: 14px; }
+      .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+      .tile { border: 1px solid var(--line); border-radius: 12px; padding: 10px 11px; background: var(--surface-2); }
+      .tile small { display: block; color: var(--muted); font-size: 10px; }
+      .tile b { display: block; margin-top: 3px; font-size: 20px; letter-spacing: -0.03em; }
+      .up { color: var(--accent); } .down { color: var(--accent-2); }
+      .chart { border: 1px solid var(--line); border-radius: 12px; padding: 12px 10px 8px; background: var(--surface-2); }
+      .chart svg { display: block; width: 100%; height: auto; }
+      .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .chip { border: 1px solid var(--line); border-radius: 7px; padding: 3px 7px; font-size: 10px; color: var(--muted); background: var(--surface); }
+      .section { padding: 72px 0; }
+      .section-head { max-width: 720px; margin-bottom: 30px; }
+      .section-head h2 { margin: 0 0 10px; font-size: clamp(26px, 3.2vw, 38px); letter-spacing: -0.035em; line-height: 1.15; }
+      .section-head p { margin: 0; color: var(--muted); font-size: 16px; }
+      .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+      .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+      .card .icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: var(--chip); margin-bottom: 14px; }
+      .card h3 { margin: 0 0 7px; font-size: 16px; letter-spacing: -0.01em; }
+      .card p { margin: 0; color: var(--muted); font-size: 14px; }
+      .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; counter-reset: step; }
+      .step { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+      .step::before { counter-increment: step; content: "0" counter(step); display: block; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .12em; margin-bottom: 12px; }
+      .step h3 { margin: 0 0 6px; font-size: 15px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .code { margin: 0; background: #20242b; color: #e8edf5; border-radius: 14px; padding: 18px 20px; overflow-x: auto; font: 13px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .code .c { color: #8fa0b8; }
+      .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+      .list { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+      .list li { display: flex; gap: 9px; color: var(--muted); font-size: 14px; }
+      .list strong { color: var(--text); font-weight: 600; }
+      .faq { display: grid; gap: 10px; }
+      .faq details { background: var(--surface); border: 1px solid var(--line); border-radius: 13px; padding: 15px 18px; }
+      .faq summary { cursor: pointer; font-weight: 600; }
+      .faq p { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+      footer { border-top: 1px solid var(--line); padding: 28px 0 38px; color: var(--muted); font-size: 13px; }
+      .foot { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; justify-content: space-between; }
+      .foot a { text-decoration: none; }
+      .foot a:hover { color: var(--text); }
+      @media (max-width: 900px) {
+        .hero-grid, .split { grid-template-columns: 1fr; }
+        .grid-3 { grid-template-columns: 1fr 1fr; }
+        .steps { grid-template-columns: 1fr 1fr; }
+        .hero { padding-top: 48px; }
+      }
+      @media (max-width: 620px) {
+        .wrap { width: min(100% - 28px, 1120px); }
+        .nav { gap: 12px; }
+        .nav a:not(.btn) { display: none; }
+        .grid-3, .steps { grid-template-columns: 1fr; }
+        .tiles { grid-template-columns: 1fr 1fr; }
+        .section { padding: 52px 0; }
+        .hero { padding: 40px 0 44px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+        .btn { transition: none; }
+      }
+    </style>
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "交易复盘",
+            "url": "/intro.html",
+            "description": "自托管的单用户交易复盘系统"
+          },
+          {
+            "@type": "SoftwareApplication",
+        "name": "交易复盘",
+        "applicationCategory": "FinanceApplication",
+        "operatingSystem": "Docker, Linux",
+        "description": "自托管的单用户交易复盘系统：策略解析、选股追踪、条件漏斗、每日指标、大盘全景、个股 K 线、复盘记录与自动数据补齐。",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" },
+            "featureList": [
+              "策略文字解析为条件树",
+              "策略命中票与条件漏斗",
+              "大盘全景与个股 K 线",
+              "每日指标与手动修正留痕",
+              "复盘记录",
+              "数据覆盖台账与自动补齐",
+              "定时调度"
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "数据保存在哪里？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "全部在本地 PostgreSQL 的命名卷中；备份按天写入 ./backups，默认保留 14 天。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "支持多用户或注册吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "当前是单用户、自托管设计，不开放注册。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "数据源不可用会影响复盘吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "不会。采集服务独立，已有指标、命中票快照和复盘记录仍可查看和编辑。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="/intro.html" aria-label="交易复盘介绍页">
+          <span class="logo" aria-hidden="true">
+            <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+              <g fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 14v32a4 4 0 0 0 4 4h30" />
+                <path d="m45 27-9 9-8-8-11 11" />
+              </g>
+            </svg>
+          </span>
+          交易复盘
+        </a>
+        <nav class="nav" aria-label="页面导航">
+          <a href="#features">功能</a>
+          <a href="#architecture">架构</a>
+          <a href="#start">开始使用</a>
+          <a href="#faq">常见问题</a>
+          <a class="btn btn-ghost" href="/">进入系统</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="wrap hero-grid">
+          <div>
+            <span class="eyebrow"><span class="dot" aria-hidden="true"></span>SELF-HOSTED · SINGLE USER</span>
+            <h1>把交易复盘，<br />做成一套长期系统</h1>
+            <p class="lead">
+              策略不再散落在笔记和截图里。把策略文字变成可执行条件，把每天的市场数据、命中票、指标与复盘记录沉淀到同一个自托管工作台。
+            </p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="/">进入系统登录</a>
+              <a class="btn btn-ghost" href="#features">查看功能</a>
+            </div>
+            <p class="hero-note">自托管 · 本地 PostgreSQL · 无第三方 SaaS 依赖 · 单用户</p>
+          </div>
+
+          <div class="app-card" aria-label="产品界面示意">
+            <div class="app-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="app-body">
+              <div class="tiles">
+                <div class="tile"><small>上涨</small><b class="up">2924</b></div>
+                <div class="tile"><small>下跌</small><b class="down">2479</b></div>
+                <div class="tile"><small>涨停</small><b class="up">57</b></div>
+                <div class="tile"><small>跌停</small><b class="down">6</b></div>
+                <div class="tile"><small>命中</small><b>49</b></div>
+                <div class="tile"><small>胜率</small><b>60%</b></div>
+              </div>
+              <div class="chart">
+                <svg viewBox="0 0 520 190" role="img" aria-labelledby="chartTitle chartDesc">
+                  <title id="chartTitle">策略指标与命中数量趋势示意</title>
+                  <desc id="chartDesc">一条代表策略表现的折线，下方是逐日命中票数量柱状图。</desc>
+                  <g stroke="currentColor" stroke-opacity=".12" stroke-width="1">
+                    <path d="M0 38h520M0 78h520M0 118h520M0 158h520" />
+                  </g>
+                  <g fill="currentColor" fill-opacity=".08">
+                    <rect x="12" y="124" width="20" height="34" rx="3" />
+                    <rect x="52" y="112" width="20" height="46" rx="3" />
+                    <rect x="92" y="132" width="20" height="26" rx="3" />
+                    <rect x="132" y="100" width="20" height="58" rx="3" />
+                    <rect x="172" y="118" width="20" height="40" rx="3" />
+                    <rect x="212" y="92" width="20" height="66" rx="3" />
+                    <rect x="252" y="108" width="20" height="50" rx="3" />
+                    <rect x="292" y="82" width="20" height="76" rx="3" />
+                    <rect x="332" y="96" width="20" height="62" rx="3" />
+                    <rect x="372" y="72" width="20" height="86" rx="3" />
+                    <rect x="412" y="88" width="20" height="70" rx="3" />
+                    <rect x="452" y="58" width="20" height="100" rx="3" />
+                  </g>
+                  <path d="M22 120 C80 112, 96 84, 142 92 S210 116, 262 92 S330 54, 382 66 S468 34, 498 44" fill="none" stroke="#cf3b3b" stroke-width="3" stroke-linecap="round" />
+                  <circle cx="498" cy="44" r="5" fill="#cf3b3b" stroke="#fff" stroke-width="2" />
+                </svg>
+              </div>
+              <div class="chips" aria-label="筛选条件示意">
+                <span class="chip">非ST</span><span class="chip">主板</span><span class="chip">昨日涨停</span><span class="chip">开盘涨幅 &gt; 3%</span><span class="chip">命中 49 只</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="features">
+        <div class="wrap">
+          <div class="section-head">
+            <h2>从选股到复盘，一条完整链路</h2>
+            <p>不是单点工具，而是把策略、数据、执行结果和复盘记录串起来。</p>
+          </div>
+          <div class="grid-3">
+            <article class="card">
+              <div class="icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+              </div>
+              <h3>策略解析与选股</h3>
+              <p>策略文字解析成条件树，支持同义词、区间、否定与未识别片段留痕；条件执行与预览使用同一套引擎。</p>
+            </article>
+            <article class="card">
+              <div class="icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              </div>
+              <h3>策略追踪与条件漏斗</h3>
+              <p>每个交易日的命中票快照、逐条件剩余数量、涨停与炸板统计，历史结果不随策略修改而漂移。</p>
+            </article>
+            <article class="card">
+              <div class="icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M14 3v6h6"/></svg>
+              </div>
+              <h3>复盘记录</h3>
+              <p>按日期写盘面、策略与执行复盘，Markdown 编辑与预览同屏；可从当日指标一键跳到复盘。</p>
+            </article>
+            <article class="card">
+              <div class="icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="18" cy="18" r="3"/></svg>
+              </div>
+              <h3>每日指标与留痕</h3>
+              <p>手动录入与自动计算结果分开标记；人工修正保留原自动值与修正时间，图表可追溯。</p>
+            </article>
+            <article class="card">
+              <div class="icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5M4 19h16"/><path d="m7 15 4-4 3 3 6-7"/></svg>
+              </div>
+              <h3>大盘全景与个股 K 线</h3>
+              <p>涨跌家数、涨跌停、停牌与涨跌幅分布；搜索结果、命中票和涨跌停条目可直接打开个股详情弹窗。</p>
+            </article>
+            <article class="card">
+              <div class="icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
+              </div>
+              <h3>数据台账与自动补齐</h3>
+              <p>每个数据集按日记录覆盖状态；盘后自动采集，空闲窗口按缺口渐进补齐，失败单元可单独重试。</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="architecture">
+        <div class="wrap split">
+          <div>
+            <div class="section-head">
+              <h2>为长期运行做的分层</h2>
+              <p>采集与业务分离，数据源升级不影响主应用读写。</p>
+            </div>
+            <ul class="list">
+              <li><strong>web</strong>：React + Vite，nginx 反代 `/api`。</li>
+              <li><strong>api</strong>：Go，策略、指标、复盘、选股、调度。</li>
+              <li><strong>datasource</strong>：Python + FastAPI + akshare，独占写采集 schema。</li>
+              <li><strong>db</strong>：PostgreSQL 16；业务表按用户 schema 隔离。</li>
+              <li><strong>数据契约</strong>：按数据集命名，不向前端暴露上游源名。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>策略执行链</h3>
+            <p style="margin-bottom:14px">从一段文字到可回看的命中票与每日指标。</p>
+            <pre class="code"><span class="c"># 策略文字</span>
+非ST, 主板, 昨日涨停, 开盘涨幅 &gt; 3%
+
+<span class="c"># 解析为条件树</span>
+{ logic: "and", conditions: [...] }
+
+<span class="c"># 每日执行</span>
+全市场数据 → 条件命中 → 指标 + 快照 + 漏斗</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="start">
+        <div class="wrap">
+          <div class="section-head">
+            <h2>一条命令开始</h2>
+            <p>需要 Docker 与 Compose v2；首次启动自动建库表与 schema。</p>
+          </div>
+          <pre class="code"><span class="c"># 必填初始密码；已有密码后重启会忽略</span>
+export INITIAL_PASSWORD=change-me
+docker compose up -d --build
+
+<span class="c"># 打开 http://localhost 登录</span></pre>
+          <div class="steps" style="margin-top:16px">
+            <div class="step"><h3>配置密码</h3><p>设置 INITIAL_PASSWORD，首次启动创建单用户。</p></div>
+            <div class="step"><h3>启动服务</h3><p>Compose 拉起 web、api、datasource 与 PostgreSQL。</p></div>
+            <div class="step"><h3>建立策略</h3><p>在策略回顾中创建策略，解析并试算条件。</p></div>
+            <div class="step"><h3>等待数据</h3><p>盘后自动采集并选股，数据健康页查看覆盖。</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="faq">
+        <div class="wrap">
+          <div class="section-head">
+            <h2>常见问题</h2>
+          </div>
+          <div class="faq">
+            <details>
+              <summary>数据保存在哪里？</summary>
+              <p>全部在本地 PostgreSQL 的命名卷中；备份按天写入 <code>./backups</code>，默认保留 14 天。删除命名卷会清空数据，请谨慎执行 <code>docker compose down -v</code>。</p>
+            </details>
+            <details>
+              <summary>支持多用户或注册吗？</summary>
+              <p>当前是单用户、自托管设计，不开放注册。登录后所有业务表按用户 schema 隔离，适合个人长期使用。</p>
+            </details>
+            <details>
+              <summary>数据源不可用会影响复盘吗？</summary>
+              <p>不会。采集服务独立，覆盖台账和盘后调度会受影响；已有指标、命中票快照、复盘记录仍可正常查看和编辑。</p>
+            </details>
+            <details>
+              <summary>涨停/跌停家数怎么统计？</summary>
+              <p>优先使用当日涨停池 / 跌停池；跌停池缺失时才按板块涨跌停比率推算。页面会标注「按价格推算」，并说明不含炸板与盘中曾涨停。</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap foot">
+        <span>交易复盘 · 自托管交易复盘系统</span>
+        <span>
+          <a href="/">进入系统</a> ·
+          <a href="/intro.html#features">功能</a> ·
+          <a href="/intro.html#architecture">架构</a> ·
+          <a href="/intro.html#faq">常见问题</a>
+        </span>
+      </div>
+    </footer>
+  </body>
+</html>
