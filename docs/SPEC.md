@@ -238,17 +238,18 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - fetched_at TEXT NOT NULL
 - PRIMARY KEY (date, code)；索引：idx_daily_bars_code_date (code, date)
 
-#### limit_pool（涨停 / 炸板池）
+#### limit_pool（涨停 / 炸板 / 跌停池）
 - date TEXT NOT NULL
 - code TEXT NOT NULL
-- status TEXT NOT NULL　—— `limit_up` / `failed`，CHECK 约束
-- limit_price DOUBLE PRECISION　—— 涨停价
+- status TEXT NOT NULL　—— `limit_up` / `failed` / `limit_down`，CHECK 约束
+- limit_price DOUBLE PRECISION　—— 涨停价；跌停池无独立价列，取当日收盘价
 - close DOUBLE PRECISION
 - pct DOUBLE PRECISION　—— 涨跌幅（%）
-- consecutive_count INTEGER　—— 连板数
+- consecutive_count INTEGER　—— 连板数（`limit_up`）或连续跌停数（`limit_down`）；`failed` 为空
 - schema_version INTEGER NOT NULL
 - fetched_at TEXT NOT NULL
 - PRIMARY KEY (date, code)；索引：idx_limit_pool_date_status (date, status)
+- 同一代码同一日只保留最终状态一行，优先级 `limit_down` > `limit_up` > `failed`，保证主键与主应用 join 不产生重复行
 
 #### free_float（自由流通股本 / 市值）
 - date TEXT NOT NULL
@@ -321,7 +322,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 | 源 | securities | daily_bars | limit_pool | free_float | suspension | 备注 |
 |---|---|---|---|---|---|---|
-| akshare | 已实现 | 已实现 | 已实现 | — | 已实现 | securities 走交易所列表接口；daily_bars 新浪主/东财备；limit_pool 东财涨停池/炸板池；suspension 东财停复牌；自由流通市值不由 akshare 提供 |
+| akshare | 已实现 | 已实现 | 已实现 | — | 已实现 | securities 走交易所列表接口；daily_bars 新浪主/东财备；limit_pool 东财涨停池/炸板池/跌停池；suspension 东财停复牌；自由流通市值不由 akshare 提供 |
 | eastmoney_ff（HTTP） | — | — | — | 已实现 | — | 东财 F10 自由流通股本 + 当日收盘派生市值；单交易日快照 |
 | csv_free_float（兜底） | — | — | — | 已实现 | — | 目录 CSV（`date,code,free_float_shares`）区间导入；只产股本，不产市值 |
 
@@ -333,11 +334,13 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 限制：东财 push2 行情接口存在 IP 限流（`rate_limited`），故默认走新浪；请求范围无数据抛 `out_of_range`，不返回空数据；上游异常统一结构化错误并附原始摘要。
 - 上游响应样本存档：`docs/archive/datasets/`。
 
-**akshare 适配（T-47）limit_pool 字段来源与限制**
+**akshare 适配（T-47 / T-68）limit_pool 字段来源与限制**
 - 涨停池 `stock_zt_pool_em(date)`：有 `连板数`、无涨停价；涨停价由 `limit_price(pre_close, board)` 反推（pre_close = close / (1 + 涨跌幅/100)）。
 - 炸板池 `stock_zt_pool_zbgc_em(date)`：有 `涨停价`、无连板数；连板数留空。
+- 跌停池 `stock_zt_pool_dtgc_em(date)`：有 `连续跌停`、无跌停价；`limit_price` 取 `最新价`（收盘价），`pct` 取 `涨跌幅`。
+- 三路独立采集，任一路失败写入 `meta.partial_errors` 但不吞其余两路；三路全空才 `out_of_range`。同一代码同日多池并存时按 `limit_down > limit_up > failed` 保留最终状态，主键 `(date, code)` 不冲突。
 - 涨停价判定集中在 `limit_price(pre_close, board)`：主板 10%、创业板/科创板 20%、北交所 30%，四舍五入到分；供日线派生与涨停池共用。
-- 限制：上游仅覆盖近期交易日；空结果按 `out_of_range` 处理，不当作有效空数据。实测 2026-12-02 涨停 85 + 炸板 29，连板数与上游逐一比对一致。
+- 限制：上游仅覆盖近期交易日；空结果按 `out_of_range` 处理，不当作有效空数据。实测 2026-12-11 涨停 57 + 炸板 15 + 跌停 6，样本：`docs/archive/datasets/limit_pool-2026-12-11.json`。
 
 **free_float 适配（T-48）数据来源与限制**
 - HTTP（`eastmoney_ff`，优先）：东财 F10 `RPT_F10_EH_EQUITY` 取自由流通股本 `FREELIQCI_SHARES`（`IS_USE=1`，取 `END_DATE<=date` 的最新一条）；当日收盘价取 `RPT_VALUEANALYSIS_DET` 的 `CLOSE_PRICE`（`TRADE_DATE=date`）。自由流通市值 = 自由流通股本 × 当日收盘。单交易日快照，只覆盖当日有收盘价的可交易标的。
@@ -486,10 +489,10 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 #### 大盘全景（Go，`/api/market/*`）［已实现］
 主应用直接只读 `datasource` schema 聚合，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
-- GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}]}`；无当日 `daily_bars` 返回 422 `no_data`
+- GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, limit_down_from_pool, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}]}`；无当日 `daily_bars` 返回 422 `no_data`
   - 涨跌家数：按 `daily_bars.pct_chg` 正/负/零统计；停牌股当日无行情，计入 `flat`，并单独计入 `suspended`
   - 涨停家数：取 `limit_pool.status='limit_up'` 的代码集合
-  - 跌停家数：按板块/ST 涨跌停比率（北交所 30%、创业板/科创板 20%、主板 10%、ST 5%）反推跌停价（四舍五入到分），收盘价触及跌停价即计
+  - 跌停家数：优先取 `limit_pool.status='limit_down'` 的代码集合（仅当该日池数据由含跌停池的 `schema_version >= 3` 写入时）；无池数据或仅有旧版池数据时回退按板块/ST 涨跌停比率（北交所 30%、创业板/科创板 20%、主板 10%、ST 5%）反推跌停价（四舍五入到分），收盘价触及即计，并以 `limit_down_from_pool=false` 说明是推算值
   - 涨跌幅分布：左闭右开分桶 `0-3/3-5/5-7/7-10/>10`，`>10` 含涨停；涨幅分布末位附「平」桶（= `flat` 家数）；跌幅分布用涨跌幅绝对值同规则分桶
   - 停牌判定复用 `suspension` 数据集，不从日线推断
 

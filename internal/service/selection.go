@@ -196,16 +196,23 @@ func (s *SelectionService) LoadInput(ctx context.Context, date string) (*Selecti
 		return nil, err
 	}
 	for _, l := range limits {
-		if bar, ok := input.Bars[l.Code]; ok {
-			switch l.Status {
-			case "limit_up":
-				bar.IsLimitUp = true
-			case "failed":
-				bar.IsFailedLimit = true
-			}
-			bar.ConsecutiveCount = l.ConsecutiveCount
-			input.Bars[l.Code] = bar
+		bar, ok := input.Bars[l.Code]
+		if !ok {
+			continue
 		}
+		switch l.Status {
+		case "limit_up":
+			bar.IsLimitUp = true
+			bar.ConsecutiveCount = l.ConsecutiveCount
+		case "failed":
+			bar.IsFailedLimit = true
+			bar.ConsecutiveCount = l.ConsecutiveCount
+		case "limit_down":
+			// limit-down rows share the dataset but carry no meaning for the
+			// ten screening conditions; skip so they cannot set 连板数.
+			continue
+		}
+		input.Bars[l.Code] = bar
 	}
 
 	floats, err := s.repo.FreeFloats(ctx, date)

@@ -441,7 +441,11 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 	if len(bars) == 0 {
 		return model.MarketOverview{}, sql.ErrNoRows
 	}
-	limitUpCodes, err := s.runs.LimitUpCodes(ctx, date)
+	limits, err := s.runs.LimitPool(ctx, date)
+	if err != nil {
+		return model.MarketOverview{}, err
+	}
+	poolVersion, err := s.runs.DatasetVersion(ctx, "limit_pool", date)
 	if err != nil {
 		return model.MarketOverview{}, err
 	}
@@ -450,12 +454,28 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 		return model.MarketOverview{}, err
 	}
 
+	limitUpCodes := make(map[string]bool, 256)
+	limitDownCodes := make(map[string]bool, 64)
+	for _, l := range limits {
+		switch l.Status {
+		case "limit_up":
+			limitUpCodes[l.Code] = true
+		case "limit_down":
+			limitDownCodes[l.Code] = true
+		}
+	}
+	// Only trust the pool when the day has limit data written by the schema
+	// version that includes the limit-down pool. Older rows (v1/v2) or an
+	// uncollected day fall back to price inference, and the response says so.
+	fromPool := len(limits) > 0 && poolVersion.SchemaVersion >= 3
+
 	overview := model.MarketOverview{
-		Date:            date,
-		Suspended:       len(suspended),
-		SuspendedStocks: suspended,
-		UpBuckets:       emptyUpBuckets(),
-		DownBuckets:     emptyDownBuckets(),
+		Date:              date,
+		Suspended:         len(suspended),
+		SuspendedStocks:   suspended,
+		LimitDownFromPool: fromPool,
+		UpBuckets:         emptyUpBuckets(),
+		DownBuckets:       emptyDownBuckets(),
 	}
 	for _, b := range bars {
 		switch {
@@ -471,7 +491,11 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 		if limitUpCodes[b.Code] {
 			overview.LimitUp++
 		}
-		if isLimitDown(b) {
+		if fromPool {
+			if limitDownCodes[b.Code] {
+				overview.LimitDown++
+			}
+		} else if isLimitDown(b) {
 			overview.LimitDown++
 		}
 	}

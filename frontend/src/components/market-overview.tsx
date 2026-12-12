@@ -23,10 +23,12 @@ function SummaryCell({
   label,
   value,
   tone,
+  hint,
 }: {
   label: string
   value: number
   tone: "up" | "down" | "flat" | "neutral"
+  hint?: string
 }) {
   const toneClass =
     tone === "up"
@@ -40,6 +42,7 @@ function SummaryCell({
     <div className="grid min-w-0 gap-0.5 rounded-lg border p-2.5">
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className={`text-lg font-medium leading-tight tabular-nums ${toneClass}`}>{value}</div>
+      {hint ? <div className="text-[10px] text-muted-foreground/80">{hint}</div> : null}
     </div>
   )
 }
@@ -159,7 +162,12 @@ export function MarketOverviewPanel() {
               <SummaryCell label="下跌" value={data.down} tone="down" />
               <SummaryCell label="平" value={data.flat} tone="flat" />
               <SummaryCell label="涨停" value={data.limit_up} tone="up" />
-              <SummaryCell label="跌停" value={data.limit_down} tone="down" />
+              <SummaryCell
+                label="跌停"
+                value={data.limit_down}
+                tone="down"
+                hint={data.limit_down_from_pool ? undefined : "按价格推算"}
+              />
               <button
                 type="button"
                 onClick={() => setSuspendedOpen(true)}

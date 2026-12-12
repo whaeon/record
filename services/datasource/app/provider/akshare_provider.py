@@ -34,7 +34,7 @@ SECURITIES_SCHEMA_VERSION = 2
 # Shared by every daily_bars source (akshare snapshot/history, tencent_batch,
 # sina_batch) so mixed-source days never write inconsistent versions.
 DAILY_BARS_SCHEMA_VERSION = 4
-LIMIT_POOL_SCHEMA_VERSION = 1
+LIMIT_POOL_SCHEMA_VERSION = 3
 SUSPENSION_SCHEMA_VERSION = 1
 CALL_TIMEOUT = 30.0
 
@@ -585,25 +585,31 @@ class AkshareProvider:
 
         def add(df: Any, status: str, label: str) -> None:
             raw_parts.append(f"[{label}] cols={list(df.columns)} rows={len(df)}")
+            count_col = "连续跌停" if status == "limit_down" else "连板数"
             for _, r in df.iterrows():
                 code = normalize_code(r.get("代码"))
                 if not code:
                     continue
                 board = board_from_prefix(code)
                 close = _to_float(r.get("最新价"))
-                lp = _to_float(r.get("涨停价")) if "涨停价" in df.columns else None
-                if lp is None:
-                    # Derive from pct where explicit limit price is absent.
-                    pct = _to_float(r.get("涨跌幅"))
-                    if close is not None and pct is not None:
-                        pre_close = close / (1 + pct / 100) if pct != -100 else None
-                        if pre_close:
-                            try:
-                                lp = limit_price(pre_close, board)
-                            except ValueError:
-                                lp = None
+                if status == "limit_down":
+                    # The limit-down pool has no limit price column; a stock in
+                    # this pool closed at its limit-down price.
+                    lp = close
+                else:
+                    lp = _to_float(r.get("涨停价")) if "涨停价" in df.columns else None
+                    if lp is None:
+                        # Derive from pct where explicit limit price is absent.
+                        pct = _to_float(r.get("涨跌幅"))
+                        if close is not None and pct is not None:
+                            pre_close = close / (1 + pct / 100) if pct != -100 else None
+                            if pre_close:
+                                try:
+                                    lp = limit_price(pre_close, board)
+                                except ValueError:
+                                    lp = None
                 consecutive = (
-                    _to_int(r.get("连板数")) if "连板数" in df.columns else None
+                    _to_int(r.get(count_col)) if count_col in df.columns else None
                 )
                 rows.append(
                     {
@@ -621,6 +627,7 @@ class AkshareProvider:
         for status, label, fn in (
             ("limit_up", "zt_pool", lambda: ak.stock_zt_pool_em(date=upstream_date)),
             ("failed", "zbgc_pool", lambda: ak.stock_zt_pool_zbgc_em(date=upstream_date)),
+            ("limit_down", "dtgc_pool", lambda: ak.stock_zt_pool_dtgc_em(date=upstream_date)),
         ):
             try:
                 df = _run_with_timeout(fn)
@@ -644,9 +651,15 @@ class AkshareProvider:
                 detail=f"no limit pool for {date}; upstream only covers recent trading days",
             )
 
-        deduped: dict[tuple[str, str], dict[str, Any]] = {}
+        # One row per code (PK is date+code). A stock can theoretically appear
+        # in more than one pool (e.g. hit the board then close limit-down), so
+        # keep the final-state status: limit_down > limit_up > failed.
+        precedence = {"failed": 0, "limit_up": 1, "limit_down": 2}
+        deduped: dict[str, dict[str, Any]] = {}
         for r in rows:
-            deduped[(r["code"], r["status"])] = r
+            prev = deduped.get(r["code"])
+            if prev is None or precedence[r["status"]] >= precedence[prev["status"]]:
+                deduped[r["code"]] = r
         return FetchResult(
             dataset="limit_pool",
             source=self.name,

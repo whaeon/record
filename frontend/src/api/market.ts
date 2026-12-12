@@ -24,6 +24,7 @@ export type MarketOverview = {
   suspended: number
   limit_up: number
   limit_down: number
+  limit_down_from_pool: boolean
   up_buckets: MarketBucket[]
   down_buckets: MarketBucket[]
   suspended_stocks: SuspendedStock[]

@@ -91,21 +91,21 @@
 
 ---
 
-## limit_pool · 涨停 / 炸板池
+## limit_pool · 涨停 / 炸板 / 跌停池
 
-**用途**：提供涨停、炸板、连板数，供连板<3 与封板统计使用。
+**用途**：提供涨停、炸板、跌停、连板数，供连板<3 与封板统计使用；跌停池用于大盘全景的跌停家数。
 **更新频率**：每交易日盘后。
-**范围限制**：上游仅覆盖近期交易日（实测 2026-12 正常，2020/2026-01 返回空）；空结果按 `out_of_range` 处理，不当作有效空数据。
+**范围限制**：上游仅覆盖近期交易日（实测 2026-12 正常，2020/2026-01 返回空）；空结果按 `out_of_range` 处理，不当作有效空数据。三路上游（涨停/炸板/跌停）任一失败不吞其余两路，失败信息写入 `meta.partial_errors`；三路全空才 `out_of_range`。
 
 | 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
 |---|---|---|---|---|---|
 | date | TEXT | 交易日 | —— | 请求参数（非上游列） | 归一 YYYY-MM-DD |
-| code | TEXT | 证券代码 | —— | 涨停池/炸板池 `代码` | 6 位去前后缀 |
-| status | TEXT | 状态 | —— | 派生（来源接口） | 涨停池→limit_up；炸板池→failed |
-| limit_price | DOUBLE | 涨停价 | 元 | 炸板池 `涨停价`；涨停池无此列 | 炸板池直取；涨停池按 `limit_price(pre_close, board)` 由涨跌幅反推前收计算 |
-| close | DOUBLE | 收盘价 | 元 | `最新价` | 原样 |
-| pct | DOUBLE | 涨跌幅 | % | `涨跌幅` | 原样 |
-| consecutive_count | INTEGER | 连板数 | 板 | 涨停池 `连板数` | 直取；炸板池无此列，留空 |
+| code | TEXT | 证券代码 | —— | 三池 `代码` | 6 位去前后缀 |
+| status | TEXT | 状态 | —— | 派生（来源接口） | 涨停池→limit_up；炸板池→failed；跌停池→limit_down；同代码多池并存时取 `limit_down > limit_up > failed` |
+| limit_price | DOUBLE | 涨停价 / 跌停价 | 元 | 炸板池 `涨停价`；涨停池无此列；跌停池无此列 | 炸板池直取；涨停池按 `limit_price(pre_close, board)` 由涨跌幅反推前收计算；跌停池取 `最新价`（即收盘价） |
+| close | DOUBLE | 收盘价 | 元 | 三池 `最新价` | 原样 |
+| pct | DOUBLE | 涨跌幅 | % | 三池 `涨跌幅` | 原样 |
+| consecutive_count | INTEGER | 连板数 / 连续跌停数 | 板 | 涨停池 `连板数`；跌停池 `连续跌停` | 对应池直取；炸板池无此列，留空 |
 | schema_version | INTEGER | 字典版本 | —— | 派生 | 当前版本 |
 | fetched_at | TEXT | 采集时间 | —— | 派生 | ISO8601 |
 
@@ -113,6 +113,7 @@
 
 | 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
 |---|---|---|---|---|---|---|
+| 2026-12-12 | 3 | 新增字段/语义变更 | status、limit_price、consecutive_count | 新增 `status='limit_down'`（东财跌停池）；跌停行 `limit_price=close`、`consecutive_count=连续跌停`；同代码多池并存按 `limit_down > limit_up > failed` 取最终状态 | akshare 实测 `stock_zt_pool_dtgc_em(date='20261211')` 返回 6 行，列含 `连续跌停`；样本 `docs/archive/datasets/limit_pool-2026-12-11.json` | T-68 |
 | 2026-12-02 | 2 | 上游字段变更 | 全部 | 上游来源由「待定稿」→ 东财涨停池/炸板池；涨停池缺涨停价（由涨跌幅反推）、炸板池缺连板数（留空） | akshare 实测（`docs/archive/datasets/limit_pool-2026-12-02.json`） | T-47 |
 | 2026-12-02 | 1 | 初始定义 | 全部 | —— | 依据 T-44 定稿 | T-44 |
 

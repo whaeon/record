@@ -275,16 +275,17 @@ type SuspendedStock struct {
 // right-open, >10 includes limit-ups) and the suspended-stock list. Flat
 // includes suspended stocks (no bar that day).
 type MarketOverview struct {
-	Date            string           `json:"date"`
-	Up              int              `json:"up"`
-	Down            int              `json:"down"`
-	Flat            int              `json:"flat"`
-	Suspended       int              `json:"suspended"`
-	LimitUp         int              `json:"limit_up"`
-	LimitDown       int              `json:"limit_down"`
-	UpBuckets       []MarketBucket   `json:"up_buckets"`
-	DownBuckets     []MarketBucket   `json:"down_buckets"`
-	SuspendedStocks []SuspendedStock `json:"suspended_stocks"`
+	Date              string           `json:"date"`
+	Up                int              `json:"up"`
+	Down              int              `json:"down"`
+	Flat              int              `json:"flat"`
+	Suspended         int              `json:"suspended"`
+	LimitUp           int              `json:"limit_up"`
+	LimitDown         int              `json:"limit_down"`
+	LimitDownFromPool bool             `json:"limit_down_from_pool"`
+	UpBuckets         []MarketBucket   `json:"up_buckets"`
+	DownBuckets       []MarketBucket   `json:"down_buckets"`
+	SuspendedStocks   []SuspendedStock `json:"suspended_stocks"`
 }
 
 // StockDetail is the individual-stock detail card payload. Price fields are

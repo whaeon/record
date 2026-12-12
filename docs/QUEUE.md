@@ -9,11 +9,10 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-68 | limit_pool 增加跌停池 | 数据源 | 中 | — |
 | T-69 | free_float 改为股本变更时点模型 | 数据源/后端 | 高 | — |
 | T-70 | 后台回填作业框架 | 后端 | 高 | — |
 | T-71 | daily_bars 区间分批回填 | 数据源/后端 | 中 | T-70 |
-| T-72 | limit_pool/suspension/free_float 历史补齐 | 数据源/后端 | 中 | T-70, T-68, T-69 |
+| T-72 | limit_pool/suspension/free_float 历史补齐 | 数据源/后端 | 中 | T-70, T-69 |
 | T-73 | 数据健康总览 | 前端 | 高 | T-70 |
 | T-74 | 采集记录统一与错误归一化 | 前端/后端 | 中 | T-70 |
 | T-75 | 数据集详情与数据浏览整合 | 前端 | 中 | T-73, T-74 |
@@ -31,13 +30,6 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-**T-68 limit_pool 增加跌停池**
-- **目标**：扩展 `limit_pool` 支持 `status='limit_down'`，把涨停、炸板、跌停收进同一数据集；改 SPEC 的 `limit_pool` 表与「大盘全景」口径、DATASETS 映射。
-- **范围边界**：允许修改 `services/datasource/app/{schema.sql,provider/akshare_provider.py,catalog.py,ingestion.py}`、`internal/{repository/datasource.go,service/datasource.go,handler/{datasource.go,market.go},model/model.go}`、`frontend/src/{lib/datasets.ts,components/market-overview.tsx,pages/DatasourceData.tsx}`、`docs/{SPEC.md,DATASETS.md,archive/datasets/*}`；禁止修改选股十条件语义（`limit_down` 不参与 `is_limit_up`/`is_failed_limit`）。
-- **关键约束**：schema CHECK 改为 `('limit_up','failed','limit_down')` 且旧库幂等迁移；跌停池取东财 `stock_zt_pool_dtgc_em(date)`，`close=最新价`、`limit_price=close`、`pct=涨跌幅`、`consecutive_count=连续跌停`；三路上游任一失败不吞其余两路，`meta.partial_errors` 留痕，全空才 `out_of_range`；`limit_pool` 升 schema_version 并补上游样本。
-- **验收标准**：上游覆盖内某交易日 `status=limit_down` 返回非空；涨停/炸板/跌停并存且主键不冲突；选股两计数不变；大盘全景跌停家数与跌停池一致（无池数据日才回退价格反推并说明）。
-- **完成后**：停止等待验收。
 
 **T-69 free_float 改为股本变更时点模型**
 - **目标**：把自由流通从「每日市值快照」改为「股本变更时点」模型，市值与自由流通换手率按当日收盘/成交量派生；改 SPEC 数据模型、DATASETS 映射、选股与个股接口读取口径。

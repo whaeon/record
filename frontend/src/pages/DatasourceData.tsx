@@ -149,6 +149,7 @@ function DataBrowser({ datasets }: { datasets: DatasetSummary[] }) {
                 <option value="">全部</option>
                 <option value="limit_up">涨停</option>
                 <option value="failed">炸板</option>
+                <option value="limit_down">跌停</option>
               </select>
             </div>
           ) : null}

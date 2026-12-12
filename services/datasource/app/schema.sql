@@ -33,7 +33,7 @@ CREATE INDEX IF NOT EXISTS idx_daily_bars_code_date ON __SCHEMA__.daily_bars (co
 CREATE TABLE IF NOT EXISTS __SCHEMA__.limit_pool (
 	date TEXT NOT NULL,
 	code TEXT NOT NULL,
-	status TEXT NOT NULL CHECK (status IN ('limit_up', 'failed')),
+	status TEXT NOT NULL CHECK (status IN ('limit_up', 'failed', 'limit_down')),
 	limit_price DOUBLE PRECISION,
 	close DOUBLE PRECISION,
 	pct DOUBLE PRECISION,
@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.limit_pool (
 	PRIMARY KEY (date, code)
 );
 CREATE INDEX IF NOT EXISTS idx_limit_pool_date_status ON __SCHEMA__.limit_pool (date, status);
+-- Idempotent migration: older deployments only allow limit_up/failed.
+ALTER TABLE __SCHEMA__.limit_pool DROP CONSTRAINT IF EXISTS limit_pool_status_check;
+ALTER TABLE __SCHEMA__.limit_pool ADD CONSTRAINT limit_pool_status_check CHECK (status IN ('limit_up', 'failed', 'limit_down'));
 
 CREATE TABLE IF NOT EXISTS __SCHEMA__.free_float (
 	date TEXT NOT NULL,

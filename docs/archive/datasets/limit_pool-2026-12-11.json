@@ -1,0 +1,132 @@
+{
+  "source": "akshare",
+  "endpoints": [
+    "stock_zt_pool_em(date='YYYYMMDD')",
+    "stock_zt_pool_zbgc_em(date='YYYYMMDD')",
+    "stock_zt_pool_dtgc_em(date='YYYYMMDD')"
+  ],
+  "upstream_columns": {
+    "zt_pool": [
+      "序号",
+      "代码",
+      "名称",
+      "涨跌幅",
+      "最新价",
+      "成交额",
+      "流通市值",
+      "总市值",
+      "换手率",
+      "封板资金",
+      "首次封板时间",
+      "最后封板时间",
+      "炸板次数",
+      "涨停统计",
+      "连板数",
+      "所属行业"
+    ],
+    "zbgc_pool": [
+      "序号",
+      "代码",
+      "名称",
+      "涨跌幅",
+      "最新价",
+      "涨停价",
+      "成交额",
+      "流通市值",
+      "总市值",
+      "换手率",
+      "涨速",
+      "首次封板时间",
+      "炸板次数",
+      "涨停统计",
+      "振幅",
+      "所属行业"
+    ],
+    "dtgc_pool": [
+      "序号",
+      "代码",
+      "名称",
+      "涨跌幅",
+      "最新价",
+      "成交额",
+      "流通市值",
+      "总市值",
+      "动态市盈率",
+      "换手率",
+      "封单资金",
+      "最后封板时间",
+      "板上成交额",
+      "连续跌停",
+      "开板次数",
+      "所属行业"
+    ]
+  },
+  "notes": "zt_pool has 连板数 not 涨停价 (derive from pct/close); zbgc_pool has 涨停价 not 连板数; dtgc_pool has 连续跌停 but no limit price (use close); empty for non-recent dates means out_of_range; one row per code with final-state precedence limit_down > limit_up > failed",
+  "counts": {
+    "limit_up": 57,
+    "failed": 15,
+    "limit_down": 6
+  },
+  "normalized_sample": [
+    {
+      "date": "2026-12-11",
+      "code": "000721",
+      "status": "limit_up",
+      "limit_price": 9.14,
+      "close": 9.14,
+      "pct": 9.98796558380127,
+      "consecutive_count": 5,
+      "schema_version": 3
+    },
+    {
+      "date": "2026-12-11",
+      "code": "000888",
+      "status": "limit_up",
+      "limit_price": 14.42,
+      "close": 14.42,
+      "pct": 9.992372512817383,
+      "consecutive_count": 3,
+      "schema_version": 3
+    },
+    {
+      "date": "2026-12-11",
+      "code": "002786",
+      "status": "failed",
+      "limit_price": 8.51,
+      "close": 7.89,
+      "pct": 1.9379844665527344,
+      "consecutive_count": null,
+      "schema_version": 3
+    },
+    {
+      "date": "2026-12-11",
+      "code": "600748",
+      "status": "failed",
+      "limit_price": 3.49,
+      "close": 3.27,
+      "pct": 3.154573917388916,
+      "consecutive_count": null,
+      "schema_version": 3
+    },
+    {
+      "date": "2026-12-11",
+      "code": "002086",
+      "status": "limit_down",
+      "limit_price": 5.98,
+      "close": 5.98,
+      "pct": -9.939759254455566,
+      "consecutive_count": 1,
+      "schema_version": 3
+    },
+    {
+      "date": "2026-12-11",
+      "code": "002855",
+      "status": "limit_down",
+      "limit_price": 12.91,
+      "close": 12.91,
+      "pct": -9.972105979919434,
+      "consecutive_count": 1,
+      "schema_version": 3
+    }
+  ]
+}
