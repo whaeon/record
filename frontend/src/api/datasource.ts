@@ -64,6 +64,23 @@ export type FetchRun = {
   raw_payload: string
 }
 
+// DatasetCoverage mirrors the backend coverage ledger. Status values are
+// computed by the backend from dataset_days and the trading calendar; the UI
+// must not infer them from fetch runs.
+export type DatasetCoverage = {
+  dataset: string
+  snapshot: boolean
+  status: "ok" | "missing" | "failed" | "no_data"
+  latest_date: string
+  earliest_date: string
+  days: number
+  no_data_days: number
+  recent_missing: string[]
+  last_success_at: string
+  last_attempt_at: string
+  last_error_code: string
+}
+
 export type TestResult = {
   dataset: string
   ok: boolean
@@ -91,6 +108,14 @@ export async function getRouting(): Promise<RoutingInfo> {
 export async function getDatasets(): Promise<DatasetSummary[]> {
   const res = await apiFetch("/api/datasource/datasets")
   const body = await parseJson<{ datasets: DatasetSummary[] }>(res)
+  return body.datasets ?? []
+}
+
+// getCoverage reads the backend-computed coverage ledger for the last N
+// trading days. Missing days, no-data days and status all come from here.
+export async function getCoverage(days = 7): Promise<DatasetCoverage[]> {
+  const res = await apiFetch(`/api/datasource/coverage?days=${days}`)
+  const body = await parseJson<{ datasets: DatasetCoverage[] }>(res)
   return body.datasets ?? []
 }
 
