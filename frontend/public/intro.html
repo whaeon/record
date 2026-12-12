@@ -96,7 +96,8 @@
       .logo svg { width: 20px; height: 20px; }
       .nav { margin-left: auto; display: flex; align-items: center; gap: 22px; font-size: 13px; color: var(--muted); }
       .nav a { text-decoration: none; transition: color .15s ease; }
-      .nav a:hover { color: var(--text); }
+      .nav a:not(.btn):hover { color: var(--text); }
+      .nav a.btn:hover { color: #10141b; }
       .btn {
         display: inline-flex; align-items: center; justify-content: center; gap: 8px;
         min-height: 44px; padding: 0 20px; border-radius: 12px;
