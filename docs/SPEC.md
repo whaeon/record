@@ -56,7 +56,7 @@
 Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编辑器（TipTap / Lexical / Milkdown / ProseMirror）。
 
 ## 模块划分
-1. 策略回顾：大盘全景 + 历史图表工作台；大盘全景标题行提供个股搜索（结果下拉、详情抽屉），指标录入与策略 CRUD 为页内弹窗，无独立策略页、无每日明细表
+1. 策略回顾：大盘全景 + 历史图表工作台；大盘全景标题行提供个股搜索（结果下拉，选中打开个股详情弹窗），指标录入与策略 CRUD 为页内弹窗，无独立策略页、无每日明细表
 2. 复盘记录：按日期的 Markdown 编辑与预览，左侧记录列表
 3. 全局：三主题切换（跟随系统/黑夜/白天，默认跟随系统）；导航两项：策略回顾 / 复盘记录；未登录进入登录页，业务页不可用；导航提供退出
 4. 数据源服务：独立进程，负责全市场行情数据的采集、规范化与写库（`datasource` schema）；对外按数据集提供通用 API，源差异封装在 Provider 适配层
@@ -607,13 +607,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET /api/stocks/{code}/bars　［已实现］　日 K 线只读查询，参数 `from` / `to`（可选，`YYYY-MM-DD`，缺省不设限）、`limit`（默认 1000，上限 2000，取最近 N 根）；返回 `{code, from, to, bars:[{date, open, high, low, close, pre_close, pct_chg, volume, amount, turnover}]}`，按日期升序；参数非法 400 `invalid_params`；无数据返回空数组（不是 404）；只读 `datasource.daily_bars`，不推算缺失交易日
 - `turnover` 为行情换手率（流通口径），`free_float_turnover` 为自由流通换手率（volume / free_float_shares × 100），两者分别命名；`free_float_mktcap` 由当日 close × 最新变更点股本派生
 - 值由前端格式化（% / 亿 / 万 / 手），接口只回原始数值与状态标记
+- 前端个股详情弹窗：复用 `GET /api/stocks/{code}` 与 `/bars`，展示详情、日 K 线与区间切换；弹窗不改变当前页面与日期状态。首页大盘搜索、策略追踪命中票、涨跌停清单条目均打开该弹窗；原右侧 Sheet 抽屉已删除，`/stocks/:code` 独立页不保留
 
 #### 大盘全景（Go，`/api/market/*`）［已实现］
 主应用直接只读 `datasource` schema 聚合，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
-- GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, limit_down_from_pool, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}]}`；无当日 `daily_bars` 返回 422 `no_data`
+- GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, limit_down_from_pool, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}], limit_up_stocks:[{code,name,board,pct_chg,consecutive_count}], limit_down_stocks:[...]}`；无当日 `daily_bars` 返回 422 `no_data`
+  - 涨跌停清单与计数同源：清单由统计涨跌停的同一根 `daily_bars` 循环产出，`limit_up_stocks.length === limit_up`、`limit_down_stocks.length === limit_down`；涨停按 `pct_chg` 降序、跌停按 `pct_chg` 升序；`consecutive_count` 仅在涨停池/跌停池提供该行时有值，价格推算的跌停为 `null`
   - 涨跌家数：按 `daily_bars.pct_chg` 正/负/零统计；停牌股当日无行情，计入 `flat`，并单独计入 `suspended`
   - 涨停家数：取 `limit_pool.status='limit_up'` 的代码集合
-  - 跌停家数：优先取 `limit_pool.status='limit_down'` 的代码集合（仅当该日池数据由含跌停池的 `schema_version >= 3` 写入时）；无池数据或仅有旧版池数据时回退按板块/ST 涨跌停比率（北交所 30%、创业板/科创板 20%、主板 10%、ST 5%）反推跌停价（四舍五入到分），收盘价触及即计，并以 `limit_down_from_pool=false` 说明是推算值
+  - 跌停家数：优先取 `limit_pool.status='limit_down'` 的代码集合（仅当该日池数据由含跌停池的 `schema_version >= 3` 写入时）；无池数据或仅有旧版池数据时回退按板块涨跌停比率（北交所 30%、创业板/科创板 20%、主板 10%，主板 ST 同样 10%）反推跌停价（四舍五入到分），收盘价触及即计，并以 `limit_down_from_pool=false` 说明是推算值
   - 涨跌幅分布：左闭右开分桶 `0-3/3-5/5-7/7-10/>10`，`>10` 含涨停；涨幅分布末位附「平」桶（= `flat` 家数）；跌幅分布用涨跌幅绝对值同规则分桶
   - 停牌判定复用 `suspension` 数据集，不从日线推断
 

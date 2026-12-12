@@ -9,7 +9,7 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-87 | 大盘涨跌停清单与个股详情页 | 后端/前端 | 高 | — |
+| — | 暂无未完成任务 | — | — | — |
 
 ## 数据源服务架构约定（长期遵守）
 
@@ -25,22 +25,9 @@
 
 ## 任务简报
 
-**T-87 大盘涨跌停清单与个股详情页**
-- **目标**：大盘全景的涨停/跌停像停牌一样可点击查看当日清单；新增独立个股详情页替代现有 K 线抽屉，首页搜索结果、策略命中票、涨跌停清单都能跳到该页。改 SPEC「模块划分」「大盘全景」「个股搜索与详情」。
-- **范围边界**：允许修改 `internal/{model/model.go,repository/datasource.go,service/datasource.go,handler/market.go}`、`frontend/src/{App.tsx,api/{market.ts,stocks.ts},components/{market-overview.tsx,stock-search-panel.tsx,stock-detail-card.tsx,stock-kline.tsx},pages/{StockDetail.tsx,Tracking.tsx}}`、`docs/SPEC.md`；禁止修改涨跌停判定口径（涨停以 `limit_pool` 为准、跌停池缺失时按价格推算）、K 线数据接口语义、选股/采集逻辑与已有路由。
-- **关键约束**：
-  - `GET /api/market/overview` 在同一响应内增加 `limit_up_stocks` 与 `limit_down_stocks`，与 `limit_up` / `limit_down` 计数严格一致（长度相等）；条目含 `code/name/board/consecutive_count/pct_chg`，涨停只取可信 `limit_pool`，跌停在 `limit_down_from_pool=true` 时取池、否则用与计数相同的价格推算，前端不得自行再判。
-  - 新增前端页面 `/stocks/:code`，支持 `?date=YYYY-MM-DD`：展示个股详情与 K 线（沿用 `GET /api/stocks/{code}` 与 bars），日期锚定传入值；直接打开/刷新可用，非法代码给出友好空状态，返回按钮回到来源页（无历史时回首页）。
-  - 个股详情统一走整页，**删除搜索结果的 Sheet 抽屉**；首页搜索结果点击即导航到该页并带上当前大盘日期。
-  - 策略追踪命中票支持整行或代码/名称点击进入个股页，带上快照日期；涨跌停清单条目同样可点击进入并带上大盘日期。
-  - 移动端 390px 可用，K 线自适应宽度；不新增运行时依赖。
-- **验收标准**：
-  - 点击「涨停」数字打开当日涨停清单，条目数与计数一致；点击条目进入个股页，日期与大盘所选日期一致。
-  - 点击「跌停」同理；价格推算模式下清单与计数一致，并在界面保留「按价格推算」提示。
-  - 首页搜索选中结果后跳转 `/stocks/:code?date=...`，不再出现右侧抽屉；浏览器返回回到原页面与原日期。
-  - 策略追踪任一命中票可进入个股页，日期为当前快照日期，K 线锚点正确。
-  - 直接刷新个股页、切换 K 线区间、桌面与 390px 宽度均正常，无横向溢出；`go vet/test`、`npm run build` 通过，`oxlint` 无 error，页面无 console 报错。
-- **完成后**：停止等待验收。
+## 任务简报
+
+（暂无）
 
 ## 想法池（未排期）
 

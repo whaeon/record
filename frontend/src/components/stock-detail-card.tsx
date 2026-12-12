@@ -92,7 +92,17 @@ function DetailBody({ detail }: { detail: StockDetail }) {
   )
 }
 
-export function StockDetailCard({ code }: { code: string }) {
+export function StockDetailCard({
+  code,
+  date,
+  showHeader = true,
+  bare = false,
+}: {
+  code: string
+  date?: string
+  showHeader?: boolean
+  bare?: boolean
+}) {
   const [detail, setDetail] = useState<StockDetail | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -100,7 +110,7 @@ export function StockDetailCard({ code }: { code: string }) {
     let cancelled = false
     setLoading(true)
     setDetail(null)
-    getStock(code)
+    getStock(code, date)
       .then((res) => {
         if (!cancelled) setDetail(res)
       })
@@ -113,32 +123,42 @@ export function StockDetailCard({ code }: { code: string }) {
     return () => {
       cancelled = true
     }
-  }, [code])
+  }, [code, date])
+
+  const body = (
+    <>
+      {loading ? (
+        <ListSkeleton rows={3} />
+      ) : detail ? (
+        <DetailBody detail={detail} />
+      ) : (
+        <div className="py-6 text-sm text-muted-foreground">暂无数据</div>
+      )}
+
+      <div className="border-t pt-3">
+        {detail ? (
+          <StockKline key={`${detail.code}:${detail.date}`} code={detail.code} to={detail.date} />
+        ) : (
+          <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">
+            暂无数据
+          </div>
+        )}
+      </div>
+    </>
+  )
+
+  if (bare) {
+    return <div className="space-y-4">{body}</div>
+  }
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-base">个股详情</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {loading ? (
-          <ListSkeleton rows={3} />
-        ) : detail ? (
-          <DetailBody detail={detail} />
-        ) : (
-          <div className="py-6 text-sm text-muted-foreground">暂无数据</div>
-        )}
-
-        <div className="border-t pt-3">
-          {detail ? (
-            <StockKline key={`${detail.code}:${detail.date}`} code={detail.code} to={detail.date} />
-          ) : (
-            <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">
-              暂无数据
-            </div>
-          )}
-        </div>
-      </CardContent>
+      {showHeader ? (
+        <CardHeader>
+          <CardTitle className="text-base">个股详情</CardTitle>
+        </CardHeader>
+      ) : null}
+      <CardContent className="space-y-4">{body}</CardContent>
     </Card>
   )
 }

@@ -695,6 +695,7 @@ func (r *DatasourceRepository) LimitUpCodes(ctx context.Context, date string) (m
 // to compute the market breadth view (limit-down detection is board/ST aware).
 type MarketBar struct {
 	Code     string
+	Name     string
 	PctChg   float64
 	Close    float64
 	PreClose float64
@@ -706,7 +707,8 @@ type MarketBar struct {
 // board/is_st, for market breadth aggregation.
 func (r *DatasourceRepository) MarketBars(ctx context.Context, date string) ([]MarketBar, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT b.code, b.pct_chg, b.close, b.pre_close, COALESCE(s.board,''), COALESCE(s.is_st,false)
+		`SELECT b.code, COALESCE(s.name,''), b.pct_chg, b.close, b.pre_close,
+		        COALESCE(s.board,''), COALESCE(s.is_st,false)
 		 FROM datasource.daily_bars b
 		 LEFT JOIN datasource.securities s ON s.code = b.code
 		 WHERE b.date = $1`, date)
@@ -717,7 +719,7 @@ func (r *DatasourceRepository) MarketBars(ctx context.Context, date string) ([]M
 	list := make([]MarketBar, 0, 6000)
 	for rows.Next() {
 		var b MarketBar
-		if err := rows.Scan(&b.Code, &b.PctChg, &b.Close, &b.PreClose, &b.Board, &b.IsST); err != nil {
+		if err := rows.Scan(&b.Code, &b.Name, &b.PctChg, &b.Close, &b.PreClose, &b.Board, &b.IsST); err != nil {
 			return nil, err
 		}
 		list = append(list, b)

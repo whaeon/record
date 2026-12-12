@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react"
 import { Activity } from "lucide-react"
-import { getMarketOverview, type MarketBucket, type MarketOverview } from "@/api/market"
+import { getMarketOverview, type LimitStock, type MarketBucket, type MarketOverview } from "@/api/market"
 import { DatePicker } from "@/components/date-picker"
 import { EmptyState } from "@/components/empty-state"
 import { StatsSkeleton } from "@/components/skeletons"
 import { Card, CardContent } from "@/components/ui/card"
 import { StockSearchPanel } from "@/components/stock-search-panel"
+import { StockDetailDialog } from "@/components/stock-detail-dialog"
 import {
   Dialog,
   DialogContent,
@@ -24,11 +25,15 @@ function SummaryCell({
   value,
   tone,
   hint,
+  onClick,
+  title,
 }: {
   label: string
   value: number
   tone: "up" | "down" | "flat" | "neutral"
   hint?: string
+  onClick?: () => void
+  title?: string
 }) {
   const toneClass =
     tone === "up"
@@ -38,12 +43,104 @@ function SummaryCell({
         : tone === "flat"
           ? "text-muted-foreground"
           : "text-foreground"
-  return (
-    <div className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5">
+  const body = (
+    <>
       <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className={`text-lg font-semibold leading-tight tracking-tight tabular-nums ${toneClass}`}>{value}</div>
+      <div className={`flex items-baseline gap-1 text-lg font-semibold leading-tight tracking-tight tabular-nums ${toneClass}`}>
+        {value}
+        {onClick && value > 0 ? (
+          <span className="text-[10px] font-normal text-muted-foreground">查看</span>
+        ) : null}
+      </div>
       {hint ? <div className="text-[10px] text-muted-foreground/75">{hint}</div> : null}
-    </div>
+    </>
+  )
+  if (!onClick) {
+    return (
+      <div title={title} className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5">
+        {body}
+      </div>
+    )
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={value === 0}
+      title={title}
+      className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5 text-left transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-background/45"
+    >
+      {body}
+    </button>
+  )
+}
+
+const BOARD_LABELS: Record<string, string> = {
+  main: "主板",
+  gem: "创业板",
+  star: "科创板",
+  bse: "北交所",
+}
+
+function LimitListDialog({
+  open,
+  onOpenChange,
+  title,
+  stocks,
+  note,
+  onSelect,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: string
+  stocks: LimitStock[]
+  note?: string
+  onSelect: (code: string) => void
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        {note ? <p className="-mt-1 text-xs text-amber-600 dark:text-amber-400">{note}</p> : null}
+        <div className="max-h-[60vh] overflow-y-auto">
+          {stocks.length > 0 ? (
+            <div className="grid gap-1.5">
+              {stocks.map((s) => (
+                <button
+                  key={s.code}
+                  type="button"
+                  onClick={() => onSelect(s.code)}
+                  className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted/60"
+                >
+                  <span className="font-medium tabular-nums">{s.code}</span>
+                  <span>{s.name}</span>
+                  <span className="text-muted-foreground">{BOARD_LABELS[s.board] ?? s.board}</span>
+                  {s.consecutive_count != null ? (
+                    <span className="text-muted-foreground">连板 {s.consecutive_count}</span>
+                  ) : null}
+                  <span
+                    className={`ml-auto tabular-nums ${
+                      s.pct_chg > 0
+                        ? "text-red-600 dark:text-red-400"
+                        : s.pct_chg < 0
+                          ? "text-green-600 dark:text-green-400"
+                          : "text-muted-foreground"
+                    }`}
+                  >
+                    {s.pct_chg > 0 ? "+" : ""}
+                    {s.pct_chg.toFixed(2)}%
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="py-6 text-center text-sm text-muted-foreground">当日无股票</div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -104,6 +201,8 @@ export function MarketOverviewPanel() {
   const [loading, setLoading] = useState(true)
   const [reloadTick, setReloadTick] = useState(0)
   const [suspendedOpen, setSuspendedOpen] = useState(false)
+  const [limitOpen, setLimitOpen] = useState<"up" | "down" | null>(null)
+  const [stock, setStock] = useState<{ code: string; date: string } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -144,7 +243,7 @@ export function MarketOverviewPanel() {
               value={date}
               onChange={setDate}
             />
-            <StockSearchPanel />
+            <StockSearchPanel date={date} />
           </div>
         </div>
 
@@ -163,12 +262,20 @@ export function MarketOverviewPanel() {
               <SummaryCell label="上涨" value={data.up} tone="up" />
               <SummaryCell label="下跌" value={data.down} tone="down" />
               <SummaryCell label="平" value={data.flat} tone="flat" />
-              <SummaryCell label="涨停" value={data.limit_up} tone="up" />
+              <SummaryCell
+                label="涨停"
+                value={data.limit_up}
+                tone="up"
+                title="收盘涨停，来自当日涨停池；盘中触板后回落计入炸板，不在此数中"
+                onClick={() => setLimitOpen("up")}
+              />
               <SummaryCell
                 label="跌停"
                 value={data.limit_down}
                 tone="down"
                 hint={data.limit_down_from_pool ? undefined : "按价格推算"}
+                title="优先取当日跌停池；池不可用时按板块涨跌停比率推算（主板/ST 10%、创业板/科创板 20%、北交所 30%）"
+                onClick={() => setLimitOpen("down")}
               />
               <button
                 type="button"
@@ -194,6 +301,37 @@ export function MarketOverviewPanel() {
         )}
       </CardContent>
 
+      <LimitListDialog
+        open={limitOpen === "up"}
+        onOpenChange={(open) => setLimitOpen(open ? "up" : null)}
+        title={`涨停清单${data ? `（${data.limit_up} 家）` : ""}`}
+        stocks={data?.limit_up_stocks ?? []}
+        note="来自当日收盘涨停池；盘中触板后回落计入炸板，不在清单内。"
+        onSelect={(code) => {
+          setLimitOpen(null)
+          setStock({ code, date: data?.date ?? date })
+        }}
+      />
+      <LimitListDialog
+        open={limitOpen === "down"}
+        onOpenChange={(open) => setLimitOpen(open ? "down" : null)}
+        title={`跌停清单${data ? `（${data.limit_down} 家）` : ""}`}
+        stocks={data?.limit_down_stocks ?? []}
+        note={
+          data && !data.limit_down_from_pool
+            ? "当日跌停池不可用，清单按价格推算，仅作参考。"
+            : undefined
+        }
+        onSelect={(code) => {
+          setLimitOpen(null)
+          setStock({ code, date: data?.date ?? date })
+        }}
+      />
+      <StockDetailDialog
+        code={stock?.code ?? null}
+        date={stock?.date}
+        onClose={() => setStock(null)}
+      />
       <Dialog open={suspendedOpen} onOpenChange={setSuspendedOpen}>
         <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-lg">
           <DialogHeader>

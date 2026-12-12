@@ -14,6 +14,7 @@ import { DatePicker } from "@/components/date-picker"
 import { EmptyState } from "@/components/empty-state"
 import { ListSkeleton } from "@/components/skeletons"
 import { PageHeader } from "@/components/page-header"
+import { StockDetailDialog } from "@/components/stock-detail-dialog"
 import { Button } from "@/components/ui/button"
 import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 import { toastApiError } from "@/lib/notify"
@@ -81,6 +82,7 @@ export default function TrackingPage() {
   const [loading, setLoading] = useState(true)
   const [loadingPicks, setLoadingPicks] = useState(false)
   const [running, setRunning] = useState(false)
+  const [stock, setStock] = useState<{ code: string; date: string } | null>(null)
 
   useEffect(() => {
     listStrategies()
@@ -376,8 +378,21 @@ export default function TrackingPage() {
               </thead>
               <tbody>
                 {data.picks.map((p) => (
-                  <tr key={p.code} className="border-b transition-colors last:border-0 hover:bg-muted/35">
-                    <td className="px-3 py-2 tabular-nums">{p.code}</td>
+                  <tr
+                    key={p.code}
+                    role="link"
+                    tabIndex={0}
+                    title={`查看 ${p.name} ${p.code} 的 K 线`}
+                    onClick={() => setStock({ code: p.code, date: data.date })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault()
+                        setStock({ code: p.code, date: data.date })
+                      }
+                    }}
+                    className="cursor-pointer border-b transition-colors last:border-0 hover:bg-muted/35 focus-visible:bg-muted/50 focus-visible:outline-none"
+                  >
+                    <td className="px-3 py-2 font-medium tabular-nums text-foreground">{p.code}</td>
                     <td className="px-3 py-2">{p.name}</td>
                     <td className="px-3 py-2 text-muted-foreground">
                       {BOARD_LABEL[p.board] ?? (p.board || "—")}
@@ -421,6 +436,12 @@ export default function TrackingPage() {
           </div>
         )}
       </div>
+
+      <StockDetailDialog
+        code={stock?.code ?? null}
+        date={stock?.date}
+        onClose={() => setStock(null)}
+      />
     </div>
   )
 }

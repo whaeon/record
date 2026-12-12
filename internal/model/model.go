@@ -454,6 +454,17 @@ type SuspendedStock struct {
 	ResumeDate   string `json:"resume_date"`
 }
 
+// LimitStock is one stock in a day's limit-up or limit-down list. Price move
+// and board let the UI show the list without a second request; the streak is
+// only known when the limit pool supplied the row.
+type LimitStock struct {
+	Code             string  `json:"code"`
+	Name             string  `json:"name"`
+	Board            string  `json:"board"`
+	PctChg           float64 `json:"pct_chg"`
+	ConsecutiveCount *int    `json:"consecutive_count"`
+}
+
 // MarketOverview is the day's market breadth snapshot: up/down/flat counts,
 // limit-up/limit-down counts, the pct_chg distribution buckets (left-closed
 // right-open, >10 includes limit-ups) and the suspended-stock list. Flat
@@ -470,6 +481,8 @@ type MarketOverview struct {
 	UpBuckets         []MarketBucket   `json:"up_buckets"`
 	DownBuckets       []MarketBucket   `json:"down_buckets"`
 	SuspendedStocks   []SuspendedStock `json:"suspended_stocks"`
+	LimitUpStocks     []LimitStock     `json:"limit_up_stocks"`
+	LimitDownStocks   []LimitStock     `json:"limit_down_stocks"`
 }
 
 // StockDetail is the individual-stock detail card payload. Price fields are

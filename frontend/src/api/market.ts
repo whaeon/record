@@ -6,6 +6,15 @@ export type MarketBucket = {
   count: number
 }
 
+// 涨停/跌停清单条目。consecutive_count 只在涨停池提供时存在。
+export type LimitStock = {
+  code: string
+  name: string
+  board: string
+  pct_chg: number
+  consecutive_count: number | null
+}
+
 // 停牌清单条目。
 export type SuspendedStock = {
   code: string
@@ -28,6 +37,8 @@ export type MarketOverview = {
   up_buckets: MarketBucket[]
   down_buckets: MarketBucket[]
   suspended_stocks: SuspendedStock[]
+  limit_up_stocks: LimitStock[]
+  limit_down_stocks: LimitStock[]
 }
 
 export async function getMarketOverview(date?: string): Promise<MarketOverview> {

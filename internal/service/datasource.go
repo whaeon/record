@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"time"
 
 	"github.com/whaeon/record/internal/calendar"
@@ -703,7 +704,9 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 
 	limitUpCodes := make(map[string]bool, 256)
 	limitDownCodes := make(map[string]bool, 64)
+	limitStreaks := make(map[string]*int, len(limits))
 	for _, l := range limits {
+		limitStreaks[l.Code] = l.ConsecutiveCount
 		switch l.Status {
 		case "limit_up":
 			limitUpCodes[l.Code] = true
@@ -723,6 +726,8 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 		LimitDownFromPool: fromPool,
 		UpBuckets:         emptyUpBuckets(),
 		DownBuckets:       emptyDownBuckets(),
+		LimitUpStocks:     make([]model.LimitStock, 0, 64),
+		LimitDownStocks:   make([]model.LimitStock, 0, 16),
 	}
 	for _, b := range bars {
 		switch {
@@ -737,15 +742,34 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 		}
 		if limitUpCodes[b.Code] {
 			overview.LimitUp++
+			overview.LimitUpStocks = append(overview.LimitUpStocks, model.LimitStock{
+				Code: b.Code, Name: b.Name, Board: b.Board,
+				PctChg: b.PctChg, ConsecutiveCount: limitStreaks[b.Code],
+			})
 		}
 		if fromPool {
 			if limitDownCodes[b.Code] {
 				overview.LimitDown++
+				overview.LimitDownStocks = append(overview.LimitDownStocks, model.LimitStock{
+					Code: b.Code, Name: b.Name, Board: b.Board,
+					PctChg: b.PctChg, ConsecutiveCount: limitStreaks[b.Code],
+				})
 			}
 		} else if isLimitDown(b) {
 			overview.LimitDown++
+			overview.LimitDownStocks = append(overview.LimitDownStocks, model.LimitStock{
+				Code: b.Code, Name: b.Name, Board: b.Board, PctChg: b.PctChg,
+			})
 		}
 	}
+	// Strongest first for limit-ups, weakest first for limit-downs; lists are
+	// derived from the same bar loop as the counts, so lengths always agree.
+	sort.Slice(overview.LimitUpStocks, func(i, j int) bool {
+		return overview.LimitUpStocks[i].PctChg > overview.LimitUpStocks[j].PctChg
+	})
+	sort.Slice(overview.LimitDownStocks, func(i, j int) bool {
+		return overview.LimitDownStocks[i].PctChg < overview.LimitDownStocks[j].PctChg
+	})
 	// Suspended stocks have no bar that day; they count as flat.
 	overview.Flat += len(suspended)
 	// The "平" bucket (last in the up distribution) mirrors the flat count.
@@ -814,11 +838,9 @@ func isLimitDown(b repository.MarketBar) bool {
 		ratio = 0.30
 	case "gem", "star":
 		ratio = 0.20
-	default:
-		if b.IsST {
-			ratio = 0.05
-		}
 	}
+	// Main-board ST stocks now use the same 10% band; the old 5% special case
+	// misclassified ordinary -5% moves as limit-downs.
 	limitDown := math.Round(b.PreClose*(1-ratio)*100) / 100
 	return b.Close <= limitDown+1e-6
 }
