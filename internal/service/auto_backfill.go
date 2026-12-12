@@ -293,8 +293,8 @@ func (s *SchedulerService) planAutoBackfill(ctx context.Context, now time.Time, 
 			params["codes"] = codes
 			// Larger batches keep a full-market 20-day range inside one day's
 			// unit budget (100 is the adapter's upper bound).
-			params["batch_size"] = 100
-			units := (len(codes) + 99) / 100
+			params["batch_size"] = 25
+			units := (len(codes) + 24) / 25
 			if units > remaining {
 				// One full-market batch pass exceeds today's quota; let a
 				// smaller dataset use the remaining budget and try tomorrow.

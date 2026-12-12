@@ -913,9 +913,14 @@ func (s *SchedulerService) withUserSchema(ctx context.Context, fn func(context.C
 // daily_bars jobs split the code universe into small batches so every fetch
 // stays around 60-90s under per-code throttling (measured: 60 codes ~50-80s).
 const (
-	defaultDailyBarsBatch = 60
+	defaultDailyBarsBatch = 25
 	minDailyBarsBatch     = 10
 	maxDailyBarsBatch     = 100
+	// New backfill plans cap the batch below the API maximum: a 100-code
+	// historical unit can take longer than the HTTP timeout because Sina
+	// returns the whole history per code. 25 keeps one unit comfortably inside
+	// the client timeout and preserves progress between units.
+	safeDailyBarsBatch = 25
 )
 
 // backfillUnit is one atomic step of a job. Key identifies the unit for
@@ -952,6 +957,9 @@ func (s *SchedulerService) planDailyBarsRange(
 	}
 	sort.Strings(codes)
 	batch := batchSizeFromParams(params)
+	if batch > safeDailyBarsBatch {
+		batch = safeDailyBarsBatch
+	}
 	plan := map[string]any{
 		"start":       from,
 		"end":         to,

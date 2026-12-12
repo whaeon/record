@@ -452,21 +452,25 @@ class AkshareProvider:
         )
 
     def _history_for(self, code: str, start: str, end: str) -> list[dict[str, Any]]:
-        """Fetch raw daily series for one code across the range (with lookback for
-        pre_close). Tries Sina first (robust), then Eastmoney (rate-limit prone)."""
+        """Fetch a code's daily series for a bounded range.
+
+        Sina returns the entire history regardless of the requested range, so a
+        batch backfill of a few days can take many seconds per code. For ranges,
+        try Eastmoney's ranged endpoint first (cheap), then fall back to Sina.
+        A single-day top-up keeps Sina first for its deeper/uninterrupted
+        history. A rate-limited source still aborts the round so the caller can
+        back off instead of hammering it.
+        """
         import akshare as ak
 
         symbol = exchange_prefix(code) + normalize_code(code)
-        # Look back ~15 calendar days so pre_close is available on the start day.
         lookback = self._shift_days(start, -15)
-        sina_err: Exception | None = None
-        try:
+
+        def from_sina() -> list[dict[str, Any]]:
             df = _run_with_timeout(lambda: ak.stock_zh_a_hist_sina(symbol=symbol))
             return self._rows_from_sina(df, start, end, lookback)
-        except Exception as exc:  # noqa: BLE001
-            sina_err = exc
 
-        try:
+        def from_em() -> list[dict[str, Any]]:
             df = _run_with_timeout(
                 lambda: ak.stock_zh_a_hist_em(
                     symbol=normalize_code(code),
@@ -477,12 +481,27 @@ class AkshareProvider:
                 )
             )
             return self._rows_from_em(df, start, end)
-        except Exception as exc:  # noqa: BLE001
-            # Prefer reporting the more descriptive error (rate limit beats others).
-            em_err = _classify_exception(exc)
-            if em_err.code == "rate_limited":
-                raise em_err
-            raise _classify_exception(sina_err) if sina_err else em_err
+
+        sources = [from_em, from_sina] if start != end else [from_sina, from_em]
+        errors: list[Exception] = []
+        for idx, fn in enumerate(sources):
+            try:
+                return fn()
+            except Exception as exc:  # noqa: BLE001
+                err = _classify_exception(exc)
+                # A rate-limited source is skipped in favor of the alternate
+                # source (Sina/Eastmoney are independent). Only abort when no
+                # source remains, so one provider's temporary limit does not
+                # fail the whole batch.
+                if err.code == "rate_limited" and idx + 1 < len(sources):
+                    errors.append(exc)
+                    continue
+                if err.code == "rate_limited":
+                    raise err
+                errors.append(exc)
+        if errors:
+            raise _classify_exception(errors[-1])
+        return []
 
     def _rows_from_sina(self, df: Any, start: str, end: str, lookback: str) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
