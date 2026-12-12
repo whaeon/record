@@ -163,8 +163,8 @@ var parseRules = []parseRule{
 		},
 	},
 	{
-		// 上个交易日未涨停 / 昨日涨停 / 昨天没涨停
-		re: regexp.MustCompile(`(?:上个?交易日|昨日|昨天)\s*(未|没有|没|不)?\s*涨停`),
+		// 昨日/上一交易日的涨停 / 昨日的涨停板 / 上个交易日未涨停 / 昨天没涨停
+		re: regexp.MustCompile(`(?:上一?个?交易日|昨日|昨天)\s*(?:的|是|有)?\s*(未|没有|没|不)?\s*涨停`),
 		build: func(m []string) []model.StrategyCondition {
 			want := m[1] == ""
 			return []model.StrategyCondition{{Field: model.FieldPrevLimitUp, Op: "eq", Value: want}}
