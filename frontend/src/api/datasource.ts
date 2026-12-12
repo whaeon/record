@@ -119,25 +119,6 @@ export async function getCoverage(days = 7): Promise<DatasetCoverage[]> {
   return body.datasets ?? []
 }
 
-export type RunFilter = {
-  dataset?: string
-  status?: string
-  from?: string
-  to?: string
-  limit?: number
-}
-
-export async function listRuns(filter: RunFilter = {}): Promise<FetchRun[]> {
-  const q = new URLSearchParams()
-  if (filter.dataset) q.set("dataset", filter.dataset)
-  if (filter.status) q.set("status", filter.status)
-  if (filter.from) q.set("from", filter.from)
-  if (filter.to) q.set("to", filter.to)
-  q.set("limit", String(filter.limit ?? 50))
-  const res = await apiFetch(`/api/datasource/runs?${q.toString()}`)
-  return parseJson<FetchRun[]>(res)
-}
-
 export async function getRun(id: number): Promise<FetchRun> {
   const res = await apiFetch(`/api/datasource/runs/${id}`)
   return parseJson<FetchRun>(res)

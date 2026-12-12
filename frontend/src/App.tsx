@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { CalendarClock, Database, History, LineChart, LogOut, Menu, NotebookPen, TableProperties } from "lucide-react"
+import { Database, History, LineChart, LogOut, Menu, NotebookPen, TableProperties } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { ExportMenu } from "@/components/export-menu"
@@ -19,9 +19,8 @@ import MetricsChart from "@/pages/MetricsChart"
 import { Login } from "@/pages/Login"
 import ReviewNotes from "@/pages/ReviewNotes"
 import DatasourcePage from "@/pages/Datasource"
-import DatasourceRunsPage from "@/pages/DatasourceRuns"
 import DatasourceDataPage from "@/pages/DatasourceData"
-import SchedulerPage from "@/pages/Scheduler"
+import CollectionRecordsPage from "@/pages/CollectionRecords"
 
 const navGroups = [
   {
@@ -35,9 +34,8 @@ const navGroups = [
     title: "数据",
     items: [
       { to: "/datasource", label: "数据健康", icon: Database, end: true },
-      { to: "/datasource/runs", label: "运行记录", icon: History, end: false },
+      { to: "/datasource/runs", label: "采集记录", icon: History, end: false },
       { to: "/datasource/data", label: "数据浏览", icon: TableProperties, end: false },
-      { to: "/schedule", label: "定时调度", icon: CalendarClock, end: false },
     ],
   },
 ] as const
@@ -184,9 +182,9 @@ function App() {
               <Route path="/chart" element={<ChartRedirect />} />
               <Route path="/notes" element={<ReviewNotes />} />
               <Route path="/datasource" element={<DatasourcePage />} />
-              <Route path="/datasource/runs" element={<DatasourceRunsPage />} />
+              <Route path="/datasource/runs" element={<CollectionRecordsPage />} />
               <Route path="/datasource/data" element={<DatasourceDataPage />} />
-              <Route path="/schedule" element={<SchedulerPage />} />
+              <Route path="/schedule" element={<Navigate to="/datasource/runs" replace />} />
             </Routes>
           </div>
         </main>

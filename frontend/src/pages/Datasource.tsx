@@ -303,7 +303,7 @@ function reasonText(row: HealthRow): string {
     return "上游在可查询区间内没有该数据集的数据，已按「无数据」记录，不是采集故障。常见原因是请求日期早于上游保留窗口（部分上游只保留近 1 个月），换一个更近的区间即可。"
   }
   if (coverage.status === "failed") {
-    return "最近一次采集失败。可先「重试今天」；若持续失败，到运行记录里查看回退链和原始错误，确认是限流、上游超时还是数据格式变化。"
+    return "最近一次采集失败。可先「重试今天」；若持续失败，到采集记录里展开本轮，查看数据集步骤、回退链和原始错误。"
   }
   if (coverage.status === "missing") {
     return `最近 ${COVERAGE_DAYS} 个交易日里有 ${coverage.recent_missing.length} 天没有成功记录。可以用「补齐历史」发起后台作业，也可以等收盘后的自动采集。`
@@ -513,7 +513,7 @@ export default function DatasourcePage() {
     if (row.state === "collecting") {
       return (
         <Button asChild size="sm" variant="outline">
-          <Link to="/schedule">查看调度</Link>
+          <Link to="/datasource/runs">查看采集记录</Link>
         </Button>
       )
     }
@@ -571,7 +571,7 @@ export default function DatasourcePage() {
 
   if (loadError && coverage.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
         <div className="flex items-center gap-2">
           <Database className="size-5" />
           <h1 className="text-lg font-semibold">数据健康</h1>
@@ -592,7 +592,7 @@ export default function DatasourcePage() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Database className="size-5" />
@@ -790,24 +790,18 @@ export default function DatasourcePage() {
         </div>
       </div>
 
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-2">
         <QuickLink
           to="/datasource/runs"
           icon={History}
-          title="运行记录"
-          description="逐次采集状态、回退链与原始错误"
+          title="采集记录"
+          description="每轮采集、数据集步骤与上游原因"
         />
         <QuickLink
           to="/datasource/data"
           icon={TableProperties}
           title="数据浏览"
           description="按日期和股票查看已入库的数据"
-        />
-        <QuickLink
-          to="/schedule"
-          icon={RefreshCw}
-          title="定时调度"
-          description="自动采集配置与每轮执行记录"
         />
       </div>
 
@@ -918,7 +912,7 @@ export default function DatasourcePage() {
 
               <DialogFooter>
                 <Button asChild variant="outline">
-                  <Link to="/datasource/runs">运行记录</Link>
+                  <Link to="/datasource/runs">采集记录</Link>
                 </Button>
                 <Button asChild variant="outline">
                   <Link to="/datasource/data">数据浏览</Link>
