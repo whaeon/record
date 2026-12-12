@@ -133,10 +133,12 @@ type FloatRow struct {
 	FreeFloatShares int64
 }
 
-// SecuritiesForDate returns all securities (name/board/list_date/is_st).
+// Securities returns the active universe (retired codes are kept for history
+// but excluded from selection and backfill planning).
 func (r *DatasourceRepository) Securities(ctx context.Context) ([]SecurityRow, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT code, name, board, COALESCE(list_date,''), is_st FROM datasource.securities`)
+		`SELECT code, name, board, COALESCE(list_date,''), is_st FROM datasource.securities
+		 WHERE retired_date IS NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +245,7 @@ func (r *DatasourceRepository) DatasetFetched(ctx context.Context, dataset, date
 type DatasetDayStats struct {
 	Dataset            string
 	LatestDate         string
+	LatestRows         int
 	EarliestDate       string
 	Days               int
 	NoDataDays         int
@@ -293,6 +296,11 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context, cutoff strin
 			FROM datasource.dataset_days
 			WHERE status = 'failed' AND acknowledged_at IS NULL AND date >= $1
 			ORDER BY dataset, last_attempt_at DESC, date DESC
+		), latest AS (
+			SELECT DISTINCT ON (dataset) dataset, rows
+			FROM datasource.dataset_days
+			WHERE status = 'success'
+			ORDER BY dataset, date DESC
 		), last AS (
 			SELECT DISTINCT ON (dataset) dataset, last_attempt_at
 			FROM datasource.dataset_days
@@ -300,6 +308,7 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context, cutoff strin
 		)
 		SELECT last.dataset,
 		       COALESCE(success.latest_date, ''),
+		       COALESCE(latest.rows, 0),
 		       COALESCE(success.earliest_date, ''),
 		       COALESCE(success.days, 0),
 		       COALESCE(nodata.no_data_days, 0),
@@ -313,6 +322,7 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context, cutoff strin
 		       COALESCE(lastfail.last_attempt_at, '')
 		FROM last
 		LEFT JOIN success ON success.dataset = last.dataset
+		LEFT JOIN latest ON latest.dataset = last.dataset
 		LEFT JOIN nodata ON nodata.dataset = last.dataset
 		LEFT JOIN failed ON failed.dataset = last.dataset
 		LEFT JOIN lastfail ON lastfail.dataset = last.dataset
@@ -325,8 +335,8 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context, cutoff strin
 	list := []DatasetDayStats{}
 	for rows.Next() {
 		var s DatasetDayStats
-		if err := rows.Scan(&s.Dataset, &s.LatestDate, &s.EarliestDate, &s.Days,
-			&s.NoDataDays, &s.LastSuccessAt, &s.LastAttemptAt,
+		if err := rows.Scan(&s.Dataset, &s.LatestDate, &s.LatestRows, &s.EarliestDate,
+			&s.Days, &s.NoDataDays, &s.LastSuccessAt, &s.LastAttemptAt,
 			&s.UnresolvedFailed, &s.ExpiredFailed, &s.AcknowledgedFailed,
 			&s.LastErrorDate, &s.LastErrorCode, &s.LastErrorAttemptAt); err != nil {
 			return nil, err
@@ -334,6 +344,47 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context, cutoff strin
 		list = append(list, s)
 	}
 	return list, rows.Err()
+}
+
+// LatestSnapshotDate returns the most recent successful ledger date for a
+// snapshot dataset, or "" when it has never been collected.
+func (r *DatasourceRepository) LatestSnapshotDate(ctx context.Context, dataset string) (string, error) {
+	var date string
+	err := r.db.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(date), '') FROM datasource.dataset_days
+		 WHERE dataset = $1 AND status = 'success'`, dataset).Scan(&date)
+	return date, err
+}
+
+// SnapshotUniverseChanges lists the codes that entered or left the securities// universe on one snapshot date. Retired codes are kept in the table, so this
+// is a pure date filter.
+func (r *DatasourceRepository) SnapshotUniverseChanges(ctx context.Context, date string) ([]model.UniverseChange, []model.UniverseChange, error) {
+	query := func(column string) ([]model.UniverseChange, error) {
+		rows, err := r.db.QueryContext(ctx,
+			`SELECT code, name FROM datasource.securities WHERE `+column+` = $1 ORDER BY code`, date)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := []model.UniverseChange{}
+		for rows.Next() {
+			var u model.UniverseChange
+			if err := rows.Scan(&u.Code, &u.Name); err != nil {
+				return nil, err
+			}
+			out = append(out, u)
+		}
+		return out, rows.Err()
+	}
+	added, err := query("first_seen_date")
+	if err != nil {
+		return nil, nil, err
+	}
+	retired, err := query("retired_date")
+	if err != nil {
+		return nil, nil, err
+	}
+	return added, retired, nil
 }
 
 // DatasetFailedDays lists every failed day of a dataset, newest first. It is
@@ -451,15 +502,20 @@ func (r *DatasourceRepository) DatasetVersion(ctx context.Context, dataset, date
 	}
 	table, hasDate := datasetTable(dataset)
 	var query string
-	if hasDate {
+	switch {
+	case dataset == "securities":
+		// Active universe only; retired codes stay for history.
+		query = `SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*)
+		         FROM datasource.securities WHERE retired_date IS NULL`
+	case hasDate:
 		query = fmt.Sprintf(`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*) FROM datasource.%s WHERE date = $1`, table)
-	} else {
+	default:
 		query = fmt.Sprintf(`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*) FROM datasource.%s`, table)
 	}
-	if hasDate {
-		err = r.db.QueryRowContext(ctx, query, date).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
-	} else {
+	if dataset == "securities" || !hasDate {
 		err = r.db.QueryRowContext(ctx, query).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
+	} else {
+		err = r.db.QueryRowContext(ctx, query, date).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
 	}
 	if err != nil {
 		return dv, err
@@ -530,7 +586,7 @@ func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, q string,
 		 ) ff ON TRUE
 		 LEFT JOIN datasource.limit_pool lp ON lp.date = $1 AND lp.code = s.code
 		 LEFT JOIN datasource.suspension su ON su.date = $1 AND su.code = s.code
-		 WHERE (s.code LIKE $2 OR s.name LIKE $2)
+		 WHERE (s.code LIKE $2 OR s.name LIKE $2) AND s.retired_date IS NULL
 		 ORDER BY b.pct_chg DESC NULLS LAST, s.code ASC
 		 LIMIT $3`,
 		date, like, limit,

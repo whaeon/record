@@ -23,6 +23,7 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.GET("/datasource/data/:dataset", h.DatasourceData)
 	api.GET("/datasource/coverage", h.DatasourceCoverage)
 	api.GET("/datasource/coverage/:dataset/failures", h.DatasourceCoverageFailures)
+	api.GET("/datasource/coverage/:dataset/snapshot", h.DatasourceSnapshotChanges)
 	api.POST("/datasource/coverage/:dataset/ack", h.DatasourceCoverageAck)
 	api.DELETE("/datasource/coverage/:dataset/ack/:date", h.DatasourceCoverageUnack)
 	api.POST("/datasource/backfill", h.DatasourceBackfill)
@@ -80,6 +81,17 @@ func (h *Handler) DatasourceCoverageFailures(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, list)
+}
+
+// DatasourceSnapshotChanges lists the stocks that entered or left a snapshot
+// dataset's universe on the most recent snapshot date.
+func (h *Handler) DatasourceSnapshotChanges(c *gin.Context) {
+	changes, err := h.svc.Datasource().SnapshotChanges(c.Request.Context(), c.Param("dataset"))
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, changes)
 }
 
 type coverageAckRequest struct {
@@ -327,7 +339,8 @@ func writeDatasourceError(c *gin.Context, err error) {
 			"error": "data source service unavailable",
 			"code":  "datasource_unavailable",
 		})
-	case errors.Is(err, service.ErrUnknownDataset), errors.Is(err, service.ErrInvalidDate):
+	case errors.Is(err, service.ErrUnknownDataset), errors.Is(err, service.ErrInvalidDate),
+		errors.Is(err, service.ErrNotSnapshot):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
 	case errors.Is(err, service.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "not_found"})

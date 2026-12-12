@@ -83,6 +83,22 @@ export type DatasetCoverage = {
   unresolved_failed: number
   acknowledged_failed: number
   expired_failed: number
+  snapshot_date: string
+  snapshot_rows: number
+  snapshot_added: number
+  snapshot_retired: number
+}
+
+export type UniverseChange = {
+  code: string
+  name: string
+}
+
+export type SnapshotChanges = {
+  dataset: string
+  date: string
+  added: UniverseChange[]
+  retired: UniverseChange[]
 }
 
 // DatasetFailure is one failed ledger day. Acknowledged failures stay visible
@@ -169,6 +185,15 @@ export async function unackFailure(dataset: string, date: string): Promise<Datas
     { method: "DELETE" }
   )
   return parseJson<DatasetCoverage>(res)
+}
+
+// getSnapshotChanges lists the stocks that entered or left a snapshot dataset's
+// universe on its most recent snapshot date.
+export async function getSnapshotChanges(dataset: string): Promise<SnapshotChanges> {
+  const res = await apiFetch(
+    `/api/datasource/coverage/${encodeURIComponent(dataset)}/snapshot`
+  )
+  return parseJson<SnapshotChanges>(res)
 }
 
 // listRuns 按数据集/状态/日期直接查原始采集请求；数据集详情页的「最近采集请求」

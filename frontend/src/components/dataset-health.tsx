@@ -26,8 +26,11 @@ const META: Record<HealthState, { label: string; className: string }> = {
   },
 }
 
-export function HealthBadge({ state }: { state: HealthState }) {
-  const { label, className } = META[state]
+export function HealthBadge({ state, snapshot }: { state: HealthState; snapshot?: boolean }) {
+  const meta = META[state]
+  // Snapshots are refreshed, not "missing days": use snapshot wording.
+  const label = snapshot && state === "missing" ? "需更新" : meta.label
+  const { className } = meta
   return (
     <span
       className={cn(

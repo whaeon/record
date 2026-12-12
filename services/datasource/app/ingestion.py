@@ -106,13 +106,14 @@ def _start_run(
 def _dataset_day_date(dataset: str, params: dict[str, Any]) -> str | None:
     """Resolve the coverage-ledger date for one run.
 
-    Snapshots use the sentinel date; dated datasets use the run's ``date``
-    parameter. A range fetch without a single date is not attributed here (the
-    backfill job records per-day rows when it lands).
+    Snapshots are dated by their collection day (one ledger row per snapshot
+    run, so "how many stocks on date X" is answerable). Dated datasets use the
+    run's ``date`` parameter. A range fetch without a single date is not
+    attributed here (the backfill job records per-day rows when it lands).
     """
     spec = READ_SPECS.get(dataset)
     if spec is not None and spec.date_col is None:
-        return SNAPSHOT_DATE
+        return datetime.now().date().isoformat()
     date = params.get("date")
     if not date:
         return None
@@ -139,6 +140,13 @@ def _dataset_row_count(
             "SELECT count(*) FROM {} WHERE effective_date <= %s"
         ).format(table)
         params: tuple[Any, ...] = (date,)
+    elif dataset == "securities":
+        # Only the active universe counts; retired codes stay in the table for
+        # history but are no longer part of "how many stocks today".
+        query = sql.SQL(
+            "SELECT count(*) FROM {} WHERE retired_date IS NULL"
+        ).format(table)
+        params = ()
     elif spec.date_col is None:
         query = sql.SQL("SELECT count(*) FROM {}").format(table)
         params = ()
@@ -312,11 +320,44 @@ def _all_security_codes(settings: Settings) -> list[str]:
     with connect(settings) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                sql.SQL("SELECT code FROM {}.securities ORDER BY code").format(
-                    sql.Identifier(settings.datasource_schema)
-                )
+                sql.SQL(
+                    "SELECT code FROM {}.securities WHERE retired_date IS NULL ORDER BY code"
+                ).format(sql.Identifier(settings.datasource_schema))
             )
             return [str(r[0]) for r in cur.fetchall()]
+
+
+def _update_security_universe(
+    settings: Settings, rows: list[dict[str, Any]], day: str
+) -> None:
+    """Record the snapshot universe for ``day``.
+
+    Called only after a full snapshot passed validation, so a truncated or
+    failed upstream response never mass-retires the universe. Codes present in
+    the snapshot are marked seen (and un-retired if they come back); codes that
+    were active but absent are marked retired, keeping the row for history.
+    """
+    codes = [str(r.get("code")) for r in rows if r.get("code")]
+    if not codes:
+        return
+    schema = sql.Identifier(settings.datasource_schema)
+    with connect(settings) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL(
+                    "UPDATE {}.securities SET last_seen_date=%s, retired_date=NULL, "
+                    "first_seen_date=COALESCE(first_seen_date, %s) "
+                    "WHERE code = ANY(%s)"
+                ).format(schema),
+                (day, day, codes),
+            )
+            cur.execute(
+                sql.SQL(
+                    "UPDATE {}.securities SET retired_date=%s "
+                    "WHERE retired_date IS NULL AND NOT (code = ANY(%s))"
+                ).format(schema),
+                (day, codes),
+            )
 
 
 def _daily_bar_codes_present(settings: Settings, date: str) -> set[str]:
@@ -693,6 +734,11 @@ def run_fetch(
             router.breaker.record_success(provider.name)
             router.rate_limit_guard.record_success()
         written = _upsert(settings, spec, result.rows)
+        if dataset == "securities":
+            # Track the active universe and detect retirements for this day.
+            _update_security_universe(
+                settings, result.rows, day_date or datetime.now().date().isoformat()
+            )
         if bounded_ff_range:
             # Attribute the change-point window to every day it covers so the
             # coverage ledger reflects the backfill instead of leaving the whole

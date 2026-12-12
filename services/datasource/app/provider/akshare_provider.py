@@ -30,7 +30,7 @@ from .base import (
 )
 
 # Per-dataset schema versions (tracked independently in docs/DATASETS.md).
-SECURITIES_SCHEMA_VERSION = 2
+SECURITIES_SCHEMA_VERSION = 3
 # Shared by every daily_bars source (akshare snapshot/history, tencent_batch,
 # sina_batch) so mixed-source days never write inconsistent versions.
 DAILY_BARS_SCHEMA_VERSION = 4

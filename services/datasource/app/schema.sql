@@ -135,3 +135,15 @@ ALTER TABLE __SCHEMA__.dataset_days ADD CONSTRAINT dataset_days_status_check
 -- attempt for the same day clears both columns, reactivating the failure.
 ALTER TABLE __SCHEMA__.dataset_days ADD COLUMN IF NOT EXISTS acknowledged_at TEXT;
 ALTER TABLE __SCHEMA__.dataset_days ADD COLUMN IF NOT EXISTS ack_note TEXT;
+-- T-77: snapshot universe tracking. first/last seen and retired dates let the
+-- service answer "how many stocks on date X" and "which ones left". Existing
+-- rows are backfilled from fetched_at once (idempotent), and the old sentinel
+-- ledger row is dropped because snapshots now write one row per collection day.
+ALTER TABLE __SCHEMA__.securities ADD COLUMN IF NOT EXISTS first_seen_date TEXT;
+ALTER TABLE __SCHEMA__.securities ADD COLUMN IF NOT EXISTS last_seen_date TEXT;
+ALTER TABLE __SCHEMA__.securities ADD COLUMN IF NOT EXISTS retired_date TEXT;
+UPDATE __SCHEMA__.securities SET last_seen_date = substr(fetched_at, 1, 10)
+	WHERE last_seen_date IS NULL;
+UPDATE __SCHEMA__.securities SET first_seen_date = '1970-01-01'
+	WHERE first_seen_date IS NULL;
+DELETE FROM __SCHEMA__.dataset_days WHERE dataset = 'securities' AND date = '1970-01-01';

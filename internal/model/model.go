@@ -19,6 +19,24 @@ type DatasetCoverage struct {
 	UnresolvedFailed   int      `json:"unresolved_failed"`   // 未确认失败日数（含过期）
 	AcknowledgedFailed int      `json:"acknowledged_failed"` // 已人工确认的失败日数
 	ExpiredFailed      int      `json:"expired_failed"`      // 其中超过窗口、不再计入需关注的
+	SnapshotDate       string   `json:"snapshot_date"`       // 快照数据集：最近一次快照日期
+	SnapshotRows       int      `json:"snapshot_rows"`       // 快照数据集：当次活跃票数
+	SnapshotAdded      int      `json:"snapshot_added"`      // 当次新进票数
+	SnapshotRetired    int      `json:"snapshot_retired"`    // 当次退市/移出票数
+}
+
+// UniverseChange is one security entering or leaving the snapshot universe.
+type UniverseChange struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+// SnapshotChanges lists the additions and retirements of one snapshot date.
+type SnapshotChanges struct {
+	Dataset string           `json:"dataset"`
+	Date    string           `json:"date"`
+	Added   []UniverseChange `json:"added"`
+	Retired []UniverseChange `json:"retired"`
 }
 
 // DatasetFailure is one failed day in the coverage ledger. Acknowledged failures

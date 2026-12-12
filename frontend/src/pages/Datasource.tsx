@@ -195,6 +195,15 @@ function todayStatusText(
   if (coverage.status === "failed") {
     return { text: "采集失败", className: "text-destructive" }
   }
+  if (coverage.snapshot) {
+    if (coverage.status === "missing") {
+      return {
+        text: coverage.snapshot_date ? "需更新" : "未采集",
+        className: "text-amber-600 dark:text-amber-400",
+      }
+    }
+    return { text: "快照已更新", className: "text-emerald-600 dark:text-emerald-400" }
+  }
   if (coverage.status === "no_data") {
     return { text: "上游无数据", className: "text-amber-600 dark:text-amber-400" }
   }
@@ -244,6 +253,14 @@ function reasonText(row: HealthRow): string {
   const { coverage, activeJob } = row
   if (activeJob) {
     return "后台回填作业正在采集中。可以关闭窗口，进度会保留；完成后本页会自动刷新。"
+  }
+  if (coverage.snapshot) {
+    if (coverage.status === "missing") {
+      return coverage.snapshot_date
+        ? `最近快照是 ${coverage.snapshot_date}，早于最近交易日，股票名单可能已有新增上市或退市。采集一次即可更新。`
+        : "还没有成功采集过股票名单快照。采集一次即可建立当天票数与新增/退市基线。"
+    }
+    return `最近快照 ${coverage.snapshot_date || "—"}，共 ${coverage.snapshot_rows} 只；与上一次快照相比新增 ${coverage.snapshot_added}、退市 ${coverage.snapshot_retired}。快照每次全量刷新，不做按日缺口判断。`
   }
   if (coverage.status === "no_data") {
     return "上游在可查询区间内没有该数据集的数据，已按「无数据」记录，不是采集故障。常见原因是请求日期早于上游保留窗口（部分上游只保留近 1 个月），换一个更近的区间即可。"
@@ -527,6 +544,19 @@ export default function DatasourcePage() {
       )
     }
     if (row.state === "missing") {
+      if (row.coverage.snapshot) {
+        return (
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void retryDataset(row.coverage.dataset)}
+            disabled={retrying !== null}
+          >
+            {retrying === row.coverage.dataset ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+            采集快照
+          </Button>
+        )
+      }
       if (canBackfill(row)) {
         return (
           <Button type="button" size="sm" onClick={() => openBackfill(row)}>
@@ -669,7 +699,7 @@ export default function DatasourcePage() {
           <span className="size-2 rounded-full bg-emerald-500" /> 正常 {counts.ok}
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="size-2 rounded-full bg-amber-500" /> 缺失 {counts.missing}
+          <span className="size-2 rounded-full bg-amber-500" /> 缺失/需更新 {counts.missing}
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="size-2 rounded-full bg-sky-500" /> 采集中 {counts.collecting}
@@ -714,7 +744,7 @@ export default function DatasourcePage() {
                           （{cov.dataset}）
                         </span>
                       </Link>
-                      <HealthBadge state={row.state} />
+                      <HealthBadge state={row.state} snapshot={cov.snapshot} />
                     </div>
                     <div className="mt-0.5 text-xs text-muted-foreground">
                       {datasetPurpose(cov.dataset) || contract?.purpose || "—"}
@@ -722,45 +752,106 @@ export default function DatasourcePage() {
                   </div>
 
                   <div className="grid flex-1 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 xl:grid-cols-5">
-                    <Field label="最新日期">
-                      {cov.snapshot ? (
-                        <span className="text-muted-foreground">快照</span>
-                      ) : cov.latest_date ? (
-                        <>
-                          <div className="tabular-nums">{cov.latest_date}</div>
-                          <div className="text-[11px] text-muted-foreground">共 {cov.days} 天</div>
-                        </>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </Field>
+                    {cov.snapshot ? (
+                      <>
+                        <Field label="最近快照">
+                          {cov.snapshot_date ? (
+                            <>
+                              <div className="tabular-nums">{cov.snapshot_date}</div>
+                              <div className="text-[11px] text-muted-foreground">
+                                {timeLabel(cov.last_success_at)}
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-muted-foreground">未采集</span>
+                          )}
+                        </Field>
 
-                    <Field label={`近 ${COVERAGE_DAYS} 天`}>
-                      <CoverageStrip coverage={cov} days={days} />
-                    </Field>
+                        <Field label="当前票数">
+                          {cov.snapshot_date ? (
+                            <span className="tabular-nums">
+                              {cov.snapshot_rows.toLocaleString()} 只
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </Field>
 
-                    <Field
-                      label="今日状态"
-                      className="xl:border-l xl:border-border/60 xl:pl-5"
-                    >
-                      <span className={status.className}>{status.text}</span>
-                    </Field>
+                        <Field
+                          label="本次变化"
+                          className="xl:border-l xl:border-border/60 xl:pl-5"
+                        >
+                          {cov.snapshot_date ? (
+                            <span className="tabular-nums text-xs">
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                +{cov.snapshot_added}
+                              </span>
+                              <span className="text-muted-foreground"> / </span>
+                              <span className="text-destructive">
+                                −{cov.snapshot_retired}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </Field>
 
-                    <Field label="最近成功">
-                      {cov.last_success_at ? (
-                        <span className="tabular-nums" title={dateTimeLabel(cov.last_success_at)}>
-                          {timeLabel(cov.last_success_at)}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">从未成功</span>
-                      )}
-                    </Field>
+                        <Field label="今日状态">
+                          <span className={status.className}>{status.text}</span>
+                        </Field>
 
-                    <Field label="最近错误">
-                      <span className={error.className} title={error.text}>
-                        {error.text}
-                      </span>
-                    </Field>
+                        <Field label="最近错误">
+                          <span className={error.className} title={error.text}>
+                            {error.text}
+                          </span>
+                        </Field>
+                      </>
+                    ) : (
+                      <>
+                        <Field label="最新日期">
+                          {cov.latest_date ? (
+                            <>
+                              <div className="tabular-nums">{cov.latest_date}</div>
+                              <div className="text-[11px] text-muted-foreground">
+                                共 {cov.days} 天
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </Field>
+
+                        <Field label={`近 ${COVERAGE_DAYS} 天`}>
+                          <CoverageStrip coverage={cov} days={days} />
+                        </Field>
+
+                        <Field
+                          label="今日状态"
+                          className="xl:border-l xl:border-border/60 xl:pl-5"
+                        >
+                          <span className={status.className}>{status.text}</span>
+                        </Field>
+
+                        <Field label="最近成功">
+                          {cov.last_success_at ? (
+                            <span
+                              className="tabular-nums"
+                              title={dateTimeLabel(cov.last_success_at)}
+                            >
+                              {timeLabel(cov.last_success_at)}
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">从未成功</span>
+                          )}
+                        </Field>
+
+                        <Field label="最近错误">
+                          <span className={error.className} title={error.text}>
+                            {error.text}
+                          </span>
+                        </Field>
+                      </>
+                    )}
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center gap-2 xl:justify-end">

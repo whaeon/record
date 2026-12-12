@@ -20,6 +20,7 @@ import {
   getDatasets,
   getFailures,
   getRouting,
+  getSnapshotChanges,
   listBackfillJobs,
   listRuns,
   testConnection,
@@ -32,6 +33,7 @@ import {
   type DatasetSummary,
   type FetchRun,
   type RoutingInfo,
+  type SnapshotChanges,
   type TestResult,
 } from "@/api/datasource"
 import { runSchedule } from "@/api/schedule"
@@ -275,6 +277,7 @@ export default function DatasetDetailPage() {
   const [caps, setCaps] = useState<Capabilities | null>(null)
   const [jobs, setJobs] = useState<BackfillJob[]>([])
   const [failures, setFailures] = useState<DatasetFailures | null>(null)
+  const [changes, setChanges] = useState<SnapshotChanges | null>(null)
   const [ackNote, setAckNote] = useState("")
   const [acking, setAcking] = useState<string | null>(null)
   const [loadedOnce, setLoadedOnce] = useState(false)
@@ -320,6 +323,27 @@ export default function DatasetDetailPage() {
       if (capRes.status === "fulfilled") setCaps(capRes.value)
       if (jobRes.status === "fulfilled") setJobs(jobRes.value)
       if (failRes.status === "fulfilled") setFailures(failRes.value)
+
+      // Snapshot datasets additionally expose which stocks entered/left the
+      // universe on the latest snapshot date.
+      const cov = covRes.status === "fulfilled"
+        ? covRes.value.find((c) => c.dataset === dataset)
+        : undefined
+      const isSnapshot =
+        cov?.snapshot ??
+        (dsRes.status === "fulfilled"
+          ? dsRes.value.find((d) => d.name === dataset)?.contract?.snapshot
+          : undefined) ??
+        false
+      if (isSnapshot) {
+        try {
+          setChanges(await getSnapshotChanges(dataset))
+        } catch {
+          setChanges(null)
+        }
+      } else {
+        setChanges(null)
+      }
 
       setLoadedOnce(true)
       if (!silent) setLoading(false)
@@ -582,28 +606,69 @@ export default function DatasetDetailPage() {
         <div className="space-y-4">
           <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10">
             <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 xl:grid-cols-4">
-              <InfoRow label="最新日期">
-                {coverage?.snapshot ? (
-                  <span className="text-muted-foreground">快照</span>
-                ) : coverage?.latest_date ? (
-                  <div>
-                    <div className="tabular-nums">{coverage.latest_date}</div>
-                    <div className="text-[11px] text-muted-foreground">
-                      共 {coverage.days} 天
-                      {coverage.earliest_date ? ` · 最早 ${coverage.earliest_date}` : ""}
-                    </div>
-                  </div>
-                ) : (
-                  <span className="text-muted-foreground">—</span>
-                )}
-              </InfoRow>
-              <InfoRow label={`近 ${COVERAGE_DAYS} 个交易日`}>
-                {coverage ? (
-                  <CoverageStrip coverage={coverage} days={days} />
-                ) : (
-                  <span className="text-muted-foreground">暂无覆盖记录</span>
-                )}
-              </InfoRow>
+              {coverage?.snapshot ? (
+                <>
+                  <InfoRow label="最近快照">
+                    {coverage.snapshot_date ? (
+                      <div>
+                        <div className="tabular-nums">{coverage.snapshot_date}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {timeLabel(coverage.last_success_at)}
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-muted-foreground">未采集</span>
+                    )}
+                  </InfoRow>
+                  <InfoRow label="当前票数">
+                    {coverage.snapshot_date ? (
+                      <span className="tabular-nums">
+                        {coverage.snapshot_rows.toLocaleString()} 只
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </InfoRow>
+                  <InfoRow label="本次变化">
+                    {coverage.snapshot_date ? (
+                      <span className="tabular-nums">
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          +{coverage.snapshot_added}
+                        </span>
+                        <span className="text-muted-foreground"> / </span>
+                        <span className="text-destructive">
+                          −{coverage.snapshot_retired}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </InfoRow>
+                </>
+              ) : (
+                <>
+                  <InfoRow label="最新日期">
+                    {coverage?.latest_date ? (
+                      <div>
+                        <div className="tabular-nums">{coverage.latest_date}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          共 {coverage.days} 天
+                          {coverage.earliest_date ? ` · 最早 ${coverage.earliest_date}` : ""}
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </InfoRow>
+                  <InfoRow label={`近 ${COVERAGE_DAYS} 个交易日`}>
+                    {coverage ? (
+                      <CoverageStrip coverage={coverage} days={days} />
+                    ) : (
+                      <span className="text-muted-foreground">暂无覆盖记录</span>
+                    )}
+                  </InfoRow>
+                </>
+              )}
               <InfoRow label="最近成功">
                 {successAt ? (
                   <span className="tabular-nums" title={fullTimeLabel(successAt)}>
@@ -624,9 +689,6 @@ export default function DatasetDetailPage() {
                 ) : (
                   <span className="text-muted-foreground">—</span>
                 )}
-              </InfoRow>
-              <InfoRow label="上游无数据天数">
-                <span className="tabular-nums">{coverage?.no_data_days ?? 0}</span>
               </InfoRow>
               <InfoRow label="最近错误">
                 {errorKind ? (
@@ -650,12 +712,13 @@ export default function DatasetDetailPage() {
               </InfoRow>
               <InfoRow label="数据结构">
                 <span className="text-muted-foreground">
-                  {coverage?.snapshot ? "快照（不按日）" : "按日补齐"}
-                  {coverage?.snapshot ? " · 不参与缺口判断" : ""}
+                  {coverage?.snapshot
+                    ? "每交易日全量快照 · 识别新增/退市"
+                    : "按日补齐"}
                 </span>
               </InfoRow>
             </div>
-            {coverage && coverage.recent_missing.length > 0 ? (
+            {coverage && !coverage.snapshot && coverage.recent_missing.length > 0 ? (
               <div className="mt-3">
                 <div className="mb-1 text-[11px] text-muted-foreground">
                   近 {COVERAGE_DAYS} 个交易日缺失
@@ -673,6 +736,61 @@ export default function DatasetDetailPage() {
               </div>
             ) : null}
           </div>
+
+          {coverage?.snapshot && changes ? (
+            <div className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+              <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+                <Database className="size-3.5 text-muted-foreground" />
+                <span className="text-xs font-medium">快照变化</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {changes.date ? `${changes.date} · ` : ""}
+                  新增 {changes.added.length} · 退市 {changes.retired.length}
+                </span>
+              </div>
+              {changes.added.length === 0 && changes.retired.length === 0 ? (
+                <p className="px-3 py-3 text-xs text-muted-foreground">
+                  与上一次快照相比没有新增或退市。
+                </p>
+              ) : (
+                <div className="grid gap-3 px-3 py-3 sm:grid-cols-2">
+                  <div>
+                    <div className="mb-1 text-[11px] text-muted-foreground">
+                      新增（{changes.added.length}）
+                    </div>
+                    {changes.added.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">无</p>
+                    ) : (
+                      <div className="max-h-48 space-y-0.5 overflow-auto text-xs">
+                        {changes.added.map((u) => (
+                          <div key={u.code} className="tabular-nums">
+                            <span>{u.code}</span>
+                            <span className="ml-2 text-muted-foreground">{u.name}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="mb-1 text-[11px] text-muted-foreground">
+                      退市 / 移出（{changes.retired.length}）
+                    </div>
+                    {changes.retired.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">无</p>
+                    ) : (
+                      <div className="max-h-48 space-y-0.5 overflow-auto text-xs">
+                        {changes.retired.map((u) => (
+                          <div key={u.code} className="tabular-nums">
+                            <span>{u.code}</span>
+                            <span className="ml-2 text-muted-foreground">{u.name}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
 
           <div className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
             <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">

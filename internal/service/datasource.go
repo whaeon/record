@@ -24,6 +24,9 @@ var ErrDatasourceUnavailable = errors.New("data source service unavailable")
 // not know about.
 var ErrUnknownDataset = errors.New("unknown dataset")
 
+// ErrNotSnapshot rejects snapshot-only operations for a dated dataset.
+var ErrNotSnapshot = errors.New("dataset is not a snapshot")
+
 // failureWindowDays is how many trading days a failed ledger day stays
 // actionable. Older unresolved failures are treated as history: they are kept
 // and still listed, but no longer drive coverage status.
@@ -246,10 +249,17 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 			ExpiredFailed:      st.ExpiredFailed,
 		}
 		if c.Snapshot {
-			// The sentinel date is an implementation detail; snapshots are
-			// judged by whether a successful collection exists at all.
-			cov.LatestDate = ""
-			cov.EarliestDate = ""
+			// Snapshots now carry one ledger row per collection day, so the
+			// latest date/row count are meaningful: it is the last universe
+			// snapshot and how many active stocks it held.
+			if st.LatestDate != "" {
+				cov.SnapshotDate = st.LatestDate
+				cov.SnapshotRows = st.LatestRows
+				if added, retired, err := s.runs.SnapshotUniverseChanges(ctx, st.LatestDate); err == nil {
+					cov.SnapshotAdded = len(added)
+					cov.SnapshotRetired = len(retired)
+				}
+			}
 		} else {
 			for _, date := range trading {
 				if !successDates[c.Name][date] {
@@ -261,15 +271,25 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 		// a human can acknowledge a day, and old failures age out of the
 		// actionable window (but stay listed for auditing).
 		actionableFailed := st.UnresolvedFailed - st.ExpiredFailed
+		latestTrading := ""
+		if days := lastTradingDays(now, 1); len(days) > 0 {
+			latestTrading = days[0]
+		}
 		switch {
 		case actionableFailed > 0:
 			cov.Status = "failed"
-		case st.Days == 0 && st.NoDataDays > 0:
+		case c.Snapshot && st.LatestDate == "":
+			cov.Status = "missing"
+		case c.Snapshot && latestTrading != "" && st.LatestDate < latestTrading:
+			// A snapshot older than the latest trading day is stale: the
+			// universe may have changed since, so ask for a refresh.
+			cov.Status = "missing"
+		case !c.Snapshot && st.Days == 0 && st.NoDataDays > 0:
 			// Collected, but the upstream has nothing for these days (outside
 			// its retention window). Same user-facing meaning as never having
 			// data, and not a failure.
 			cov.Status = "no_data"
-		case st.Days == 0:
+		case !c.Snapshot && st.Days == 0:
 			cov.Status = "missing"
 		case !c.Snapshot && len(cov.RecentMissing) > 0:
 			cov.Status = "missing"
@@ -385,6 +405,50 @@ func (s *DatasourceService) Failures(ctx context.Context, dataset string) (model
 			out.Acknowledged = append(out.Acknowledged, f)
 		}
 	}
+	return out, nil
+}
+
+// SnapshotChanges lists which stocks entered or left the universe on the most
+// recent snapshot date. Only snapshot datasets have a universe to diff.
+func (s *DatasourceService) SnapshotChanges(ctx context.Context, dataset string) (model.SnapshotChanges, error) {
+	contract, err := s.Contract(ctx)
+	if err != nil {
+		return model.SnapshotChanges{}, err
+	}
+	snapshot := false
+	known := false
+	for _, c := range contract {
+		if c.Name == dataset {
+			known = true
+			snapshot = c.Snapshot
+			break
+		}
+	}
+	if !known {
+		return model.SnapshotChanges{}, fmt.Errorf("%w: %s", ErrUnknownDataset, dataset)
+	}
+	if !snapshot {
+		return model.SnapshotChanges{}, fmt.Errorf("%w: %s", ErrNotSnapshot, dataset)
+	}
+	date, err := s.runs.LatestSnapshotDate(ctx, dataset)
+	if err != nil {
+		return model.SnapshotChanges{}, err
+	}
+	out := model.SnapshotChanges{
+		Dataset: dataset,
+		Date:    date,
+		Added:   []model.UniverseChange{},
+		Retired: []model.UniverseChange{},
+	}
+	if date == "" {
+		return out, nil
+	}
+	added, retired, err := s.runs.SnapshotUniverseChanges(ctx, date)
+	if err != nil {
+		return model.SnapshotChanges{}, err
+	}
+	out.Added = added
+	out.Retired = retired
 	return out, nil
 }
 

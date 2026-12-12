@@ -9,7 +9,7 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-77 | 快照数据集按日台账与退市识别 | 数据源/后端/前端 | 中 | — |
+| T-78 | 区间回填按日补台账 | 数据源/后端 | 中 | — |
 
 ## 数据源服务架构约定（长期遵守）
 
@@ -25,11 +25,11 @@
 
 ## 任务简报
 
-**T-77 快照数据集按日台账与退市识别**
-- **目标**：让快照数据集（`securities`）能回答「某日有多少票、当天新增/退市了哪些」，并把快照从「按日缺口」判定里彻底剥离。现状：`securities` 只做 `ON CONFLICT(code) DO UPDATE`，退市票永不消失且无标记；快照台账用哨兵日 `1970-01-01` 覆盖写，没有按日历史；健康页仍用「快照/不按日/待采集」这类日频话术展示。本任务会改 `datasource.securities` 表结构与 `coverage` 的快照语义，需同步 SPEC/DATASETS。
-- **范围边界**：允许修改 `services/datasource/app/{schema.sql,ingestion.py,catalog.py}`（仅快照写入与台账）、`internal/{model/model.go,repository/datasource.go,service/datasource.go,handler/datasource.go}`、`frontend/src/{pages/*,components/*,api/*,lib/datasets.ts}`、`docs/{SPEC.md,DATASETS.md}`；禁止修改采集选源/回退与日频数据集（daily_bars/limit_pool/free_float/suspension）语义。
-- **关键约束**：`securities` 增加 `first_seen_at`、`last_seen_at`、`retired_at`；全量快照通过现有校验（行数下限、无骤降）后：命中票更新 `last_seen_at`、清空 `retired_at`（重新出现即恢复），未命中且原本活跃的票写 `retired_at`（保留行，不物理删除），新增票写 `first_seen_at`；校验不通过时不打退市标记。快照改为写按日台账（`date`=采集日，`rows`=当日活跃票数；失败写 `failed`），删除/迁移哨兵行 `1970-01-01`，使快照也能走 T-76 的失败确认。`coverage` 对快照不再计算天数/缺口，改为返回 `snapshot_date`、`snapshot_rows`、`snapshot_added`、`snapshot_retired`、`last_snapshot_at`，`status` 只区分正常/需更新/失败/采集中；`daily_bars` 覆盖率分母与选股 universe 一律改用活跃票（`retired_at IS NULL`）。前端：健康行快照态显示「最近快照 日期 时间 · N 只（+A / -R）」，去掉近 7 日色块与「待采集」；详情页给快照卡与当日新增/退市列表（代码/名称），补齐历史仍禁用；`securities` `schema_version` 升版并记录。
-- **验收标准**：采集一次快照后台账当日 `rows` 等于活跃票数，健康页显示快照日期、票数与新增/退市数，状态为正常；人为从上游响应中移除 N 只后重采，这 N 只 `retired_at` 有值、活跃数下降且详情页列出；再次出现时 `retired_at` 清空；每日台账与活跃数一致；快照失败写 `failed` 日行并可确认；`daily_bars` 覆盖率分母改为活跃票；不再产生哨兵日台账。
+**T-78 区间回填按日补台账**
+- **目标**：区间回填成功后按日写 `datasource.dataset_days`，让覆盖度与健康页反映已回填的日期。现状：`daily_bars` 表已有 31,073 行（2026-09~12 的回填数据），但 `dataset_days` 没有 daily_bars 行，健康页一直显示「缺失 0/7」——因为区间请求（`start`/`end`）不带单日 `date`，`_dataset_day_date` 返回空，常规逐日台账不会写。
+- **范围边界**：允许修改 `services/datasource/app/ingestion.py`（仅区间成功后的台账写入）、`docs/SPEC.md`（台账写入规则）；必要时 `internal/repository/datasource.go` 只读查询修正。禁止修改采集选源、回填单元规划、调度齐全判定与字段语义。
+- **关键约束**：成功写入区间数据后，按 `[start,end]` 重新统计该数据集已存储的每日行数并 upsert `success` 台账（`rows`=当日实际存储行数，覆盖多批次的累计值）；无行的日期不写，仍按缺失处理；失败单元不写台账（不把未采到的日期标成失败）；重复执行幂等；不改变 `success > no_data > failed` 的既有优先级；不引入第二套「齐全」判定。
+- **验收标准**：对一个短区间跑一次代码批回填后，`dataset_days` 出现对应日期的 `success` 行且 `rows` 等于当日实际行数；再跑另一批覆盖同日期后 `rows` 增加为累计值；健康页/详情页显示该数据集最新日期与覆盖天数，不再恒为「缺失 0/7」；重复执行同区间行数不变。
 - **完成后**：停止等待验收。
 
 ## 想法池（未排期）

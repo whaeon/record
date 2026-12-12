@@ -245,9 +245,14 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - board TEXT NOT NULL　—— `main` / `gem` / `star` / `bse`，CHECK 约束
 - list_date TEXT　—— 上市日期（YYYY-MM-DD），可空
 - is_st BOOLEAN NOT NULL DEFAULT FALSE
+- first_seen_date TEXT　—— 首次进入股票池的快照日期（YYYY-MM-DD），不再变（T-77）
+- last_seen_date TEXT　—— 最近一次出现在快照中的日期（T-77）
+- retired_date TEXT　—— 退市/移出股票池的日期；通过校验的快照中未出现且此前活跃时写入，再次出现时清空（T-77）
 - schema_version INTEGER NOT NULL
 - fetched_at TEXT NOT NULL
 - 索引：idx_securities_board (board)
+- 活跃口径：`retired_date IS NULL`。搜索、选股、回填规划与覆盖率分母只用活跃票；退市票保留在表中供历史查询。
+- 快照语义：每次采集是全量快照，不做逐票删除；新增/退市通过快照差集识别，且只在快照通过校验后执行，避免上游异常导致误退市。
 
 #### daily_bars（全市场日线）
 - date TEXT NOT NULL　—— 交易日（YYYY-MM-DD）
@@ -318,7 +323,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 #### dataset_days（每日覆盖台账）
 - dataset TEXT NOT NULL
-- date TEXT NOT NULL　—— 日期：按日数据集为交易日，`free_float` 变更点区间补齐按自然日；快照类数据集使用哨兵日期 `1970-01-01`
+- date TEXT NOT NULL　—— 日期：按日数据集为交易日，`free_float` 变更点区间补齐按自然日；快照类数据集为采集日（T-77，不再使用哨兵日期）
 - status TEXT NOT NULL　—— `success` / `failed` / `no_data`，CHECK 约束
 - rows INTEGER NOT NULL DEFAULT 0　—— 该数据集该日实际存储行数；成功空结果写 `0`
 - last_error_code TEXT
@@ -333,6 +338,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 语义：区分「采过且为空」「上游确无数据」「从未采集」「有未确认失败」「失败已确认」五种情形，是覆盖度与缺口的权威来源。
 - 变更（T-72）：新增 `no_data` 状态；`no_data` 日视为已覆盖（不计入 `recent_missing`）；`free_float` 区间补齐按区间内每个自然日（截至今天）写一条 `success`，`rows` 为该日生效的变更点数。
 - 变更（T-76）：新增 `acknowledged_at` / `ack_note`；未确认失败超过 30 个交易日仍未成功即视为历史（仍保留、仍列出，但不再计入需关注）。
+- 变更（T-77）：快照数据集改为按采集日写台账（`rows`=当日活跃票数，失败写 `failed`），不再写哨兵日；快照的「齐全/缺口」不按日判定。
 
 ### Provider 端口与能力矩阵［已实现］
 数据源适配统一走 Provider 端口（`services/datasource/app/provider`）。新增/替换源只加一个 adapter 并在注册表注册，不改服务编排与对外契约。
@@ -452,7 +458,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - `SCHEDULE_DATASETS`（缺省空 = 完全按数据源服务契约的 `default_scheduled`）：显式覆盖采集集合，只能收窄/指定；被排除但契约标记应自动采集的数据集会在启动日志与 `/api/schedule/config` 的 `excluded_datasets` 中可见，未知名称记入 `unknown_override`；`securities` 为快照（无 date），其余带当日 date
 - 数据集契约：采集集合与齐全判据唯一来源为数据源服务 `GET /contract`（见「数据源服务」），主应用不得再内置数据集清单或按名称硬编码齐全阈值；契约不可用时本轮记 `skipped`，不写指标、不误判齐全
 - 执行流程：每轮只采集「当日未齐」的数据集（依赖 T-58 增量，已齐不重复抓）→ 重新判定各数据集是否齐全 → 全部齐全才调选股引擎写 `source='auto'` 指标；数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
-- 齐全判据：按契约逐数据集计算，`rows >= min_rows`，若声明 `coverage_of` 还要求覆盖被引用数据集行数的 `coverage_ratio`；`empty_ok=true` 的数据集（如 `suspension`）必须有当日成功采集记录，空结果才合法，「从未采集」不算齐全
+- 齐全判据：按契约逐数据集计算，`rows >= min_rows`，若声明 `coverage_of` 还要求覆盖被引用数据集行数的 `coverage_ratio`；被引用数据集为快照（`securities`）时按活跃票数（`retired_date IS NULL`）计算；`empty_ok=true` 的数据集（如 `suspension`）必须有当日成功采集记录，空结果才合法，「从未采集」不算齐全
 - 当前契约值：`securities` min_rows=500（快照）；`daily_bars` min_rows=500 且覆盖 `securities` 的 0.9；`limit_pool` min_rows=1；`free_float` min_rows=500；`suspension` min_rows=0 且 `empty_ok=true`
 - 状态：会话 `pending`（等待下一轮）/ `running` / `success`（全部齐全且选股成功）/ `needs_attention`（截止仍不齐或选股失败，需人工关注，不阻塞其它流程）；单轮 run 仍为 success / failed / skipped / running
 - 互斥与幂等：单进程内互斥，自动/手动/重试不并发；会话按 date 持久化，重启后读回状态，不重复全量重跑；手动与重试强制全量采集，不受「已齐跳过」限制，但仍受互斥保护
@@ -513,7 +519,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /api/datasource/runs　［已实现］　读 `datasource.fetch_runs`，查询参数 `dataset` / `status` / `from` / `to`（均可选，`from`/`to` 为 `YYYY-MM-DD` 含端点）/ `limit`（默认 50，上限 500）；返回运行记录数组，按 id 倒序（含 `attempts`、`raw_payload`）；`from`/`to` 非法返回 400 `invalid_params`
 - GET  /api/datasource/runs/{id}　［已实现］　读单条运行记录；非法 id 400，不存在 404
 - GET  /api/datasource/data/{dataset}　［已实现］　代理服务 `/datasets/{name}` 只读浏览，透传 `date/start/end/code/codes/board/status/limit/offset`；返回 `{dataset, rows, total, limit, offset}`；上游错误码与状态原样透传（未知数据集 404、参数非法 400）
-- GET  /api/datasource/coverage　［已实现］　读 `datasource.dataset_days` 返回每数据集覆盖摘要，查询参数 `days`（近 N 个交易日，默认 7，范围 1–30）。返回 `{datasets:[{dataset, snapshot, status, latest_date, earliest_date, days, no_data_days, recent_missing, last_success_at, last_attempt_at, last_error_code, last_error_date, unresolved_failed, acknowledged_failed, expired_failed}]}`；`status` 为 `ok` / `missing` / `failed` / `no_data`；`days` 只计有数据的成功日，`no_data_days` 计上游确无数据日（两者都不计入 `recent_missing`）；近 N 天缺口由后端按内置交易日历计算；快照数据集不参与缺口判断；服务不可达 503 `datasource_unavailable`。T-76：`failed` 仅由「未确认且在 30 个交易日关注窗口内」的失败触发（`unresolved_failed - expired_failed > 0`）；`last_error_code` / `last_error_date` 取窗口内未确认失败中最近一条，不再取任意状态的最近尝试；`acknowledged_failed` 为已人工确认的失败日数
+- GET  /api/datasource/coverage　［已实现］　读 `datasource.dataset_days` 返回每数据集覆盖摘要，查询参数 `days`（近 N 个交易日，默认 7，范围 1–30）。返回 `{datasets:[{dataset, snapshot, status, latest_date, earliest_date, days, no_data_days, recent_missing, last_success_at, last_attempt_at, last_error_code, last_error_date, unresolved_failed, acknowledged_failed, expired_failed, snapshot_date, snapshot_rows, snapshot_added, snapshot_retired}]}`；`status` 为 `ok` / `missing` / `failed` / `no_data`；`days` 只计有数据的成功日，`no_data_days` 计上游确无数据日（两者都不计入 `recent_missing`）；近 N 天缺口由后端按内置交易日历计算；服务不可达 503 `datasource_unavailable`。T-76：`failed` 仅由「未确认且在 30 个交易日关注窗口内」的失败触发（`unresolved_failed - expired_failed > 0`）；`last_error_code` / `last_error_date` 取窗口内未确认失败中最近一条，不再取任意状态的最近尝试；`acknowledged_failed` 为已人工确认的失败日数。T-77：快照数据集（`snapshot=true`）不参与按日缺口判断，`recent_missing` 恒空，状态只按快照新鲜度判定——无成功快照或最近快照早于最近交易日为 `missing`，有窗口内未确认失败为 `failed`，否则 `ok`；`snapshot_date` / `snapshot_rows` 为最近一次成功快照的日期与活跃票数，`snapshot_added` / `snapshot_retired` 为该次快照的新增与退市票数
+- GET  /api/datasource/coverage/{dataset}/snapshot　［已实现］　返回快照数据集最近一次快照的新增/退市明细：`{dataset, date, added:[{code,name}], retired:[{code,name}]}`；非快照数据集或未知数据集 400 `invalid_params`，从未成功快照时 `date` 为空、两个数组为空，服务不可达 503
 - GET  /api/datasource/coverage/{dataset}/failures　［已实现］　返回该数据集全部失败日，按确认状态分组：`{dataset, cutoff, unresolved:[{date, error_code, last_attempt_at, acknowledged_at, ack_note, expired}], acknowledged:[...]}`；`cutoff` 为关注窗口起点，`date < cutoff` 的未确认失败 `expired=true`（视为历史）；未知数据集 400 `invalid_params`，服务不可达 503
 - POST /api/datasource/coverage/{dataset}/ack　［已实现］　body `{date?, note?}`；带 `date` 时确认该日失败，省略 `date` 时确认该数据集当前全部未解决失败；重复确认幂等。返回更新后的该数据集覆盖摘要（同 coverage 数组元素结构）；未知数据集/非法日期 400 `invalid_params`，该日不是失败台账 404 `not_found`，服务不可达 503
 - DELETE /api/datasource/coverage/{dataset}/ack/{date}　［已实现］　撤销该日的确认（`acknowledged_at`/`ack_note` 置空），返回更新后的覆盖摘要；该日不是失败台账 404 `not_found`，未知数据集/非法日期 400 `invalid_params`
