@@ -193,6 +193,26 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - content TEXT NOT NULL DEFAULT ''
 - updated_at TEXT NOT NULL（ISO8601）
 
+### backfill_jobs（后台回填作业）［已实现］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+- dataset TEXT NOT NULL　—— 规范数据集名
+- status TEXT NOT NULL DEFAULT 'pending'　—— pending / running / success / partial / failed / cancelled
+- from_date TEXT NOT NULL（YYYY-MM-DD，区间起始日）
+- to_date TEXT NOT NULL（YYYY-MM-DD，区间结束日）
+- params TEXT NOT NULL DEFAULT '{}'　—— 数据集附加参数 JSON（不含 `date`，每个单元自动补 `date`）
+- total_units INTEGER NOT NULL DEFAULT 0　—— 区间内交易日单元总数（按自然日展开）
+- done_units INTEGER NOT NULL DEFAULT 0　—— 已尝试单元数
+- failed_units INTEGER NOT NULL DEFAULT 0　—— 失败单元数
+- rows_written BIGINT NOT NULL DEFAULT 0　—— 累计写入行数
+- current_unit TEXT NOT NULL DEFAULT ''　—— 当前处理单元（结束为空）
+- error TEXT NOT NULL DEFAULT ''　—— 最近一次失败摘要（截断）
+- created_at / started_at / finished_at / updated_at TEXT（ISO8601）
+- 索引：idx_backfill_jobs_status (status, id DESC)
+- 规则：作业表放用户 schema，不写 `datasource` schema；同一时刻只允许一个 pending/running 作业；每完成一个单元持久化进度；单 worker 串行执行，与自动采集共享进程内互斥，绝不并发压上游；取消在单元边界生效，已写数据保留；重启时把遗留 running 作业复位为 pending 并续跑（按主键幂等，不产生重复行）；数据源不可达时作业置 failed，不卡 running
+- 变更（T-70）：替代原同步阻塞的 `POST /api/datasource/backfill` 逐日回填
+
+### review_notes（复盘记录）［已确认］
+
 ### 派生指标（不存库，后端实时计算）
 - 摸板总数 touch_count = limit_up_count + failed_limit_count（不存库）
 - seal_rate = touch_count > 0 ? limit_up_count / touch_count : 0
@@ -483,7 +503,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /api/datasource/data/{dataset}　［已实现］　代理服务 `/datasets/{name}` 只读浏览，透传 `date/start/end/code/codes/board/status/limit/offset`；返回 `{dataset, rows, total, limit, offset}`；上游错误码与状态原样透传（未知数据集 404、参数非法 400）
 - GET  /api/datasource/coverage　［已实现］　读 `datasource.dataset_days` 返回每数据集覆盖摘要，查询参数 `days`（近 N 个交易日，默认 7，范围 1–30）。返回 `{datasets:[{dataset, snapshot, status, latest_date, earliest_date, days, recent_missing, last_success_at, last_attempt_at, last_error_code}]}`；`status` 为 `ok` / `missing` / `failed` / `no_data`；近 N 天缺口由后端按内置交易日历计算；快照数据集不参与缺口判断；服务不可达 503 `datasource_unavailable`
 - POST /api/datasource/test　［已实现］　body `{dataset, params}`，转发服务 `/datasets/{name}/fetch`，返回 `{dataset, ok, status, elapsed_ms, sample, count, schema_version, attempts, error, error_code, raw}`；上游非 200 作为结构化失败返回（`ok:false`），非桥接错误
-- POST /api/datasource/backfill　［已实现］　body `{dataset, from, to, params?}`；按日串行回填 `[from, to]`（`YYYY-MM-DD`，最多 31 天），复用同一采集逻辑，逐日返回 `{date, ok, status, run_id, rows_written, elapsed_ms, error, error_code}`；区间非法/超限 400 `invalid_params`；不并发压上游、不新增旁路写
+- POST /api/datasource/backfill　［已实现］　body `{dataset, from, to, params?}`；创建后台回填作业并**立即**返回 202 与作业对象 `{id, dataset, status, from, to, params, total_units, done_units, failed_units, rows_written, current_unit, error, created_at, started_at, finished_at, updated_at}`；区间为 `YYYY-MM-DD`（自然日展开，最多 1095 天）；已有 pending/running 作业时返回 409 `backfill_in_progress`；区间非法 400 `invalid_params`；作业在后台单 worker 串行执行，逐日复用同一采集逻辑，每完成一天持久化进度，不与自动采集并发压上游
+- GET  /api/datasource/backfill　［已实现］　查询参数 `limit`（默认 20，上限 200）；返回最近作业数组，按 id 倒序
+- GET  /api/datasource/backfill/{id}　［已实现］　返回单个作业（轮询进度用）；非法 id 400，不存在 404
+- POST /api/datasource/backfill/{id}/cancel　［已实现］　请求取消 pending/running 作业；取消在单元边界生效，已写数据保留；返回更新后的作业；作业不存在或已终态 404
+- 作业终态：全部成功 `success`；部分失败 `partial`；全部失败或数据源不可达 `failed`；取消 `cancelled`。旧同步 `POST /api/datasource/backfill`（逐日阻塞返回）已删除
 - 代理层错误：服务不可达/非 200（非浏览透传）→ 503 `datasource_unavailable`
 
 #### 个股搜索与详情（Go，`/api/stocks/*`）［已实现］

@@ -38,6 +38,12 @@ func loadMarketLocation() *time.Location {
 // ErrSchedulerBusy is returned when another execution is already in progress.
 var ErrSchedulerBusy = fmt.Errorf("scheduler is busy")
 
+// ErrBackfillActive is returned when a backfill job is already pending/running.
+var ErrBackfillActive = fmt.Errorf("a backfill job is already in progress")
+
+// ErrInvalidBackfill wraps backfill request validation failures.
+var ErrInvalidBackfill = fmt.Errorf("invalid backfill request")
+
 // SchedulerService runs the post-close collection + selection pass on a timer
 // and records every execution. All writes go through the default user schema;
 // it never writes the datasource schema directly.
@@ -74,6 +80,12 @@ type SchedulerService struct {
 
 	busy int32
 	loop sync.Once
+
+	// Backfill jobs: one worker processes one job at a time and shares the
+	// scheduler busy flag so upstream is never pressed concurrently.
+	backfill     *repository.BackfillRepository
+	backfillOnce sync.Once
+	backfillWake chan struct{}
 }
 
 // NewSchedulerService builds the scheduler from environment configuration.
@@ -129,11 +141,18 @@ func NewSchedulerService(
 		deadline:         deadline,
 		retryInterval:    interval,
 		explicitDatasets: explicit,
+		backfill:         repository.NewBackfillRepository(database),
+		backfillWake:     make(chan struct{}, 1),
 	}
 }
 
 // Start begins the background tick loop (no-op if already started).
 func (s *SchedulerService) Start() {
+	// The backfill worker runs regardless of whether the auto schedule is
+	// enabled: manual backfills must still work on demand.
+	s.backfillOnce.Do(func() {
+		go s.backfillLoop()
+	})
 	s.loop.Do(func() {
 		if !s.enabled {
 			log.Printf("scheduler: disabled via SCHEDULE_ENABLED")
@@ -367,10 +386,10 @@ func (s *SchedulerService) maybeFire(now time.Time) {
 // retry. Auto rounds only collect datasets still missing for the day; manual and
 // retry force a full pass. retryOf links a retry to the run it repeats.
 func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, retryOf *int64) (*model.ScheduleRun, error) {
-	if !atomic.CompareAndSwapInt32(&s.busy, 0, 1) {
+	if !s.acquire() {
 		return nil, ErrSchedulerBusy
 	}
-	defer atomic.StoreInt32(&s.busy, 0)
+	defer s.release()
 
 	if _, err := time.Parse("2006-01-02", date); err != nil {
 		return nil, ErrInvalidDate
@@ -781,4 +800,227 @@ func (s *SchedulerService) withUserSchema(ctx context.Context, fn func(context.C
 		return err
 	}
 	return fn(appdb.ContextWithConn(ctx, conn))
+}
+
+// --- backfill job engine -------------------------------------------------
+
+// acquire/release guard the in-process "one upstream collection at a time"
+// invariant shared by the auto scheduler and the backfill worker.
+func (s *SchedulerService) acquire() bool { return atomic.CompareAndSwapInt32(&s.busy, 0, 1) }
+func (s *SchedulerService) release()      { atomic.StoreInt32(&s.busy, 0) }
+
+func (s *SchedulerService) wakeBackfill() {
+	select {
+	case s.backfillWake <- struct{}{}:
+	default:
+	}
+}
+
+// CreateBackfillJob validates the range, inserts a pending job and wakes the
+// worker. It returns immediately with the job row so the caller can poll.
+func (s *SchedulerService) CreateBackfillJob(ctx context.Context, dataset, from, to string, params map[string]any) (*model.BackfillJob, error) {
+	if dataset == "" || from == "" || to == "" {
+		return nil, fmt.Errorf("%w: dataset, from and to are required", ErrInvalidBackfill)
+	}
+	days, err := dateRange(from, to)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidBackfill, err)
+	}
+	if params == nil {
+		params = map[string]any{}
+	}
+	var job *model.BackfillJob
+	err = s.withUserSchema(ctx, func(ctx context.Context) error {
+		active, err := s.backfill.Active(ctx)
+		if err != nil {
+			return err
+		}
+		if active != nil {
+			return ErrBackfillActive
+		}
+		now := nowISO()
+		job = &model.BackfillJob{
+			Dataset:    dataset,
+			Status:     "pending",
+			From:       from,
+			To:         to,
+			Params:     params,
+			TotalUnits: len(days),
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		}
+		return s.backfill.Create(ctx, job)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.wakeBackfill()
+	return job, nil
+}
+
+// GetBackfillJob returns one job by id.
+func (s *SchedulerService) GetBackfillJob(ctx context.Context, id int64) (*model.BackfillJob, error) {
+	var job *model.BackfillJob
+	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+		j, jerr := s.backfill.Get(ctx, id)
+		job = j
+		return jerr
+	})
+	if err == sql.ErrNoRows {
+		return nil, ErrNotFound
+	}
+	return job, err
+}
+
+// ListBackfillJobs returns recent jobs, newest first.
+func (s *SchedulerService) ListBackfillJobs(ctx context.Context, limit int) ([]model.BackfillJob, error) {
+	var list []model.BackfillJob
+	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+		l, lerr := s.backfill.List(ctx, limit)
+		list = l
+		return lerr
+	})
+	return list, err
+}
+
+// CancelBackfillJob marks a pending/running job cancelled. An in-flight unit
+// finishes and is persisted; already-written data is kept.
+func (s *SchedulerService) CancelBackfillJob(ctx context.Context, id int64) (*model.BackfillJob, error) {
+	var job *model.BackfillJob
+	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+		ok, cerr := s.backfill.Cancel(ctx, id, nowISO())
+		if cerr != nil {
+			return cerr
+		}
+		if !ok {
+			return ErrNotFound
+		}
+		j, jerr := s.backfill.Get(ctx, id)
+		job = j
+		return jerr
+	})
+	return job, err
+}
+
+// backfillLoop is the single worker that runs queued jobs one at a time.
+func (s *SchedulerService) backfillLoop() {
+	// Resume jobs left running by a crash. Per-unit progress is retained and
+	// upserts are idempotent, so re-running a unit never duplicates rows.
+	if err := s.withUserSchema(context.Background(), func(ctx context.Context) error {
+		n, rerr := s.backfill.ResetStaleRunning(ctx, nowISO())
+		if rerr == nil && n > 0 {
+			log.Printf("backfill: resumed %d interrupted job(s)", n)
+		}
+		return rerr
+	}); err != nil {
+		log.Printf("backfill: reset stale jobs: %v", err)
+	}
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.backfillWake:
+		case <-ticker.C:
+		}
+		s.runNextBackfill()
+	}
+}
+
+func (s *SchedulerService) runNextBackfill() {
+	err := s.withUserSchema(context.Background(), func(ctx context.Context) error {
+		job, aerr := s.backfill.Active(ctx)
+		if aerr != nil || job == nil {
+			return aerr
+		}
+		return s.executeBackfill(ctx, job)
+	})
+	if err != nil {
+		log.Printf("backfill: %v", err)
+	}
+}
+
+// executeBackfill runs the job's remaining day units, persisting progress after
+// each unit so a restart resumes from the next day.
+func (s *SchedulerService) executeBackfill(ctx context.Context, job *model.BackfillJob) error {
+	days, err := dateRange(job.From, job.To)
+	if err != nil {
+		return s.backfill.Finalize(ctx, job.ID, "failed", err.Error(), nowISO(), nowISO())
+	}
+	if job.Status == "pending" {
+		if err := s.backfill.MarkRunning(ctx, job.ID, nowISO(), nowISO()); err != nil {
+			return err
+		}
+		job.Status = "running"
+	}
+	for i := job.DoneUnits; i < len(days); i++ {
+		// Check cancellation at unit boundaries so already-written data is kept
+		// and no partial unit is left in limbo.
+		cur, gerr := s.backfill.Get(ctx, job.ID)
+		if gerr != nil {
+			return gerr
+		}
+		if cur.Status == "cancelled" {
+			return nil
+		}
+		if !s.acquireUpstream(ctx) {
+			return ctx.Err()
+		}
+		params := make(map[string]any, len(job.Params)+1)
+		for k, v := range job.Params {
+			params[k] = v
+		}
+		params["date"] = days[i]
+		res, ferr := s.ds.Fetch(ctx, job.Dataset, params)
+		s.release()
+
+		job.DoneUnits = i + 1
+		job.RowsWritten += int64(res.RowsWritten)
+		job.CurrentUnit = days[i]
+		if ferr != nil {
+			job.FailedUnits++
+			job.Error = truncateError(ferr.Error())
+			if errors.Is(ferr, ErrDatasourceUnavailable) {
+				// Upstream is down: fail fast instead of hammering every day.
+				_ = s.backfill.UpdateProgress(ctx, job.ID, job.CurrentUnit, job.DoneUnits,
+					job.FailedUnits, job.RowsWritten, job.Error, nowISO())
+				return s.backfill.Finalize(ctx, job.ID, "failed", job.Error, nowISO(), nowISO())
+			}
+		}
+		if perr := s.backfill.UpdateProgress(ctx, job.ID, job.CurrentUnit, job.DoneUnits,
+			job.FailedUnits, job.RowsWritten, job.Error, nowISO()); perr != nil {
+			return perr
+		}
+	}
+	status := "success"
+	if job.FailedUnits > 0 {
+		if job.FailedUnits >= job.TotalUnits {
+			status = "failed"
+		} else {
+			status = "partial"
+		}
+	}
+	return s.backfill.Finalize(ctx, job.ID, status, job.Error, nowISO(), nowISO())
+}
+
+// acquireUpstream blocks until the shared busy flag is free so the auto
+// scheduler and the backfill worker never press upstream concurrently.
+func (s *SchedulerService) acquireUpstream(ctx context.Context) bool {
+	for {
+		if s.acquire() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func truncateError(s string) string {
+	const max = 500
+	if len(s) > max {
+		return s[:max]
+	}
+	return s
 }

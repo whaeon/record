@@ -21,6 +21,9 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.GET("/datasource/data/:dataset", h.DatasourceData)
 	api.GET("/datasource/coverage", h.DatasourceCoverage)
 	api.POST("/datasource/backfill", h.DatasourceBackfill)
+	api.GET("/datasource/backfill", h.DatasourceBackfillJobs)
+	api.GET("/datasource/backfill/:id", h.DatasourceBackfillJob)
+	api.POST("/datasource/backfill/:id/cancel", h.DatasourceBackfillCancel)
 }
 
 func (h *Handler) DatasourceCapabilities(c *gin.Context) {
@@ -154,22 +157,70 @@ type datasourceBackfillRequest struct {
 	Params  map[string]any `json:"params"`
 }
 
+// DatasourceBackfill creates a background backfill job and returns it
+// immediately (202). Progress is polled via GET /datasource/backfill/{id}.
 func (h *Handler) DatasourceBackfill(c *gin.Context) {
 	var req datasourceBackfillRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
 		return
 	}
-	if req.Dataset == "" || req.From == "" || req.To == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "dataset, from and to are required", "code": "invalid_params"})
-		return
-	}
-	results, err := h.svc.Datasource().Backfill(c.Request.Context(), req.Dataset, req.From, req.To, req.Params)
+	job, err := h.svc.Scheduler().CreateBackfillJob(
+		c.Request.Context(), req.Dataset, req.From, req.To, req.Params,
+	)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		switch {
+		case errors.Is(err, service.ErrBackfillActive):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "backfill_in_progress"})
+		case errors.Is(err, service.ErrInvalidBackfill):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		default:
+			writeError(c, err)
+		}
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"dataset": req.Dataset, "from": req.From, "to": req.To, "results": results})
+	c.JSON(http.StatusAccepted, job)
+}
+
+// DatasourceBackfillJobs lists recent backfill jobs, newest first.
+func (h *Handler) DatasourceBackfillJobs(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	list, err := h.svc.Scheduler().ListBackfillJobs(c.Request.Context(), limit)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+// DatasourceBackfillJob returns one backfill job by id.
+func (h *Handler) DatasourceBackfillJob(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "invalid_params"})
+		return
+	}
+	job, err := h.svc.Scheduler().GetBackfillJob(c.Request.Context(), id)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, job)
+}
+
+// DatasourceBackfillCancel requests cancellation of a pending/running job.
+func (h *Handler) DatasourceBackfillCancel(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "invalid_params"})
+		return
+	}
+	job, err := h.svc.Scheduler().CancelBackfillJob(c.Request.Context(), id)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, job)
 }
 
 func writeDatasourceError(c *gin.Context, err error) {

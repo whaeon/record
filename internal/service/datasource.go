@@ -603,68 +603,12 @@ func (s *DatasourceService) BrowseData(ctx context.Context, dataset string, para
 	return raw, nil
 }
 
-// DayResult is the outcome of one calendar day in a backfill range.
-type DayResult struct {
-	Date        string `json:"date"`
-	OK          bool   `json:"ok"`
-	Status      int    `json:"status"`
-	RunID       any    `json:"run_id,omitempty"`
-	RowsWritten any    `json:"rows_written,omitempty"`
-	ElapsedMS   int64  `json:"elapsed_ms"`
-	Error       string `json:"error,omitempty"`
-	ErrorCode   string `json:"error_code,omitempty"`
-}
+// maxBackfillJobDays caps a single job so a typo cannot enqueue a multi-year
+// range. Backfill jobs run asynchronously and are cancellable, so this is a
+// safety net rather than a UX limit.
+const maxBackfillJobDays = 1095
 
-// maxBackfillDays caps a single range so a typo cannot hammer upstream.
-const maxBackfillDays = 31
-
-// Backfill replays collection day by day over [from, to], serially, reusing the
-// same fetch path as the single-shot test. Each day's result is reported so the
-// UI can show per-day status and retry only the failures.
-func (s *DatasourceService) Backfill(ctx context.Context, dataset, from, to string, params map[string]any) ([]DayResult, error) {
-	days, err := dateRange(from, to)
-	if err != nil {
-		return nil, err
-	}
-	results := make([]DayResult, 0, len(days))
-	for _, day := range days {
-		dayParams := map[string]any{}
-		for k, v := range params {
-			dayParams[k] = v
-		}
-		dayParams["date"] = day
-		body, err := json.Marshal(dayParams)
-		if err != nil {
-			return nil, err
-		}
-		start := time.Now()
-		raw, status, err := s.post(ctx, "/datasets/"+dataset+"/fetch", body)
-		elapsed := time.Since(start).Milliseconds()
-		res := DayResult{Date: day, Status: status, ElapsedMS: elapsed}
-		if err != nil {
-			res.Error = err.Error()
-			results = append(results, res)
-			continue
-		}
-		payload := map[string]any{}
-		_ = json.Unmarshal(raw, &payload)
-		res.OK = status == http.StatusOK
-		if res.OK {
-			res.RunID = payload["run_id"]
-			res.RowsWritten = payload["rows_written"]
-		} else {
-			if msg, ok := payload["error"].(string); ok {
-				res.Error = msg
-			}
-			if code, ok := payload["code"].(string); ok {
-				res.ErrorCode = code
-			}
-		}
-		results = append(results, res)
-	}
-	return results, nil
-}
-
+// dateRange expands [from, to] into inclusive ISO dates for a backfill job.
 func dateRange(from, to string) ([]string, error) {
 	start, err := time.Parse("2006-01-02", from)
 	if err != nil {
@@ -680,8 +624,8 @@ func dateRange(from, to string) ([]string, error) {
 	days := make([]string, 0)
 	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
 		days = append(days, d.Format("2006-01-02"))
-		if len(days) > maxBackfillDays {
-			return nil, fmt.Errorf("date range exceeds %d days", maxBackfillDays)
+		if len(days) > maxBackfillJobDays {
+			return nil, fmt.Errorf("date range exceeds %d days", maxBackfillJobDays)
 		}
 	}
 	return days, nil

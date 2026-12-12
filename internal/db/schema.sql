@@ -76,3 +76,25 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.review_notes (
 	content TEXT NOT NULL DEFAULT '',
 	updated_at TEXT NOT NULL
 );
+-- T-70: persistent, cancellable, resumable background backfill jobs. Jobs live
+-- in the user schema (never the shared datasource schema) and are executed one
+-- at a time by a single worker so upstream is never pressed concurrently.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.backfill_jobs (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	dataset TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'pending',
+	from_date TEXT NOT NULL,
+	to_date TEXT NOT NULL,
+	params TEXT NOT NULL DEFAULT '{}',
+	total_units INTEGER NOT NULL DEFAULT 0,
+	done_units INTEGER NOT NULL DEFAULT 0,
+	failed_units INTEGER NOT NULL DEFAULT 0,
+	rows_written BIGINT NOT NULL DEFAULT 0,
+	current_unit TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	started_at TEXT NOT NULL DEFAULT '',
+	finished_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_backfill_jobs_status ON __SCHEMA__.backfill_jobs (status, id DESC);

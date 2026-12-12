@@ -202,6 +202,29 @@ type ScheduleSession struct {
 	FinishedAt         string   `json:"finished_at"`
 }
 
+// BackfillJob is one persistent background backfill job. Units are the trading
+// days in [From, To]; DoneUnits counts attempted units, FailedUnits the failed
+// subset, and RowsWritten is the cumulative upserted row count. Status is
+// pending / running / success / partial / failed / cancelled.
+type BackfillJob struct {
+	ID          int64          `json:"id"`
+	Dataset     string         `json:"dataset"`
+	Status      string         `json:"status"`
+	From        string         `json:"from"`
+	To          string         `json:"to"`
+	Params      map[string]any `json:"params"`
+	TotalUnits  int            `json:"total_units"`
+	DoneUnits   int            `json:"done_units"`
+	FailedUnits int            `json:"failed_units"`
+	RowsWritten int64          `json:"rows_written"`
+	CurrentUnit string         `json:"current_unit"`
+	Error       string         `json:"error"`
+	CreatedAt   string         `json:"created_at"`
+	StartedAt   string         `json:"started_at"`
+	FinishedAt  string         `json:"finished_at"`
+	UpdatedAt   string         `json:"updated_at"`
+}
+
 type FetchRun struct {
 	ID          int64  `json:"id"`
 	Dataset     string `json:"dataset"`

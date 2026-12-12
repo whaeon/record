@@ -10,10 +10,12 @@ import {
   XCircle,
 } from "lucide-react"
 import {
-  backfill,
+  cancelBackfillJob,
+  createBackfillJob,
+  getBackfillJob,
   getDatasets,
   listRuns,
-  type DayResult,
+  type BackfillJob,
   type DatasetSummary,
   type FetchRun,
 } from "@/api/datasource"
@@ -285,66 +287,107 @@ function RunsExplorer({ datasets }: { datasets: DatasetSummary[] }) {
   )
 }
 
+const BACKFILL_STATUS_LABEL: Record<string, string> = {
+  pending: "排队中",
+  running: "运行中",
+  success: "成功",
+  partial: "部分成功",
+  failed: "失败",
+  cancelled: "已取消",
+}
+
+function backfillStatusTone(status: string): string {
+  switch (status) {
+    case "success":
+      return "text-emerald-500"
+    case "partial":
+      return "text-amber-500"
+    case "failed":
+      return "text-destructive"
+    case "cancelled":
+      return "text-muted-foreground"
+    default:
+      return "text-sky-500"
+  }
+}
+
 function BackfillPanel({ datasets }: { datasets: DatasetSummary[] }) {
-  const fetchable = useMemo(() => datasets.filter((d) => d.supported), [datasets])
+  const fetchable = useMemo(
+    () => datasets.filter((d) => d.supported && (d.fetch_params ?? []).includes("date")),
+    [datasets]
+  )
   const [dataset, setDataset] = useState("")
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
-  const [running, setRunning] = useState(false)
-  const [results, setResults] = useState<DayResult[] | null>(null)
+  const [job, setJob] = useState<BackfillJob | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
 
   useEffect(() => {
-    if (!dataset && fetchable.length > 0) {
-      setDataset(fetchable[0].name)
-    }
+    if (!dataset && fetchable.length > 0) setDataset(fetchable[0].name)
   }, [fetchable, dataset])
 
   const active = fetchable.find((d) => d.name === dataset)
-  const supportsDate = useMemo(
-    () => (active?.fetch_params ?? []).includes("date"),
-    [active]
-  )
+  const running = job?.status === "pending" || job?.status === "running"
+  const pct =
+    job && job.total_units > 0
+      ? Math.min(100, Math.round((job.done_units / job.total_units) * 100))
+      : 0
 
-  const run = useCallback(
-    async (onlyDate?: string) => {
-      if (!active || !from || !to) {
-        toast.error("请选择数据集与区间")
-        return
-      }
-      setRunning(true)
-      if (!onlyDate) setResults(null)
+  // Poll the active job until it reaches a terminal state.
+  useEffect(() => {
+    if (!job || (job.status !== "pending" && job.status !== "running")) return
+    let stopped = false
+    const timer = window.setInterval(async () => {
       try {
-        const res = await backfill(
-          active.name,
-          onlyDate ?? from,
-          onlyDate ?? to,
-          {}
-        )
-        setResults((prev) => {
-          if (onlyDate && prev) {
-            const byDate = new Map(prev.map((r) => [r.date, r]))
-            for (const r of res.results) byDate.set(r.date, r)
-            return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
-          }
-          return res.results
-        })
-        const failed = res.results.filter((r) => !r.ok).length
-        if (failed > 0) toast.warning(`${res.results.length} 天中 ${failed} 天失败`)
-        else toast.success(`${res.results.length} 天全部成功`)
+        const next = await getBackfillJob(job.id)
+        if (!stopped) setJob(next)
       } catch (err) {
-        toastApiError(err, "区间回填失败")
-      } finally {
-        setRunning(false)
+        if (!stopped) toastApiError(err, "查询回填进度失败")
       }
-    },
-    [active, from, to]
-  )
+    }, 2000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [job])
+
+  const start = useCallback(async () => {
+    if (!active || !from || !to) {
+      toast.error("请选择数据集与区间")
+      return
+    }
+    setCreating(true)
+    try {
+      const created = await createBackfillJob(active.name, from, to)
+      setJob(created)
+      toast.success(`回填作业 #${created.id} 已创建`)
+    } catch (err) {
+      toastApiError(err, "创建回填作业失败")
+    } finally {
+      setCreating(false)
+    }
+  }, [active, from, to])
+
+  const cancel = useCallback(async () => {
+    if (!job) return
+    setCancelling(true)
+    try {
+      const next = await cancelBackfillJob(job.id)
+      setJob(next)
+      toast.success("已请求取消")
+    } catch (err) {
+      toastApiError(err, "取消失败")
+    } finally {
+      setCancelling(false)
+    }
+  }, [job])
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>区间回填</CardTitle>
-        <CardDescription>按日期逐日串行采集，展示每天结果，失败可单独重试</CardDescription>
+        <CardDescription>后台按日串行补齐历史，进度可轮询、可取消，已写数据保留</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-end gap-3">
@@ -370,59 +413,57 @@ function BackfillPanel({ datasets }: { datasets: DatasetSummary[] }) {
             <label className="text-xs font-medium text-muted-foreground">结束日</label>
             <DatePicker value={to} onChange={setTo} mode="entry" compact />
           </div>
-          <Button type="button" onClick={() => void run()} disabled={!active || running || !supportsDate}>
-            {running ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+          <Button
+            type="button"
+            onClick={() => void start()}
+            disabled={!active || creating || running}
+          >
+            {creating ? <Loader2 className="animate-spin" /> : <RotateCcw />}
             开始回填
           </Button>
+          {running ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void cancel()}
+              disabled={cancelling}
+            >
+              {cancelling ? <Loader2 className="animate-spin" /> : <XCircle />}
+              取消
+            </Button>
+          ) : null}
         </div>
-        {active && !supportsDate ? (
-          <p className="text-xs text-amber-500">该数据集不支持按日期回填（无 date 参数）</p>
+        {fetchable.length === 0 ? (
+          <p className="text-xs text-amber-500">没有支持按日期回填的数据集</p>
         ) : null}
 
-        {results && results.length > 0 ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>日期</TableHead>
-                <TableHead>状态</TableHead>
-                <TableHead>行数</TableHead>
-                <TableHead>耗时</TableHead>
-                <TableHead>错误</TableHead>
-                <TableHead>操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {results.map((r) => (
-                <TableRow key={r.date}>
-                  <TableCell className="font-medium">{r.date}</TableCell>
-                  <TableCell>
-                    <span className={`inline-flex items-center gap-1.5 ${r.ok ? "text-emerald-500" : "text-destructive"}`}>
-                      {r.ok ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}
-                      {r.ok ? "成功" : "失败"}
-                    </span>
-                  </TableCell>
-                  <TableCell className="tabular-nums">{r.rows_written ?? "—"}</TableCell>
-                  <TableCell className="tabular-nums text-muted-foreground">{r.elapsed_ms} ms</TableCell>
-                  <TableCell className="text-xs text-destructive">
-                    {r.ok ? "—" : `${r.error_code ?? ""} ${r.error ?? ""}`.trim()}
-                  </TableCell>
-                  <TableCell>
-                    {!r.ok ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        disabled={running}
-                        onClick={() => void run(r.date)}
-                      >
-                        重试
-                      </Button>
-                    ) : null}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+        {job ? (
+          <div className="space-y-2 rounded-lg border border-border p-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+              <span className="font-medium tabular-nums">作业 #{job.id}</span>
+              <span className={`font-medium ${backfillStatusTone(job.status)}`}>
+                {BACKFILL_STATUS_LABEL[job.status] ?? job.status}
+              </span>
+              <span className="text-muted-foreground">
+                {datasetLabel(job.dataset)} · {job.from} ~ {job.to}
+              </span>
+              <span className="text-muted-foreground tabular-nums">
+                {job.done_units}/{job.total_units} 天 · 写入 {job.rows_written} 行
+              </span>
+              {job.current_unit ? (
+                <span className="text-muted-foreground">当前 {job.current_unit}</span>
+              ) : null}
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-primary transition-all"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            {job.error ? (
+              <p className="text-xs text-destructive">{job.error}</p>
+            ) : null}
+          </div>
         ) : null}
       </CardContent>
     </Card>

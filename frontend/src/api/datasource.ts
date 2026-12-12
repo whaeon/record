@@ -147,36 +147,52 @@ export async function browseData(dataset: string, params: BrowseParams = {}): Pr
   return parseJson<BrowseResult>(res)
 }
 
-export type DayResult = {
-  date: string
-  ok: boolean
-  status: number
-  run_id?: number
-  rows_written?: number
-  elapsed_ms: number
-  error?: string
-  error_code?: string
-}
-
-export type BackfillResult = {
+export type BackfillJob = {
+  id: number
   dataset: string
+  status: "pending" | "running" | "success" | "partial" | "failed" | "cancelled"
   from: string
   to: string
-  results: DayResult[]
+  params: Record<string, unknown>
+  total_units: number
+  done_units: number
+  failed_units: number
+  rows_written: number
+  current_unit: string
+  error: string
+  created_at: string
+  started_at: string
+  finished_at: string
+  updated_at: string
 }
 
-export async function backfill(
+export async function createBackfillJob(
   dataset: string,
   from: string,
   to: string,
   params: Record<string, unknown> = {}
-): Promise<BackfillResult> {
+): Promise<BackfillJob> {
   const res = await apiFetch("/api/datasource/backfill", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ dataset, from, to, params }),
   })
-  return parseJson<BackfillResult>(res)
+  return parseJson<BackfillJob>(res)
+}
+
+export async function listBackfillJobs(limit = 20): Promise<BackfillJob[]> {
+  const res = await apiFetch(`/api/datasource/backfill?limit=${limit}`)
+  return parseJson<BackfillJob[]>(res)
+}
+
+export async function getBackfillJob(id: number): Promise<BackfillJob> {
+  const res = await apiFetch(`/api/datasource/backfill/${id}`)
+  return parseJson<BackfillJob>(res)
+}
+
+export async function cancelBackfillJob(id: number): Promise<BackfillJob> {
+  const res = await apiFetch(`/api/datasource/backfill/${id}/cancel`, { method: "POST" })
+  return parseJson<BackfillJob>(res)
 }
 
 export async function testConnection(
