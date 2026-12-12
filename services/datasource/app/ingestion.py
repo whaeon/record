@@ -219,6 +219,40 @@ def _upsert_dataset_days(
             )
 
 
+def _record_dated_range(
+    settings: Settings, dataset: str, start: str, end: str
+) -> None:
+    """Write one success ledger row per day covered by a successful range fetch.
+
+    Backfill units pass ``start``/``end`` (plus a code batch) instead of a single
+    ``date``, so the regular per-day recorder is skipped. The stored row count is
+    recomputed from the canonical table for every day in range, which makes
+    repeated batches covering the same days accumulate to the real total. Days
+    with no stored rows stay absent (still "missing"), and failures never call
+    this, so an uncollected day is not marked failed.
+    """
+    spec = READ_SPECS.get(dataset)
+    if spec is None or spec.date_col is None:
+        return
+    table = sql.Identifier(settings.datasource_schema, spec.table)
+    date_col = sql.Identifier(spec.date_col)
+    with connect(settings) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL(
+                    "SELECT {date_col}, count(*) FROM {table} "
+                    "WHERE {date_col} >= %s AND {date_col} <= %s GROUP BY {date_col}"
+                ).format(date_col=date_col, table=table),
+                (start, end),
+            )
+            days = [(str(d), int(n)) for d, n in cur.fetchall()]
+    if not days:
+        return
+    _upsert_dataset_days(
+        settings, [(dataset, day, "success", rows, None) for day, rows in days]
+    )
+
+
 def _record_dataset_day(
     settings: Settings,
     dataset: str,
@@ -738,6 +772,17 @@ def run_fetch(
             # Track the active universe and detect retirements for this day.
             _update_security_universe(
                 settings, result.rows, day_date or datetime.now().date().isoformat()
+            )
+        # A range fetch (backfill batch) carries no single date, so attribute
+        # the stored rows to every day it covers.
+        if (
+            dataset != "free_float"
+            and not params.get("date")
+            and params.get("start")
+            and params.get("end")
+        ):
+            _record_dated_range(
+                settings, dataset, str(params["start"]), str(params["end"])
             )
         if bounded_ff_range:
             # Attribute the change-point window to every day it covers so the

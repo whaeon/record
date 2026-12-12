@@ -339,6 +339,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 变更（T-72）：新增 `no_data` 状态；`no_data` 日视为已覆盖（不计入 `recent_missing`）；`free_float` 区间补齐按区间内每个自然日（截至今天）写一条 `success`，`rows` 为该日生效的变更点数。
 - 变更（T-76）：新增 `acknowledged_at` / `ack_note`；未确认失败超过 30 个交易日仍未成功即视为历史（仍保留、仍列出，但不再计入需关注）。
 - 变更（T-77）：快照数据集改为按采集日写台账（`rows`=当日活跃票数，失败写 `failed`），不再写哨兵日；快照的「齐全/缺口」不按日判定。
+- 变更（T-78）：区间采集（`start`/`end`，如 `daily_bars` 回填按代码批）成功后，按区间内每个「已有存储行」的日期 upsert `success`，`rows` 取该日实际存储行数（多批累计）；无行日期不写、失败单元不写。
 
 ### Provider 端口与能力矩阵［已实现］
 数据源适配统一走 Provider 端口（`services/datasource/app/provider`）。新增/替换源只加一个 adapter 并在注册表注册，不改服务编排与对外契约。
