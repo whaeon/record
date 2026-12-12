@@ -24,6 +24,7 @@ import { listStrategies, type Strategy } from "@/api/strategies"
 import { DatePicker } from "@/components/date-picker"
 import { EmptyState } from "@/components/empty-state"
 import { MetricsEntryDialog } from "@/components/metrics-entry-dialog"
+import { PageHeader } from "@/components/page-header"
 import { ChartSkeleton } from "@/components/skeletons"
 import { SourceBadge, SourceHint } from "@/components/source-badge"
 import { StrategyManageDialog } from "@/components/strategy-manage-dialog"
@@ -525,6 +526,12 @@ export default function MetricsChart() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <PageHeader
+        icon={LineChartIcon}
+        title="策略回顾"
+        description="大盘全景、策略指标走势与选股结果放在同一工作台；切换日期、勾选策略即可对比。"
+        className="shrink-0"
+      />
       <div className="shrink-0">
         <MarketOverviewPanel />
       </div>

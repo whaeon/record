@@ -38,6 +38,7 @@ import {
   type HealthState,
 } from "@/components/dataset-health"
 import { EmptyState } from "@/components/empty-state"
+import { PageHeader } from "@/components/page-header"
 import { ListSkeleton } from "@/components/skeletons"
 import { Button } from "@/components/ui/button"
 import {
@@ -632,10 +633,7 @@ export default function DatasourcePage() {
   if (loadError && coverage.length === 0) {
     return (
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-        <div className="flex items-center gap-2">
-          <Database className="size-5" />
-          <h1 className="text-lg font-semibold">数据健康</h1>
-        </div>
+        <PageHeader icon={Database} title="数据健康" description="数据集覆盖、采集状态与下一步操作。" />
         <EmptyState
           icon={AlertTriangle}
           title="数据源暂不可用"
@@ -653,36 +651,39 @@ export default function DatasourcePage() {
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Database className="size-5" />
-          <h1 className="text-lg font-semibold">数据健康</h1>
-        </div>
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          {lastLoadedAt ? <span>更新于 {lastLoadedAt}</span> : null}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void load()}
-            disabled={loading}
-          >
-            <RefreshCw className={loading ? "animate-spin" : ""} />
-            刷新
-          </Button>
-        </div>
-      </div>
-
-      <div className="space-y-1">
-        <p className="text-sm text-muted-foreground">
-          每个数据集一行：最近成功到哪、近 {COVERAGE_DAYS} 个交易日缺哪几天、下一步该点什么。
-          状态全部来自后端覆盖台账。
-        </p>
-        <p className="text-xs text-muted-foreground">
-          覆盖统计截至最近交易日 {noteDateLabel(target)}
-          {target !== today ? "（今天休市）" : ""}。
-        </p>
-      </div>
+      <PageHeader
+        icon={Database}
+        title="数据健康"
+        description={
+          <>
+            <p>
+              每个数据集一行：最近成功到哪、近 {COVERAGE_DAYS} 个交易日缺哪几天、下一步该点什么。
+              状态全部来自后端覆盖台账。
+            </p>
+            <p>
+              覆盖统计截至最近交易日 {noteDateLabel(target)}
+              {target !== today ? "（今天休市）" : ""}。
+            </p>
+          </>
+        }
+        actions={
+          <>
+            {lastLoadedAt ? (
+              <span className="text-xs text-muted-foreground">更新于 {lastLoadedAt}</span>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void load()}
+              disabled={loading}
+            >
+              <RefreshCw className={loading ? "animate-spin" : ""} />
+              刷新
+            </Button>
+          </>
+        }
+      />
 
       {/* Hints are one-liners on purpose: rate limits and breakers are context,
           not per-dataset failures. */}

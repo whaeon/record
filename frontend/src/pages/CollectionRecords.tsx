@@ -46,6 +46,7 @@ import {
 import { DatePicker } from "@/components/date-picker"
 import { EmptyState } from "@/components/empty-state"
 import { ListSkeleton } from "@/components/skeletons"
+import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
 import { datasetShortLabel, sourceLabel } from "@/lib/datasets"
 import { todayISO } from "@/lib/date"
@@ -627,10 +628,11 @@ export default function CollectionRecordsPage() {
   if (loadError && runs.length === 0) {
     return (
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-        <div className="flex items-center gap-2">
-          <History className="size-5" />
-          <h1 className="text-lg font-semibold">采集记录</h1>
-        </div>
+        <PageHeader
+          icon={History}
+          title="采集记录"
+          description="每轮采集一行，展开看当日会话、各数据集步骤与原始采集请求。"
+        />
         <EmptyState
           icon={AlertTriangle}
           title="采集记录暂不可用"
@@ -648,26 +650,23 @@ export default function CollectionRecordsPage() {
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <History className="size-5" />
-          <h1 className="text-lg font-semibold">采集记录</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={loading ? "animate-spin" : ""} />
-            刷新
-          </Button>
-          <Button type="button" size="sm" onClick={() => void runNow()} disabled={runningNow}>
-            {runningNow ? <Loader2 className="animate-spin" /> : <Play />}
-            立即采集今日
-          </Button>
-        </div>
-      </div>
-
-      <p className="text-sm text-muted-foreground">
-        每轮采集一行，展开看当日会话、各数据集步骤与原始采集请求。默认只看需要处理的轮次。
-      </p>
+      <PageHeader
+        icon={History}
+        title="采集记录"
+        description="每轮采集一行，展开看当日会话、各数据集步骤与原始采集请求。默认只看需要处理的轮次。"
+        actions={
+          <>
+            <Button type="button" variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+              <RefreshCw className={loading ? "animate-spin" : ""} />
+              刷新
+            </Button>
+            <Button type="button" size="sm" onClick={() => void runNow()} disabled={runningNow}>
+              {runningNow ? <Loader2 className="animate-spin" /> : <Play />}
+              立即采集今日
+            </Button>
+          </>
+        }
+      />
 
       {loadError ? (
         <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">

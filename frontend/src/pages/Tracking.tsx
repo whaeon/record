@@ -13,6 +13,7 @@ import {
 import { DatePicker } from "@/components/date-picker"
 import { EmptyState } from "@/components/empty-state"
 import { ListSkeleton } from "@/components/skeletons"
+import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
 import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 import { toastApiError } from "@/lib/notify"
@@ -175,7 +176,11 @@ export default function TrackingPage() {
   if (strategies.length === 0) {
     return (
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-        <h1 className="text-lg font-semibold">策略追踪</h1>
+        <PageHeader
+          icon={Target}
+          title="策略追踪"
+          description="查看每个策略在指定交易日的命中票、筛选依据与快照时点说明。"
+        />
         <EmptyState
           icon={Target}
           title="还没有策略"
@@ -186,39 +191,15 @@ export default function TrackingPage() {
   }
 
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Target className="size-5" />
-          <h1 className="text-lg font-semibold">策略追踪</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={strategyID ?? ""}
-            onChange={(e) => setStrategyID(Number(e.target.value))}
-            className="h-8 max-w-64 rounded-lg border border-border bg-background px-2 text-sm max-md:h-11"
-            aria-label="选择策略"
-          >
-            {strategies.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-                {s.is_active ? "" : "（停用）"}
-              </option>
-            ))}
-          </select>
-          <DatePicker value={date} onChange={setDate} mode="entry" tradingOnly={false} compact />
-          <Button type="button" variant="outline" size="sm" onClick={() => void reload()} disabled={loadingPicks}>
-            <RefreshCw className={loadingPicks ? "animate-spin" : ""} />
-            刷新
-          </Button>
-          <Button type="button" size="sm" onClick={() => void runSelection()} disabled={running}>
-            {running ? <Loader2 className="animate-spin" /> : <Play />}
-            重算当日
-          </Button>
-        </div>
-      </div>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden">
+      <PageHeader
+        icon={Target}
+        title="策略追踪"
+        description="查看每个策略在指定交易日的命中票、筛选依据与快照时点说明。"
+        className="shrink-0"
+      />
 
-      <p className="text-sm text-muted-foreground">
+      <p className="shrink-0 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-[13px] text-muted-foreground">
         {strategy ? (
           <>
             <span className="font-medium text-foreground">{strategy.name}</span>
@@ -234,7 +215,7 @@ export default function TrackingPage() {
       </p>
 
       {data && data.total > 0 ? (
-        <div className="rounded-lg border bg-card px-3 py-2.5">
+        <div className="shrink-0 rounded-lg border bg-card px-3 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium">筛选依据</span>
             <span className="text-[11px] text-muted-foreground">
@@ -270,93 +251,132 @@ export default function TrackingPage() {
         </div>
       ) : null}
 
-      <div className="space-y-2">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <CalendarDays className="size-3.5" />
-          有快照的交易日
-          <span className="text-[11px]">（{days.length} 天，点击切换）</span>
-        </div>
-        {days.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            该策略还没有命中票快照。数据齐全后由定时调度自动筛选，或点「重算当日」。
-          </p>
-        ) : (
-          <div className="flex flex-wrap gap-1">
-            {days.slice(0, 30).map((d) => (
-              <button
-                key={d.date}
-                type="button"
-                onClick={() => setDate(d.date)}
-                className={cn(
-                  "rounded-md border px-2 py-1 text-xs tabular-nums transition-colors",
-                  d.date === date
-                    ? "border-primary bg-primary/10 font-medium text-foreground"
-                    : "border-border text-muted-foreground hover:bg-muted"
-                )}
-                title={`${d.date} · 命中 ${d.total} 只`}
-              >
-                {d.date.slice(5)}
-                <span className="ml-1 text-[10px] opacity-70">{d.total}</span>
-              </button>
-            ))}
+      <div className="shrink-0 rounded-xl border border-border/60 bg-card px-3 py-2.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span>
+              命中 <span className="font-semibold tabular-nums">{data?.total ?? 0}</span> 只
+            </span>
+            <span className="text-red-600 dark:text-red-400">
+              涨停 <span className="font-semibold tabular-nums">{data?.limit_up ?? 0}</span>
+            </span>
+            <span className="text-amber-600 dark:text-amber-400">
+              炸板 <span className="font-semibold tabular-nums">{data?.failed_limit ?? 0}</span>
+            </span>
           </div>
-        )}
-      </div>
 
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border bg-card px-3 py-2 text-sm">
-        <span>
-          命中 <span className="font-semibold tabular-nums">{data?.total ?? 0}</span> 只
-        </span>
-        <span className="text-red-600 dark:text-red-400">
-          涨停 <span className="font-semibold tabular-nums">{data?.limit_up ?? 0}</span>
-        </span>
-        <span className="text-amber-600 dark:text-amber-400">
-          炸板 <span className="font-semibold tabular-nums">{data?.failed_limit ?? 0}</span>
-        </span>
-        <div className="flex-1" />
-        <span className="text-xs text-muted-foreground">
-          {data ? (
-            <>
-              {data.metric_source === "manual" && data.total > 0 && data.metric_total !== data.total ? (
-                <span className="mr-2 text-amber-600 dark:text-amber-400">
-                  手动指标 {data.metric_total} 只（引擎快照 {data.total} 只）
-                </span>
-              ) : null}
-              快照 {data.date}
-              {data.picks[0]?.created_at
-                ? ` · 记录于 ${data.picks[0].created_at.replace("T", " ").slice(0, 16)}`
-                : ""}
-            </>
+          <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={strategyID ?? ""}
+              onChange={(e) => setStrategyID(Number(e.target.value))}
+              className="app-control max-w-48"
+              aria-label="选择策略"
+            >
+              {strategies.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                  {s.is_active ? "" : "（停用）"}
+                </option>
+              ))}
+            </select>
+            <DatePicker value={date} onChange={setDate} mode="entry" tradingOnly={false} compact />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void reload()}
+              disabled={loadingPicks}
+              aria-label="刷新"
+              title="刷新"
+            >
+              <RefreshCw className={loadingPicks ? "animate-spin" : ""} />
+              刷新
+            </Button>
+            <Button type="button" size="sm" onClick={() => void runSelection()} disabled={running}>
+              {running ? <Loader2 className="animate-spin" /> : <Play />}
+              重算当日
+            </Button>
+          </div>
+
+          <span className="ml-auto text-xs text-muted-foreground">
+            {data ? (
+              <>
+                {data.metric_source === "manual" && data.total > 0 && data.metric_total !== data.total ? (
+                  <span className="mr-2 text-amber-600 dark:text-amber-400">
+                    手动指标 {data.metric_total} 只（引擎快照 {data.total} 只）
+                  </span>
+                ) : null}
+                快照 {data.date}
+                {data.picks[0]?.created_at
+                  ? ` · 记录于 ${data.picks[0].created_at.replace("T", " ").slice(0, 16)}`
+                  : ""}
+              </>
+            ) : (
+              "该日期没有快照"
+            )}
+          </span>
+        </div>
+
+        <div className="mt-2 flex items-center gap-2 overflow-x-auto border-t border-border/50 pt-2">
+          <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="shrink-0 text-[11px] text-muted-foreground">快照日</span>
+          {days.length === 0 ? (
+            <span className="text-[11px] text-muted-foreground">
+              暂无快照；数据齐全后由定时调度生成，或点「重算当日」。
+            </span>
           ) : (
-            "该日期没有快照"
+            <>
+              <div className="flex flex-wrap gap-1">
+                {days.slice(0, 30).map((d) => (
+                  <button
+                    key={d.date}
+                    type="button"
+                    onClick={() => setDate(d.date)}
+                    className={cn(
+                      "rounded-md border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors",
+                      d.date === date
+                        ? "border-primary bg-primary/10 font-medium text-foreground"
+                        : "border-border text-muted-foreground hover:bg-muted"
+                    )}
+                    title={`${d.date} · 命中 ${d.total} 只`}
+                  >
+                    {d.date.slice(5)}
+                    <span className="ml-1 opacity-70">{d.total}</span>
+                  </button>
+                ))}
+              </div>
+              <span className="shrink-0 text-[11px] text-muted-foreground">共 {days.length} 天</span>
+            </>
           )}
-        </span>
+        </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl bg-card text-sm ring-1 ring-foreground/10">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/60 bg-card text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
         {loadingPicks ? (
-          <div className="p-3">
-            <ListSkeleton rows={5} />
+          <div className="min-h-0 flex-1 overflow-auto p-3">
+            <ListSkeleton rows={8} />
           </div>
         ) : data && data.picks.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
-                  <th className="px-3 py-2 font-medium">代码</th>
-                  <th className="px-3 py-2 font-medium">名称</th>
-                  <th className="px-3 py-2 font-medium">板块</th>
-                  <th className="px-3 py-2 font-medium text-right">收盘</th>
-                  <th className="px-3 py-2 font-medium text-right">涨幅</th>
-                  <th className="px-3 py-2 font-medium text-right">振幅</th>
-                  <th className="px-3 py-2 font-medium text-right">自由流通市值</th>
-                  <th className="px-3 py-2 font-medium text-right">连板</th>
-                  <th className="px-3 py-2 font-medium">状态</th>
+          <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead className="sticky top-0 z-10 bg-muted">
+                <tr className="border-b text-left text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                  <th className="px-3 py-2 font-medium whitespace-nowrap">代码</th>
+                  <th className="px-3 py-2 font-medium whitespace-nowrap">名称</th>
+                  <th className="px-3 py-2 font-medium whitespace-nowrap">板块</th>
+                  <th className="px-3 py-2 font-medium text-right whitespace-nowrap">收盘</th>
+                  <th className="px-3 py-2 font-medium text-right whitespace-nowrap">涨幅</th>
+                  <th className="px-3 py-2 font-medium text-right whitespace-nowrap">振幅</th>
+                  <th className="px-3 py-2 font-medium text-right whitespace-nowrap">自由流通市值</th>
+                  <th className="px-3 py-2 font-medium text-right whitespace-nowrap">连板</th>
+                  <th className="px-3 py-2 font-medium whitespace-nowrap">状态</th>
                 </tr>
               </thead>
               <tbody>
                 {data.picks.map((p) => (
-                  <tr key={p.code} className="border-b last:border-0">
+                  <tr key={p.code} className="border-b transition-colors last:border-0 hover:bg-muted/35">
                     <td className="px-3 py-2 tabular-nums">{p.code}</td>
                     <td className="px-3 py-2">{p.name}</td>
                     <td className="px-3 py-2 text-muted-foreground">
@@ -394,7 +414,7 @@ export default function TrackingPage() {
             </table>
           </div>
         ) : (
-          <div className="px-3 py-8 text-center text-sm text-muted-foreground">
+          <div className="flex min-h-0 flex-1 items-center justify-center px-3 py-8 text-center text-sm text-muted-foreground">
             {data && data.total === 0
               ? `${data.date} 该策略没有命中任何票（快照为空）。`
               : "该日期没有快照记录。"}

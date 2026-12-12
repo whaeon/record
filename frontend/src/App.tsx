@@ -123,15 +123,20 @@ function App() {
 
   return (
     <div className="flex h-dvh overflow-hidden bg-background text-foreground">
-      <aside className="hidden w-56 shrink-0 flex-col border-r bg-background md:flex">
-        <div className="flex h-14 items-center border-b px-4 font-medium">交易复盘</div>
-        <nav className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex">
+        <div className="flex h-16 items-center gap-2.5 border-b border-sidebar-border px-4">
+          <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm">
+            <LineChart className="size-4" />
+          </span>
+          <span className="font-heading text-[15px] font-semibold tracking-tight">交易复盘</span>
+        </div>
+        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
           {navGroups.map((group) => (
             <div key={group.title}>
-              <div className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              <div className="px-2.5 pb-1.5 text-[10px] font-medium tracking-[0.14em] text-muted-foreground/80 uppercase">
                 {group.title}
               </div>
-              <div className="grid gap-0.5">
+              <div className="grid gap-1">
                 {group.items.map((item) => (
                   <NavLink
                     key={item.to}
@@ -139,10 +144,10 @@ function App() {
                     end={item.end}
                     className={({ isActive }) =>
                       [
-                        "inline-flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm",
+                        "group relative inline-flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors",
                         isActive
-                          ? "bg-muted font-medium text-foreground"
-                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                          : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
                       ].join(" ")
                     }
                   >
@@ -154,7 +159,7 @@ function App() {
             </div>
           ))}
         </nav>
-        <div className="flex items-center gap-1 border-t px-2 py-2">
+        <div className="flex items-center gap-1 border-t border-sidebar-border px-3 py-2.5">
           <ExportMenu />
           <ThemeToggle />
           <div className="flex-1" />
@@ -164,9 +169,14 @@ function App() {
         </div>
       </aside>
 
-      <div className="flex min-h-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-4 md:hidden">
-          <span className="font-medium">交易复盘</span>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-background/95 px-4 backdrop-blur md:hidden">
+          <span className="flex items-center gap-2 font-medium">
+            <span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground">
+              <LineChart className="size-3.5" />
+            </span>
+            交易复盘
+          </span>
           <Button
             type="button"
             variant="outline"
@@ -178,8 +188,8 @@ function App() {
           </Button>
         </header>
         <ConnectionBanner />
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-3 md:px-6 md:py-4">
-          <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col">
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-4 md:px-8 md:py-6">
+          <div className="mx-auto flex min-h-0 w-full max-w-7xl min-w-0 flex-1 flex-col">
             <Routes>
               <Route path="/" element={<MetricsChart />} />
               <Route path="/chart" element={<ChartRedirect />} />
@@ -204,7 +214,7 @@ function App() {
           <nav className="grid gap-4 px-4">
             {navGroups.map((group) => (
               <div key={group.title}>
-                <div className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                <div className="px-2 pb-1 text-[10px] font-medium tracking-[0.14em] text-muted-foreground/80 uppercase">
                   {group.title}
                 </div>
                 <div className="grid gap-1">
@@ -216,10 +226,10 @@ function App() {
                       onClick={() => setMenuOpen(false)}
                       className={({ isActive }) =>
                         [
-                          "inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm",
+                          "inline-flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm transition-colors",
                           isActive
-                            ? "bg-muted text-foreground"
-                            : "text-muted-foreground",
+                            ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                            : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60",
                         ].join(" ")
                       }
                     >

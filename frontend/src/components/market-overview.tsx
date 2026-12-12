@@ -39,10 +39,10 @@ function SummaryCell({
           ? "text-muted-foreground"
           : "text-foreground"
   return (
-    <div className="grid min-w-0 gap-0.5 rounded-lg border p-2.5">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={`text-lg font-medium leading-tight tabular-nums ${toneClass}`}>{value}</div>
-      {hint ? <div className="text-[10px] text-muted-foreground/80">{hint}</div> : null}
+    <div className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5">
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className={`text-lg font-semibold leading-tight tracking-tight tabular-nums ${toneClass}`}>{value}</div>
+      {hint ? <div className="text-[10px] text-muted-foreground/75">{hint}</div> : null}
     </div>
   )
 }
@@ -129,8 +129,10 @@ export function MarketOverviewPanel() {
     <Card size="sm">
       <CardContent className="grid gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="flex items-center gap-1.5 text-sm font-medium">
-            <Activity className="size-4 text-muted-foreground" />
+          <span className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+            <span className="grid size-6 place-items-center rounded-md bg-muted text-muted-foreground">
+              <Activity className="size-3.5" />
+            </span>
             大盘全景
           </span>
           <div className="ml-auto flex items-center gap-2">
@@ -172,11 +174,11 @@ export function MarketOverviewPanel() {
                 type="button"
                 onClick={() => setSuspendedOpen(true)}
                 disabled={data.suspended === 0}
-                className="grid min-w-0 gap-0.5 rounded-lg border p-2.5 text-left transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-transparent"
+                className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5 text-left transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-background/45"
               >
-                <span className="text-xs text-muted-foreground">停牌</span>
+                <span className="text-[11px] text-muted-foreground">停牌</span>
                 <span className="flex items-baseline gap-1">
-                  <span className="text-lg font-medium leading-tight tabular-nums">{data.suspended}</span>
+                  <span className="text-lg font-semibold leading-tight tracking-tight tabular-nums">{data.suspended}</span>
                   {data.suspended > 0 ? (
                     <span className="text-[10px] text-muted-foreground underline-offset-2 hover:underline">
                       查看
