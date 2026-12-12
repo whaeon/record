@@ -9,11 +9,10 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-70 | 后台回填作业框架 | 后端 | 高 | — |
-| T-71 | daily_bars 区间分批回填 | 数据源/后端 | 中 | T-70 |
-| T-72 | limit_pool/suspension/free_float 历史补齐 | 数据源/后端 | 中 | T-70 |
-| T-73 | 数据健康总览 | 前端 | 高 | T-70 |
-| T-74 | 采集记录统一与错误归一化 | 前端/后端 | 中 | T-70 |
+| T-71 | daily_bars 区间分批回填 | 数据源/后端 | 中 | — |
+| T-72 | limit_pool/suspension/free_float 历史补齐 | 数据源/后端 | 中 | — |
+| T-73 | 数据健康总览 | 前端 | 高 | — |
+| T-74 | 采集记录统一与错误归一化 | 前端/后端 | 中 | — |
 | T-75 | 数据集详情与数据浏览整合 | 前端 | 中 | T-73, T-74 |
 
 ## 数据源服务架构约定（长期遵守）
@@ -29,13 +28,6 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-**T-70 后台回填作业框架**
-- **目标**：新增可持久化、可取消、可断点续跑的后台回填作业，替代同步阻塞的逐日回填；改 SPEC 的回填接口与数据模型。
-- **范围边界**：允许修改 `internal/{db/schema.sql,model/model.go,repository/*,service/{datasource.go,scheduler.go},handler/datasource.go}`、`frontend/src/api/datasource.ts`、`docs/SPEC.md`；禁止修改采集 provider；作业表放用户 schema，不写 `datasource` schema。
-- **关键约束**：状态 `pending/running/success/partial/failed/cancelled`，记录 from/to、dataset、params、总量/已完成、rows、当前单元、错误、时间；同一时刻只跑一个作业，不与自动采集并发压上游；每完成一个单元持久化进度；重启后按文档恢复（续跑或标记中断）；取消在单元边界生效，已写数据保留；旧 `POST /api/datasource/backfill` 同任务内删除。
-- **验收标准**：创建后立即返回 id 且轮询可见进度；运行中取消后状态正确且已写行保留；重启后不产生重复行；数据源不可达时作业 failed 不卡 running。
-- **完成后**：停止等待验收。
 
 **T-71 daily_bars 区间分批回填**
 - **目标**：用回填作业按「区间 + 代码批」拉历史日线，每批控制在代理超时内，覆盖近几个月到上游可覆盖范围。
