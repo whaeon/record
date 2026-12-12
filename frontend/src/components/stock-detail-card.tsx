@@ -73,9 +73,10 @@ function DetailBody({ detail }: { detail: StockDetail }) {
         <Field label="最低" value={formatPrice(detail.low)} />
         <Field label="昨收" value={formatPrice(detail.pre_close)} />
         <Field label="换手率" value={formatTurnover(detail.turnover)} />
+        <Field label="自由流通换手" value={formatTurnover(detail.free_float_turnover)} />
         <Field label="成交量" value={formatVolumeLots(detail.volume)} />
         <Field label="成交额" value={formatAmount(detail.amount)} />
-        <Field label="流通市值" value={formatMktcap(detail.free_float_mktcap)} />
+        <Field label="自由流通市值" value={formatMktcap(detail.free_float_mktcap)} />
       </dl>
 
       {suspended && detail.suspension ? (

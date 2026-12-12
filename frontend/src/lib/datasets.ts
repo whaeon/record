@@ -52,6 +52,7 @@ const FIELD_LABELS: Record<string, string> = {
   consecutive_count: "连板数",
   free_float_shares: "自由流通股本",
   free_float_mktcap: "自由流通市值",
+  effective_date: "股本变更日",
   schema_version: "数据版本",
   fetched_at: "最后更新时间",
 }

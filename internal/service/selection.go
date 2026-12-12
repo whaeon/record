@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -220,10 +221,15 @@ func (s *SelectionService) LoadInput(ctx context.Context, date string) (*Selecti
 		return nil, err
 	}
 	for _, f := range floats {
-		if bar, ok := input.Bars[f.Code]; ok {
-			bar.FreeFloatMktcap = f.FreeFloatMktcap
-			input.Bars[f.Code] = bar
+		bar, ok := input.Bars[f.Code]
+		if !ok || f.FreeFloatShares <= 0 {
+			continue
 		}
+		// Change-point model: free-float shares are stored, market cap is
+		// derived from the date's close (same 亿元 result as the old snapshot).
+		mktcap := math.Round(float64(f.FreeFloatShares)*bar.Close*100) / 100
+		bar.FreeFloatMktcap = &mktcap
+		input.Bars[f.Code] = bar
 	}
 
 	for _, ds := range []string{"securities", "daily_bars", "limit_pool", "free_float"} {

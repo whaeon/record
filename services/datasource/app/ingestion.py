@@ -126,9 +126,16 @@ def _dataset_row_count(
     if spec is None:
         return 0
     table = sql.Identifier(settings.datasource_schema, spec.table)
-    if spec.date_col is None:
+    if dataset == "free_float":
+        # Change-point model: the rows applicable to an as-of date are all
+        # change points effective on/before it, not just that exact date.
+        query = sql.SQL(
+            "SELECT count(*) FROM {} WHERE effective_date <= %s"
+        ).format(table)
+        params: tuple[Any, ...] = (date,)
+    elif spec.date_col is None:
         query = sql.SQL("SELECT count(*) FROM {}").format(table)
-        params: tuple[Any, ...] = ()
+        params = ()
     else:
         query = sql.SQL("SELECT count(*) FROM {} WHERE {} = %s").format(
             table, sql.Identifier(spec.date_col)
@@ -340,9 +347,47 @@ def validate_rows(
     return True, ""
 
 
+def _only_changed_rows(
+    settings: Settings, spec: WriteSpec, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Keep rows whose key is new or whose data columns changed.
+
+    Used by change-only datasets (free_float change points): re-fetching the
+    same history is a no-op, so a day without upstream changes writes 0 rows
+    while still being a successful run.
+    """
+    key_cols = list(spec.conflict_keys)
+    value_cols = [
+        c for c in spec.columns if c not in spec.conflict_keys and c != "schema_version"
+    ]
+    table = sql.Identifier(settings.datasource_schema, spec.table)
+    select_cols = key_cols + value_cols
+    query = sql.SQL("SELECT {} FROM {}").format(
+        sql.SQL(", ").join(sql.Identifier(c) for c in select_cols), table
+    )
+    with connect(settings) as conn:
+        with conn.cursor() as cur:
+            cur.execute(query)
+            existing = {
+                tuple(row[: len(key_cols)]): tuple(row[len(key_cols):])
+                for row in cur.fetchall()
+            }
+    changed: list[dict[str, Any]] = []
+    for row in rows:
+        key = tuple(row.get(c) for c in key_cols)
+        value = tuple(row.get(c) for c in value_cols)
+        if existing.get(key) != value:
+            changed.append(row)
+    return changed
+
+
 def _upsert(settings: Settings, spec: WriteSpec, rows: list[dict[str, Any]]) -> int:
     if not rows:
         return 0
+    if spec.change_only:
+        rows = _only_changed_rows(settings, spec, rows)
+        if not rows:
+            return 0
     fetched_at = _now_iso()
     columns = list(spec.columns) + ["fetched_at"]
     col_sql = sql.SQL(", ").join(sql.Identifier(c) for c in columns)

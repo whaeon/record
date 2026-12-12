@@ -251,14 +251,16 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PRIMARY KEY (date, code)；索引：idx_limit_pool_date_status (date, status)
 - 同一代码同一日只保留最终状态一行，优先级 `limit_down` > `limit_up` > `failed`，保证主键与主应用 join 不产生重复行
 
-#### free_float（自由流通股本 / 市值）
-- date TEXT NOT NULL
+#### free_float（自由流通股本变更点）
+- effective_date TEXT NOT NULL　—— 股本变更生效日（YYYY-MM-DD）
 - code TEXT NOT NULL
-- free_float_shares BIGINT　—— 自由流通股本（股）
-- free_float_mktcap DOUBLE PRECISION　—— 自由流通市值（元）
+- free_float_shares BIGINT NOT NULL　—— 自由流通股本（股）
 - schema_version INTEGER NOT NULL
 - fetched_at TEXT NOT NULL
-- PRIMARY KEY (date, code)；索引：idx_free_float_code_date (code, date)
+- PRIMARY KEY (code, effective_date)；索引：idx_free_float_effective_date (effective_date, code)
+- 只存股本变更点，不存 `free_float_mktcap`。读取时按 `effective_date <= 目标日` 取每 code 最新一条，自由流通市值 = shares × 当日 close；自由流通换手 = 当日 volume / shares × 100
+- 旧每日快照表不迁移（可重采）：服务启动检测到旧 `date` 列时整表重建
+- `dataset_days.rows` 记 `effective_date <= 采集日` 的累计变更点行数；无上游变更的成功采集记 `0` 行
 
 #### suspension（停复牌信息）
 - date TEXT NOT NULL　—— 交易日（YYYY-MM-DD）
@@ -323,8 +325,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 | 源 | securities | daily_bars | limit_pool | free_float | suspension | 备注 |
 |---|---|---|---|---|---|---|
 | akshare | 已实现 | 已实现 | 已实现 | — | 已实现 | securities 走交易所列表接口；daily_bars 新浪主/东财备；limit_pool 东财涨停池/炸板池/跌停池；suspension 东财停复牌；自由流通市值不由 akshare 提供 |
-| eastmoney_ff（HTTP） | — | — | — | 已实现 | — | 东财 F10 自由流通股本 + 当日收盘派生市值；单交易日快照 |
-| csv_free_float（兜底） | — | — | — | 已实现 | — | 目录 CSV（`date,code,free_float_shares`）区间导入；只产股本，不产市值 |
+| eastmoney_ff（HTTP） | — | — | — | 已实现 | — | 东财 F10 自由流通股本变更点；按变更生效日存储，不拉收盘价 |
+| csv_free_float（兜底） | — | — | — | 已实现 | — | 目录 CSV（`effective_date,code,free_float_shares`）变更点导入；只产股本，不产市值 |
 
 实时能力以服务 `GET /capabilities` 返回为准；调用方不应假设上表固定。
 
@@ -342,11 +344,14 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 涨停价判定集中在 `limit_price(pre_close, board)`：主板 10%、创业板/科创板 20%、北交所 30%，四舍五入到分；供日线派生与涨停池共用。
 - 限制：上游仅覆盖近期交易日；空结果按 `out_of_range` 处理，不当作有效空数据。实测 2026-12-11 涨停 57 + 炸板 15 + 跌停 6，样本：`docs/archive/datasets/limit_pool-2026-12-11.json`。
 
-**free_float 适配（T-48）数据来源与限制**
-- HTTP（`eastmoney_ff`，优先）：东财 F10 `RPT_F10_EH_EQUITY` 取自由流通股本 `FREELIQCI_SHARES`（`IS_USE=1`，取 `END_DATE<=date` 的最新一条）；当日收盘价取 `RPT_VALUEANALYSIS_DET` 的 `CLOSE_PRICE`（`TRADE_DATE=date`）。自由流通市值 = 自由流通股本 × 当日收盘。单交易日快照，只覆盖当日有收盘价的可交易标的。
-- CSV（`csv_free_float`，兜底）：目录 `FREE_FLOAT_CSV_DIR`（默认 `data/free_float`）下 `*.csv`，列 `date,code,free_float_shares`；按 `start/end` 区间返回，`free_float_mktcap` 留空。
+**free_float 适配（T-48 / T-69）数据来源与限制**
+- HTTP（`eastmoney_ff`，优先）：东财 F10 `RPT_F10_EH_EQUITY` 取自由流通股本 `FREELIQCI_SHARES`（`IS_USE=1`）。每行是股本变更点：`effective_date = END_DATE`、`free_float_shares = FREELIQCI_SHARES`。
+- 请求形态：`date` 为截至日，取每 code `END_DATE <= date` 的最新一条（每 code 一行，供每日采集）；`start` / `end` 为区间模式，返回窗口内全部变更点（供一次性历史补齐）；无参数返回全部历史。`date` 与 `start/end` 不可同时使用。
+- 市值与自由流通换手不落库：读取时按 `effective_date <= 目标日` 取最新股本，自由流通市值 = shares × 当日 close，自由流通换手 = 当日 volume / shares × 100。选股条件 7 结果口径与旧模型一致。
+- CSV（`csv_free_float`，兜底）：目录 `FREE_FLOAT_CSV_DIR`（默认 `data/free_float`）下 `*.csv`，列 `effective_date,code,free_float_shares`（兼容旧表头 `date` 作为变更日）；同样支持 `date` 截至快照与 `start/end` 区间。
 - 口径：`free_float_shares` 为自由流通口径（东财 `FREELIQCI_SHARES`），严格小于普通流通/总股本，禁止用普通流通市值冒充。实测 600000 自由流通 12.44B vs 总股本 33.3B。
-- 限制：非交易日或超范围（无当日收盘）抛 `out_of_range`；行数低于健全下限（500）也判 `out_of_range`，避免写入残缺快照。上游异常统一结构化错误。样本：`docs/archive/datasets/free_float-2026-12-02.json`。
+- 限制：结果行数低于健全下限（500）判 `out_of_range`；CSV 无文件/无区间数据同样 `out_of_range`。上游异常统一结构化错误。样本：`docs/archive/datasets/free_float-2026-12-12.json`。
+- 旧数据：T-69 之前按日存储的快照不迁移，可重采；启动时若检测到旧 `date` 列会重建 `free_float` 表。
 
 **suspension 适配（T-62）数据来源与限制**
 - 上游 `stock_tfp_em(date)`（东财停复牌信息）：返回代码/名称/停牌时间/停牌截止时间/停牌期限/停牌原因/所属市场/预计复牌时间。仅保留「当日处于停牌中」的记录（`停牌时间 <= date` 且 `停牌截止时间` 为空或不早于 `date`），丢弃未来开始与已结束记录。
@@ -389,7 +394,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 ### 自动选股（selection）［已实现］
 主应用只读 `datasource` schema，按策略结构化参数（strategies.params）对指定交易日做全市场筛选，把结果写为 `strategy_metrics` 的 `source='auto'` 行。数据源服务不可用时不计算、不写库，返回 503 `datasource_unavailable`。
-- 输入装配：以 `daily_bars(date)` 为主表（缺失或为空返回 422 `no_data`，不写脏数据），按 code 左连 `securities`（name/board/list_date/is_st）、`limit_pool(date)`（status、consecutive_count）、`free_float(date)`（自由流通市值）。
+- 输入装配：以 `daily_bars(date)` 为主表（缺失或为空返回 422 `no_data`，不写脏数据），按 code 左连 `securities`（name/board/list_date/is_st）、`limit_pool(date)`（status、consecutive_count）、`free_float`（按 `effective_date <= date` 取每 code 最新变更点的 `free_float_shares`，再乘当日 close 得自由流通市值）。
 - 十项条件判定（对应 strategies.params 字段；字段为 null 表示不启用）：
   1. 振幅：`(high-low)/pre_close*100`，落入 `[amplitude_min, amplitude_max]`（含端点，边界为 null 不限）
   2. 排除 ST：`exclude_st` 且 securities.is_st 为真则剔除
@@ -483,8 +488,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 #### 个股搜索与详情（Go，`/api/stocks/*`）［已实现］
 主应用直接只读 `datasource` schema 做 join，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
-- GET /api/stocks/search　［已实现］　查询参数 `q`（代码或名称，名称模糊匹配，如「京」命中多只）、`date`（可选，缺省最新交易日）、`limit`（默认 200，最大 500）；返回 `{date, rows:[{code, name, board, close, pct_chg, turnover, amount, free_float_mktcap, is_limit_up, is_failed_limit, is_suspended}]}`，按 `pct_chg` 降序；`q` 为空返回空列表；无当日 `daily_bars` 返回 422 `no_data`
-- GET /api/stocks/{code}　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回单只个股详情 `{date, code, name, board, list_date, is_st, open, high, low, close, pre_close, pct_chg, volume, amount, turnover, free_float_mktcap, limit_status, consecutive_count, suspension:{is_suspended, suspend_start, suspend_end, suspend_duration, reason, market, resume_date}|null}`；无该代码当日行情 404 `no_data`
+- GET /api/stocks/search　［已实现］　查询参数 `q`（代码或名称，名称模糊匹配，如「京」命中多只）、`date`（可选，缺省最新交易日）、`limit`（默认 200，最大 500）；返回 `{date, rows:[{code, name, board, close, pct_chg, turnover, amount, free_float_mktcap, free_float_turnover, is_limit_up, is_failed_limit, is_suspended}]}`，按 `pct_chg` 降序；`q` 为空返回空列表；无当日 `daily_bars` 返回 422 `no_data`
+- GET /api/stocks/{code}　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回单只个股详情 `{date, code, name, board, list_date, is_st, open, high, low, close, pre_close, pct_chg, volume, amount, turnover, free_float_mktcap, free_float_turnover, limit_status, consecutive_count, suspension:{is_suspended, suspend_start, suspend_end, suspend_duration, reason, market, resume_date}|null}`；无该代码当日行情 404 `no_data`
+- `turnover` 为行情换手率（流通口径），`free_float_turnover` 为自由流通换手率（volume / free_float_shares × 100），两者分别命名；`free_float_mktcap` 由当日 close × 最新变更点股本派生
 - 值由前端格式化（% / 亿 / 万 / 手），接口只回原始数值与状态标记
 
 #### 大盘全景（Go，`/api/market/*`）［已实现］

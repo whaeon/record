@@ -47,16 +47,31 @@ CREATE INDEX IF NOT EXISTS idx_limit_pool_date_status ON __SCHEMA__.limit_pool (
 ALTER TABLE __SCHEMA__.limit_pool DROP CONSTRAINT IF EXISTS limit_pool_status_check;
 ALTER TABLE __SCHEMA__.limit_pool ADD CONSTRAINT limit_pool_status_check CHECK (status IN ('limit_up', 'failed', 'limit_down'));
 
+-- T-69: free_float is now a free-float share *change-point* table keyed by
+-- (code, effective_date); market cap / free-float turnover are derived on read.
+-- The legacy daily snapshot table is not migrated (data can be recollected):
+-- drop it once when the old ``date`` column is detected, then recreate.
+DO $$
+BEGIN
+	IF EXISTS (
+		SELECT 1 FROM pg_attribute
+		WHERE attrelid = to_regclass('__SCHEMA__.free_float')
+		  AND attname = 'date'
+		  AND NOT attisdropped
+	) THEN
+		DROP TABLE __SCHEMA__.free_float;
+	END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS __SCHEMA__.free_float (
-	date TEXT NOT NULL,
+	effective_date TEXT NOT NULL,
 	code TEXT NOT NULL,
-	free_float_shares BIGINT,
-	free_float_mktcap DOUBLE PRECISION,
+	free_float_shares BIGINT NOT NULL,
 	schema_version INTEGER NOT NULL,
 	fetched_at TEXT NOT NULL,
-	PRIMARY KEY (date, code)
+	PRIMARY KEY (code, effective_date)
 );
-CREATE INDEX IF NOT EXISTS idx_free_float_code_date ON __SCHEMA__.free_float (code, date);
+CREATE INDEX IF NOT EXISTS idx_free_float_effective_date ON __SCHEMA__.free_float (effective_date, code);
 
 CREATE TABLE IF NOT EXISTS __SCHEMA__.suspension (
 	date TEXT NOT NULL,

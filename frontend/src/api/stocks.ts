@@ -10,6 +10,7 @@ export type StockSearchRow = {
   turnover: number | null
   amount: number | null
   free_float_mktcap: number | null
+  free_float_turnover: number | null
   is_limit_up: boolean
   is_failed_limit: boolean
   is_suspended: boolean
@@ -48,6 +49,7 @@ export type StockDetail = {
   amount: number | null
   turnover: number | null
   free_float_mktcap: number | null
+  free_float_turnover: number | null
   limit_status: string
   consecutive_count: number | null
   suspension: StockSuspension | null

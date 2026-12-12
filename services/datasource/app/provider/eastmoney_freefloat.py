@@ -1,4 +1,4 @@
-"""Free-float shares/market-cap adapter (HTTP source).
+"""Free-float shares change-point adapter (HTTP source).
 
 akshare does not expose free-float shares, so this dataset uses a dedicated
 EastMoney (东方财富) F10 data-center source. Only raw HTTP is used here to keep
@@ -8,12 +8,18 @@ Canonical semantics (see ``docs/DATASETS.md``):
 - ``free_float_shares`` is the *free-float* share count (``FREELIQCI_SHARES``),
   which is strictly smaller than ordinary circulating / total shares and must
   never be substituted with them.
-- ``free_float_mktcap`` = ``free_float_shares`` × close on the trade date.
+- Rows are change points keyed by ``(code, effective_date)`` where
+  ``effective_date`` is the upstream equity record's ``END_DATE``. Market cap
+  and free-float turnover are derived on read from the trade-date close/volume
+  and are never stored here.
 
-Request shape: one trading date per fetch. Free-float shares are taken as the
-latest equity record with ``END_DATE <= date`` per code; close is the trade-date
-close. Codes without a trade-date close (suspended/delisted) are skipped, so the
-result is the tradable universe on that date.
+Request shapes:
+- ``date``: as-of snapshot. Returns each code's latest change point with
+  ``effective_date <= date`` (one row per code), which is what the daily
+  schedule uses. Days without upstream changes write zero rows.
+- ``start`` / ``end``: range mode. Returns *all* change points inside the
+  window (bounded on either side), used for one-time historical backfill.
+- no params: range mode over the whole upstream history.
 """
 
 from __future__ import annotations
@@ -26,13 +32,13 @@ from typing import Any
 
 from .base import FetchResult, OutOfRange, ParamSpec, ProviderError
 
-FREE_FLOAT_SCHEMA_VERSION = 2
+FREE_FLOAT_SCHEMA_VERSION = 3
 DATACENTER_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 HTTP_TIMEOUT = 30.0
 PAGE_SIZE = 50000
-# A valid all-market snapshot should cover the bulk of the market; a sharp drop
-# means the trading day is wrong or upstream is degraded, so we refuse to emit
-# a partial write (WORKFLOW: never write dirty data).
+# A valid all-market result should cover the bulk of the market; a sharp drop
+# means the request window is wrong or upstream is degraded, so we refuse to
+# emit a partial write (WORKFLOW: never write dirty data).
 MIN_EXPECTED_ROWS = 500
 
 
@@ -70,18 +76,6 @@ def _to_int(value: Any) -> int | None:
         return int(float(str(value).replace(",", "")))
     except (TypeError, ValueError):
         return None
-
-
-def _to_float(value: Any) -> float | None:
-    try:
-        if value is None or value == "":
-            return None
-        f = float(str(value).replace(",", ""))
-    except (TypeError, ValueError):
-        return None
-    if f != f or f in (float("inf"), float("-inf")):
-        return None
-    return f
 
 
 def _request(params: dict[str, Any]) -> dict[str, Any]:
@@ -125,7 +119,7 @@ def _fetch_pages(report: str, columns: str, filter_expr: str, sort_col: str, sor
         )
         result = payload.get("result")
         if not result:
-            # ``result`` is null for non-trading dates / empty windows.
+            # ``result`` is null when the window holds no equity records.
             return rows
         data = result.get("data") or []
         rows.extend(data)
@@ -137,93 +131,111 @@ def _fetch_pages(report: str, columns: str, filter_expr: str, sort_col: str, sor
 
 
 class EastmoneyFreeFloatProvider:
-    """HTTP free-float source: EastMoney F10 equity + trade-date close."""
+    """HTTP free-float source: EastMoney F10 equity change points."""
 
     name = "eastmoney_ff"
 
     def capabilities(self) -> dict[str, list[ParamSpec]]:
         return {
             "free_float": [
-                ParamSpec("date", required=True, description="交易日 YYYY-MM-DD（单个交易日快照）"),
+                ParamSpec(
+                    "date",
+                    required=False,
+                    description="截至日 YYYY-MM-DD；返回每 code 该日之前最新一条股本变更点",
+                ),
+                ParamSpec(
+                    "start",
+                    required=False,
+                    description="区间起始日 YYYY-MM-DD；区间模式返回窗口内全部变更点",
+                ),
+                ParamSpec(
+                    "end",
+                    required=False,
+                    description="区间结束日 YYYY-MM-DD；区间模式返回窗口内全部变更点",
+                ),
             ],
         }
 
     # ---- free_float -------------------------------------------------------
     def _fetch_free_float(self, params: dict[str, Any]) -> FetchResult:
         date = _normalize_date(params.get("date"))
-        if not date:
+        start = _normalize_date(params.get("start"))
+        end = _normalize_date(params.get("end"))
+        for key, raw, normalized in (
+            ("date", params.get("date"), date),
+            ("start", params.get("start"), start),
+            ("end", params.get("end"), end),
+        ):
+            if raw and not normalized:
+                raise ProviderError(
+                    "invalid_params",
+                    f"{key} must be YYYY-MM-DD",
+                    dataset="free_float",
+                    source=self.name,
+                )
+        if date and (start or end):
             raise ProviderError(
                 "invalid_params",
-                "free_float requires date (YYYY-MM-DD)",
+                "free_float accepts either date or start/end, not both",
                 dataset="free_float",
                 source=self.name,
             )
 
-        raw_parts: list[str] = []
+        range_mode = not date
+        filters = ['(IS_USE="1")']
+        if range_mode:
+            if start:
+                filters.append(f"(END_DATE>='{start}')")
+            if end:
+                filters.append(f"(END_DATE<='{end}')")
+        else:
+            filters.append(f"(END_DATE<='{date}')")
 
-        # 1) Free-float shares as the latest equity record on/before the date.
         equity = _fetch_pages(
             report="RPT_F10_EH_EQUITY",
             columns="SECUCODE,SECURITY_CODE,END_DATE,FREELIQCI_SHARES",
-            filter_expr=f'(IS_USE="1")(END_DATE<=\'{date}\')',
+            filter_expr="".join(filters),
             sort_col="END_DATE",
             sort_type=-1,
         )
-        raw_parts.append(f"[equity] rows={len(equity)}")
-        shares_by_code: dict[str, int] = {}
+
+        # Range mode keeps every change point; as-of mode keeps the latest one
+        # per code (rows arrive END_DATE desc, so the first hit wins).
+        change_points: dict[tuple[str, str], dict[str, Any]] = {}
+        latest_by_code: dict[str, dict[str, Any]] = {}
         for row in equity:
             code = _normalize_code(row.get("SECURITY_CODE"))
+            effective_date = _normalize_date(row.get("END_DATE"))
             shares = _to_int(row.get("FREELIQCI_SHARES"))
-            if not code or shares is None or shares <= 0:
+            if not code or not effective_date or shares is None or shares <= 0:
                 continue
-            # Rows are sorted END_DATE desc; first hit per code is the latest.
-            if code not in shares_by_code:
-                shares_by_code[code] = shares
+            record = {
+                "code": code,
+                "effective_date": effective_date,
+                "free_float_shares": shares,
+                "schema_version": FREE_FLOAT_SCHEMA_VERSION,
+            }
+            if range_mode:
+                change_points[(code, effective_date)] = record
+            elif code not in latest_by_code:
+                latest_by_code[code] = record
 
-        # 2) Trade-date close for the tradable universe.
-        close_rows = _fetch_pages(
-            report="RPT_VALUEANALYSIS_DET",
-            columns="SECURITY_CODE,TRADE_DATE,CLOSE_PRICE",
-            filter_expr=f"(TRADE_DATE='{date}')",
-            sort_col="SECURITY_CODE",
-            sort_type=1,
-        )
-        raw_parts.append(f"[close] rows={len(close_rows)}")
-        close_by_code: dict[str, float] = {}
-        for row in close_rows:
-            code = _normalize_code(row.get("SECURITY_CODE"))
-            close = _to_float(row.get("CLOSE_PRICE"))
-            if code and close is not None and close > 0:
-                close_by_code[code] = close
+        rows = list(change_points.values()) if range_mode else list(latest_by_code.values())
 
-        if not close_by_code:
-            raise OutOfRange(
-                "free_float",
-                source=self.name,
-                detail=f"no trade-date close for {date}; not a trading day or out of range",
-            )
-
-        rows: list[dict[str, Any]] = []
-        for code, close in close_by_code.items():
-            shares = shares_by_code.get(code)
-            if shares is None:
-                continue
-            rows.append(
-                {
-                    "date": date,
-                    "code": code,
-                    "free_float_shares": shares,
-                    "free_float_mktcap": round(shares * close, 2),
-                    "schema_version": FREE_FLOAT_SCHEMA_VERSION,
-                }
-            )
-
-        if len(rows) < MIN_EXPECTED_ROWS:
+        # As-of and full-history pulls must cover the market; a bounded range
+        # may legitimately hold only a few changes, so it just needs non-empty.
+        if range_mode:
+            floor = MIN_EXPECTED_ROWS if not start and not end else 1
+        else:
+            floor = MIN_EXPECTED_ROWS
+        if len(rows) < floor:
             raise OutOfRange(
                 "free_float",
                 source=self.name,
                 detail=(
-                    f"only {len(rows)} free-float rows for {date}; "
+                    f"only {len(rows)} free-float rows "
+                    f"(mode={'range' if range_mode else 'as_of'}, "
+                    f"date={date or '-'}, start={start or '-'}, end={end or '-'}); "
                     "below sanity floor, treating as out of range"
                 ),
             )
@@ -232,12 +244,15 @@ class EastmoneyFreeFloatProvider:
             dataset="free_float",
             source=self.name,
             rows=rows,
-            raw="\n".join(raw_parts),
+            raw=f"[equity] rows={len(equity)} mode={'range' if range_mode else 'as_of'}",
             schema_version=FREE_FLOAT_SCHEMA_VERSION,
             meta={
-                "date": date,
-                "codes_with_close": len(close_by_code),
-                "codes_with_shares": len(shares_by_code),
+                "mode": "range" if range_mode else "as_of",
+                "rows": len(rows),
+                "codes": len({r["code"] for r in rows}),
+                "date": date or "",
+                "start": start or "",
+                "end": end or "",
             },
         )
 

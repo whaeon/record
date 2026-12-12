@@ -126,10 +126,11 @@ type LimitRow struct {
 	ConsecutiveCount *int
 }
 
-// FloatRow is a free_float row.
+// FloatRow is the latest free_float change point for a code as of a date.
 type FloatRow struct {
 	Code            string
-	FreeFloatMktcap *float64
+	EffectiveDate   string
+	FreeFloatShares int64
 }
 
 // SecuritiesForDate returns all securities (name/board/list_date/is_st).
@@ -189,10 +190,15 @@ func (r *DatasourceRepository) LimitPool(ctx context.Context, date string) ([]Li
 	return list, rows.Err()
 }
 
-// FreeFloats returns all free_float rows for a date.
+// FreeFloats returns each code's latest free-float change point effective on or
+// before the given date. Free-float shares only; market cap and free-float
+// turnover are derived from the date's close/volume by the caller.
 func (r *DatasourceRepository) FreeFloats(ctx context.Context, date string) ([]FloatRow, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT code, free_float_mktcap FROM datasource.free_float WHERE date = $1`, date)
+		`SELECT DISTINCT ON (code) code, effective_date, free_float_shares
+		 FROM datasource.free_float
+		 WHERE effective_date <= $1
+		 ORDER BY code, effective_date DESC`, date)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +206,7 @@ func (r *DatasourceRepository) FreeFloats(ctx context.Context, date string) ([]F
 	list := make([]FloatRow, 0, 6000)
 	for rows.Next() {
 		var f FloatRow
-		if err := rows.Scan(&f.Code, &f.FreeFloatMktcap); err != nil {
+		if err := rows.Scan(&f.Code, &f.EffectiveDate, &f.FreeFloatShares); err != nil {
 			return nil, err
 		}
 		list = append(list, f)
@@ -318,6 +324,18 @@ func (r *DatasourceRepository) DatasetSuccessDates(ctx context.Context, from, to
 // DatasetVersion summarizes one dataset's rows for a date (max schema_version
 // and fetched_at, plus row count). Returns zero when no rows exist.
 func (r *DatasourceRepository) DatasetVersion(ctx context.Context, dataset, date string) (model.DatasetVersion, error) {
+	var dv model.DatasetVersion
+	dv.Name = dataset
+	var err error
+	if dataset == "free_float" {
+		// Change-point model: the change points applicable to a date are those
+		// effective on/before it, not just the rows carrying that exact date.
+		err = r.db.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*)
+			 FROM datasource.free_float WHERE effective_date <= $1`, date,
+		).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
+		return dv, err
+	}
 	table, hasDate := datasetTable(dataset)
 	var query string
 	if hasDate {
@@ -325,9 +343,6 @@ func (r *DatasourceRepository) DatasetVersion(ctx context.Context, dataset, date
 	} else {
 		query = fmt.Sprintf(`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*) FROM datasource.%s`, table)
 	}
-	var dv model.DatasetVersion
-	dv.Name = dataset
-	var err error
 	if hasDate {
 		err = r.db.QueryRowContext(ctx, query, date).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
 	} else {
@@ -384,13 +399,22 @@ func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, q string,
 	like := "%" + q + "%"
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT s.code, COALESCE(s.name,''), COALESCE(s.board,''),
-			b.close, b.pct_chg, b.turnover, b.amount, ff.free_float_mktcap,
+			b.close, b.pct_chg, b.turnover, b.amount,
+			ff.free_float_shares * b.close AS free_float_mktcap,
+			CASE WHEN ff.free_float_shares > 0 AND b.volume IS NOT NULL
+			     THEN b.volume / ff.free_float_shares * 100 END AS free_float_turnover,
 			COALESCE(lp.status = 'limit_up', false) AS is_limit_up,
 			COALESCE(lp.status = 'failed', false) AS is_failed_limit,
 			(su.code IS NOT NULL) AS is_suspended
 		 FROM datasource.securities s
 		 LEFT JOIN datasource.daily_bars b ON b.date = $1 AND b.code = s.code
-		 LEFT JOIN datasource.free_float ff ON ff.date = $1 AND ff.code = s.code
+		 LEFT JOIN LATERAL (
+			SELECT f.free_float_shares
+			FROM datasource.free_float f
+			WHERE f.code = s.code AND f.effective_date <= $1
+			ORDER BY f.effective_date DESC
+			LIMIT 1
+		 ) ff ON TRUE
 		 LEFT JOIN datasource.limit_pool lp ON lp.date = $1 AND lp.code = s.code
 		 LEFT JOIN datasource.suspension su ON su.date = $1 AND su.code = s.code
 		 WHERE (s.code LIKE $2 OR s.name LIKE $2)
@@ -407,7 +431,7 @@ func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, q string,
 		var row model.StockSearchRow
 		if err := rows.Scan(
 			&row.Code, &row.Name, &row.Board, &row.Close, &row.PctChg,
-			&row.Turnover, &row.Amount, &row.FreeFloatMktcap,
+			&row.Turnover, &row.Amount, &row.FreeFloatMktcap, &row.FreeFloatTurnover,
 			&row.IsLimitUp, &row.IsFailedLimit, &row.IsSuspended,
 		); err != nil {
 			return nil, err
@@ -502,12 +526,21 @@ func (r *DatasourceRepository) GetStock(ctx context.Context, date, code string) 
 		`SELECT $1, s.code, COALESCE(s.name,''), COALESCE(s.board,''),
 			COALESCE(s.list_date,''), COALESCE(s.is_st,false),
 			b.open, b.high, b.low, b.close, b.pre_close, b.pct_chg,
-			b.volume, b.amount, b.turnover, ff.free_float_mktcap,
+			b.volume, b.amount, b.turnover,
+			ff.free_float_shares * b.close AS free_float_mktcap,
+			CASE WHEN ff.free_float_shares > 0 AND b.volume IS NOT NULL
+			     THEN b.volume / ff.free_float_shares * 100 END AS free_float_turnover,
 			COALESCE(lp.status,''), lp.consecutive_count,
 			su.suspend_start, su.suspend_end, su.suspend_duration, su.reason, su.market, su.resume_date
 		 FROM datasource.securities s
 		 LEFT JOIN datasource.daily_bars b ON b.date = $1 AND b.code = s.code
-		 LEFT JOIN datasource.free_float ff ON ff.date = $1 AND ff.code = s.code
+		 LEFT JOIN LATERAL (
+			SELECT f.free_float_shares
+			FROM datasource.free_float f
+			WHERE f.code = s.code AND f.effective_date <= $1
+			ORDER BY f.effective_date DESC
+			LIMIT 1
+		 ) ff ON TRUE
 		 LEFT JOIN datasource.limit_pool lp ON lp.date = $1 AND lp.code = s.code
 		 LEFT JOIN datasource.suspension su ON su.date = $1 AND su.code = s.code
 		 WHERE s.code = $2`,
@@ -515,7 +548,7 @@ func (r *DatasourceRepository) GetStock(ctx context.Context, date, code string) 
 	).Scan(
 		&d.Date, &d.Code, &d.Name, &d.Board, &d.ListDate, &d.IsST,
 		&d.Open, &d.High, &d.Low, &d.Close, &d.PreClose, &d.PctChg,
-		&d.Volume, &d.Amount, &d.Turnover, &d.FreeFloatMktcap,
+		&d.Volume, &d.Amount, &d.Turnover, &d.FreeFloatMktcap, &d.FreeFloatTurnover,
 		&d.LimitStatus, &d.ConsecutiveCount,
 		&suspendStart, &suspendEnd, &suspendDuration, &reason, &market, &resumeDate,
 	)

@@ -2,13 +2,19 @@
 
 Manual / exported CSV import path for the ``free_float`` dataset, used when the
 HTTP free-float source is unavailable. Files live in a configured directory and
-must contain the columns ``date,code,free_float_shares`` (extra columns ignored).
-Each fetch covers a trading-date range and only returns rows inside it.
+must contain the columns ``effective_date,code,free_float_shares`` (the legacy
+``date`` header is accepted as the effective date; extra columns ignored).
 
-The CSV path provides free-float *shares*. It cannot compute market cap without
-a close price, so ``free_float_mktcap`` is left null here; the market-cap field
-is filled by the HTTP source. This keeps the free-float share count authoritative
-from CSV while never substituting ordinary circulating shares.
+Rows are free-float share *change points*: ``effective_date`` is the date the
+share count took effect. Request shapes mirror the HTTP source:
+
+- ``date``: as-of snapshot, latest change point per code with
+  ``effective_date <= date``.
+- ``start`` / ``end``: all change points inside the window.
+- no params: every change point in the CSVs.
+
+The CSV path provides free-float *shares* only. Market cap and free-float
+turnover are derived on read from the trade-date close/volume, never stored.
 """
 
 from __future__ import annotations
@@ -19,7 +25,7 @@ from typing import Any
 
 from .base import FetchResult, OutOfRange, ParamSpec, ProviderError
 
-FREE_FLOAT_SCHEMA_VERSION = 2
+FREE_FLOAT_SCHEMA_VERSION = 3
 DEFAULT_CSV_DIR = "data/free_float"
 
 
@@ -60,7 +66,7 @@ def _to_int(value: Any) -> int | None:
 
 
 class CsvFreeFloatProvider:
-    """Directory-backed CSV source for free-float shares."""
+    """Directory-backed CSV source for free-float share change points."""
 
     name = "csv_free_float"
 
@@ -70,6 +76,7 @@ class CsvFreeFloatProvider:
     def capabilities(self) -> dict[str, list[ParamSpec]]:
         return {
             "free_float": [
+                ParamSpec("date", required=False, description="截至日 YYYY-MM-DD"),
                 ParamSpec("start", required=False, description="区间起始日 YYYY-MM-DD"),
                 ParamSpec("end", required=False, description="区间结束日 YYYY-MM-DD"),
             ],
@@ -85,17 +92,18 @@ class CsvFreeFloatProvider:
             try:
                 with path.open("r", encoding="utf-8-sig", newline="") as fh:
                     for record in csv.DictReader(fh):
-                        date = _normalize_date(record.get("date"))
+                        effective_date = _normalize_date(
+                            record.get("effective_date") or record.get("date")
+                        )
                         code = _normalize_code(record.get("code"))
                         shares = _to_int(record.get("free_float_shares"))
-                        if not date or not code or shares is None or shares <= 0:
+                        if not effective_date or not code or shares is None or shares <= 0:
                             continue
                         rows.append(
                             {
-                                "date": date,
                                 "code": code,
+                                "effective_date": effective_date,
                                 "free_float_shares": shares,
-                                "free_float_mktcap": None,
                                 "schema_version": FREE_FLOAT_SCHEMA_VERSION,
                             }
                         )
@@ -109,19 +117,25 @@ class CsvFreeFloatProvider:
         return rows, sources
 
     def _fetch_free_float(self, params: dict[str, Any]) -> FetchResult:
+        date = _normalize_date(params.get("date"))
         start = _normalize_date(params.get("start"))
         end = _normalize_date(params.get("end"))
-        if params.get("start") and not start:
+        for key, raw, normalized in (
+            ("date", params.get("date"), date),
+            ("start", params.get("start"), start),
+            ("end", params.get("end"), end),
+        ):
+            if raw and not normalized:
+                raise ProviderError(
+                    "invalid_params",
+                    f"{key} must be YYYY-MM-DD",
+                    dataset="free_float",
+                    source=self.name,
+                )
+        if date and (start or end):
             raise ProviderError(
                 "invalid_params",
-                "start must be YYYY-MM-DD",
-                dataset="free_float",
-                source=self.name,
-            )
-        if params.get("end") and not end:
-            raise ProviderError(
-                "invalid_params",
-                "end must be YYYY-MM-DD",
+                "free_float accepts either date or start/end, not both",
                 dataset="free_float",
                 source=self.name,
             )
@@ -134,34 +148,47 @@ class CsvFreeFloatProvider:
                 detail=f"no CSV files in {self.csv_dir}",
             )
 
-        # (date, code) dedup, later rows win (files sorted by name).
-        deduped: dict[tuple[str, str], dict[str, Any]] = {}
-        for row in raw_rows:
-            if start and row["date"] < start:
-                continue
-            if end and row["date"] > end:
-                continue
-            deduped[(row["date"], row["code"])] = row
+        if date:
+            # As-of snapshot: latest change point per code on/before date.
+            latest: dict[str, dict[str, Any]] = {}
+            for row in sorted(raw_rows, key=lambda r: r["effective_date"]):
+                if row["effective_date"] <= date:
+                    latest[row["code"]] = row
+            rows = list(latest.values())
+        else:
+            # Range / all-history: keep every change point, later rows win.
+            deduped: dict[tuple[str, str], dict[str, Any]] = {}
+            for row in raw_rows:
+                if start and row["effective_date"] < start:
+                    continue
+                if end and row["effective_date"] > end:
+                    continue
+                deduped[(row["code"], row["effective_date"])] = row
+            rows = list(deduped.values())
 
-        rows = list(deduped.values())
         if not rows:
             raise OutOfRange(
                 "free_float",
                 source=self.name,
                 detail=(
-                    f"no CSV rows in range start={start or '-'} end={end or '-'} "
-                    f"(dir {self.csv_dir})"
+                    f"no CSV rows for date={date or '-'} "
+                    f"start={start or '-'} end={end or '-'} (dir {self.csv_dir})"
                 ),
             )
 
-        dates = sorted({r["date"] for r in rows})
+        dates = sorted({r["effective_date"] for r in rows})
         return FetchResult(
             dataset="free_float",
             source=self.name,
             rows=rows,
             raw=f"[csv] files={sources} rows={len(rows)}",
             schema_version=FREE_FLOAT_SCHEMA_VERSION,
-            meta={"files": sources, "date_min": dates[0], "date_max": dates[-1]},
+            meta={
+                "mode": "as_of" if date else "range",
+                "files": sources,
+                "date_min": dates[0],
+                "date_max": dates[-1],
+            },
         )
 
     def fetch(self, dataset: str, params: dict[str, Any]) -> FetchResult:

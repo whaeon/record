@@ -81,16 +81,15 @@ READ_SPECS: dict[str, ReadSpec] = {
     "free_float": ReadSpec(
         table="free_float",
         columns=(
-            "date",
+            "effective_date",
             "code",
             "free_float_shares",
-            "free_float_mktcap",
             "schema_version",
             "fetched_at",
         ),
-        date_col="date",
+        date_col="effective_date",
         has_code=True,
-        sort=("date", "code"),
+        sort=("code", "effective_date"),
     ),
     "suspension": ReadSpec(
         table="suspension",
@@ -132,6 +131,10 @@ class WriteSpec:
     table: str
     columns: tuple[str, ...]
     conflict_keys: tuple[str, ...]
+    # Change-only datasets (free_float change points) count only new/changed
+    # rows so "no upstream change" is a successful 0-row run instead of
+    # rewriting identical history every day.
+    change_only: bool = False
 
 
 # Columns must match schema.sql column order minus fetched_at (set at write time).
@@ -183,13 +186,13 @@ WRITE_SPECS: dict[str, WriteSpec] = {
     "free_float": WriteSpec(
         table="free_float",
         columns=(
-            "date",
             "code",
+            "effective_date",
             "free_float_shares",
-            "free_float_mktcap",
             "schema_version",
         ),
-        conflict_keys=("date", "code"),
+        conflict_keys=("code", "effective_date"),
+        change_only=True,
     ),
     "suspension": WriteSpec(
         table="suspension",

@@ -1,0 +1,62 @@
+{
+  "source": "eastmoney_ff",
+  "endpoints": {
+    "change_points": "RPT_F10_EH_EQUITY (FREELIQCI_SHARES, IS_USE=1, END_DATE as effective_date)"
+  },
+  "notes": "Rows are free-float share change points keyed by (code, effective_date=END_DATE). Market cap / free-float turnover are derived on read from trade-date close/volume and are not stored. date= as-of returns latest per code; start/end or no params return all changes in the window.",
+  "counts": {
+    "as_of_date": "2026-12-11",
+    "as_of_rows": 5545,
+    "six_hundred_thousand_change_points_sample": 68
+  },
+  "normalized_sample": [
+    {
+      "code": "600000",
+      "effective_date": "2025-10-27",
+      "free_float_shares": 12436400717,
+      "schema_version": 3
+    },
+    {
+      "code": "000001",
+      "effective_date": "2026-06-30",
+      "free_float_shares": 8160565553,
+      "schema_version": 3
+    },
+    {
+      "code": "300750",
+      "effective_date": "2026-09-24",
+      "free_float_shares": 2820523187,
+      "schema_version": 3
+    },
+    {
+      "code": "600000",
+      "effective_date": "2025-10-27",
+      "free_float_shares": 12436400717,
+      "schema_version": 3
+    },
+    {
+      "code": "600000",
+      "effective_date": "2025-10-24",
+      "free_float_shares": 12436332200,
+      "schema_version": 3
+    },
+    {
+      "code": "600000",
+      "effective_date": "2025-10-23",
+      "free_float_shares": 12436200537,
+      "schema_version": 3
+    },
+    {
+      "code": "600000",
+      "effective_date": "2025-10-17",
+      "free_float_shares": 11942194716,
+      "schema_version": 3
+    },
+    {
+      "code": "600000",
+      "effective_date": "2025-10-16",
+      "free_float_shares": 11902222698,
+      "schema_version": 3
+    }
+  ]
+}

@@ -3,7 +3,7 @@
 > 最后更新：2026-12-12
 > 本文件是数据源规范数据集「字段语义、上游来源、转换规则、范围限制、schema_version」的唯一来源；表结构以 `docs/SPEC.md` 为准。
 > 变更留痕规则见 `docs/WORKFLOW.md`「数据字典与映射变更约定」。变更记录只增不改。
-> 上游具体字段以各适配任务的实测响应为准：T-46 akshare 证券/日线（已完成，见 `docs/archive/datasets/`），T-47 涨停池（已完成），T-48 自由流通市值，T-62 停复牌。
+> 上游具体字段以各适配任务的实测响应为准：T-46 akshare 证券/日线（已完成，见 `docs/archive/datasets/`），T-47 涨停池（已完成），T-48 自由流通（T-69 改为股本变更点），T-62 停复牌。
 
 ## 约定
 
@@ -119,23 +119,29 @@
 
 ---
 
-## free_float · 自由流通股本 / 市值
+## free_float · 自由流通股本变更点
 
-**用途**：提供「自由流通市值 20–100 亿」条件所需字段。
-**更新频率**：每日或按需刷新。
+**用途**：提供「自由流通市值 20–100 亿」条件所需自由流通股本；市值与自由流通换手按目标交易日派生。
+**更新频率**：每日盘后按截至日刷新（无变更时成功写入 0 行）；历史补齐按区间一次性拉取。
 **范围限制**：akshare 不覆盖；采用独立源，HTTP 优先（东财 F10），CSV/手工导入兜底。
-**口径要求**：`free_float_*` 指自由流通口径，禁止用普通流通市值冒充。
+**口径要求**：`free_float_shares` 指自由流通口径，禁止用普通流通/总股本冒充；`free_float_mktcap`、`free_float_turnover` 不落库。
+
+**存储模型**
+- grain 为 `(code, effective_date)`，只存自由流通股本变更点；`effective_date` 为上游股本记录的生效日（`END_DATE`）。
+- 读取某目标日时，按 `effective_date <= 目标日` 取每 code 最新一条：
+  - 自由流通市值 = `free_float_shares × 当日 close`（元，四舍五入 2 位）
+  - 自由流通换手率 = `当日 volume / free_float_shares × 100`（%）
+- 与行情换手率 `daily_bars.turnover`（流通口径）分别命名，不混用。
 
 **两种来源的口径差异**
-- HTTP（东财 F10，`eastmoney_ff`）：单交易日快照。自由流通股本取 `FREELIQCI_SHARES`（东财 F10 自由流通股本口径，`IS_USE=1`，取 `END_DATE<=date` 的最新一条）；自由流通市值 = 自由流通股本 × 当日收盘价（`RPT_VALUEANALYSIS_DET` 的 `CLOSE_PRICE`）。只覆盖当日有收盘价的可交易标的。
-- CSV（`csv_free_float`）：区间导入，列 `date,code,free_float_shares`。只提供自由流通股本，`free_float_mktcap` 留空（无收盘价即不臆造市值）。适合源不可用时补齐股本。
+- HTTP（东财 F10，`eastmoney_ff`）：`RPT_F10_EH_EQUITY`，`IS_USE=1`，每行取 `END_DATE` 作为 `effective_date`、`FREELIQCI_SHARES` 作为 `free_float_shares`。`date` 参数为截至快照（每 code 最新一条）；`start` / `end` 或空参数为区间/全历史模式，返回窗口内全部变更点。
+- CSV（`csv_free_float`）：列 `effective_date,code,free_float_shares`（兼容旧表头 `date` 作为变更日）；同样支持 `date` 截至快照与 `start/end` 区间。只提供股本，不产出市值/换手。
 
 | 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
 |---|---|---|---|---|---|
-| date | TEXT | 交易日 | —— | 请求参数（非上游列） | 归一 YYYY-MM-DD |
+| effective_date | TEXT | 股本变更生效日 | —— | HTTP `END_DATE`；CSV `effective_date` / 旧 `date` | 归一 YYYY-MM-DD |
 | code | TEXT | 证券代码 | —— | `SECURITY_CODE` / CSV `code` | 6 位去前后缀 |
-| free_float_shares | BIGINT | 自由流通股本 | 股 | HTTP `FREELIQCI_SHARES`；CSV `free_float_shares` | 原样；单位统一为股 |
-| free_float_mktcap | DOUBLE | 自由流通市值 | 元 | HTTP 派生；CSV 留空 | `free_float_shares × 当日 close`，四舍五入 2 位 |
+| free_float_shares | BIGINT | 自由流通股本 | 股 | HTTP `FREELIQCI_SHARES`；CSV `free_float_shares` | 原样；单位统一为股；空/≤0 丢弃 |
 | schema_version | INTEGER | 字典版本 | —— | 派生 | 当前版本 |
 | fetched_at | TEXT | 采集时间 | —— | 派生 | ISO8601 |
 
@@ -143,6 +149,7 @@
 
 | 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
 |---|---|---|---|---|---|---|
+| 2026-12-12 | 3 | 语义变更 | 全部 | 每日市值快照 `(date, code)` → 股本变更点 `(code, effective_date)`；`free_float_mktcap` 不再落库，改由读取时 `shares × 当日 close` 派生；新增自由流通换手派生口径；CSV 同步为变更点语义；旧每日数据不迁移（可重采），启动检测旧 `date` 列整表重建 | 实测 `RPT_F10_EH_EQUITY` 的 `END_DATE` 为逐次股本变更生效日（600000 多条记录），样本 `docs/archive/datasets/free_float-2026-12-12.json` | T-69 |
 | 2026-12-02 | 2 | 上游字段变更 | 全部 | 上游来源由「待定稿」→ 东财 F10 自由流通股本（HTTP）+ CSV 股本导入（兜底）；明确 free_float_mktcap=shares×close，CSV 不产出市值 | 实测见 `docs/archive/datasets/free_float-2026-12-02.json`（600000 自由流通 12.44B vs 总股本 33.3B） | T-48 |
 | 2026-12-02 | 1 | 初始定义 | 全部 | —— | 依据 T-44 定稿 | T-44 |
 
