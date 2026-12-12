@@ -9,7 +9,6 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-72 | limit_pool/suspension/free_float 历史补齐 | 数据源/后端 | 中 | — |
 | T-73 | 数据健康总览 | 前端 | 高 | — |
 | T-74 | 采集记录统一与错误归一化 | 前端/后端 | 中 | — |
 | T-75 | 数据集详情与数据浏览整合 | 前端 | 中 | T-73, T-74 |
@@ -27,13 +26,6 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-**T-72 limit_pool/suspension/free_float 历史补齐**
-- **目标**：在回填作业框架内补齐其余核心数据集的历史，实际范围以上游可覆盖为准（涨停/跌停池可能只有近 1 个月）。
-- **范围边界**：允许修改 `internal/service/datasource.go`、`services/datasource/app/{provider/*,ingestion.py}`、`docs/{SPEC.md,DATASETS.md}`（仅范围限制）；禁止修改字段语义。
-- **关键约束**：`limit_pool`/`suspension` 按交易日历逐日拉取，上游 `out_of_range` 记为「该日无数据」而非整体失败；切模型后的 `free_float` 按股本变更点一次性拉取，不按日；逐日请求受现有节流；覆盖结果写 `dataset_days`。
-- **验收标准**：选一个上游可覆盖区间，三类均能补齐并在 coverage 体现；超范围日标记无数据且不写脏行、不判作业失败；重复运行幂等。
-- **完成后**：停止等待验收。
 
 **T-73 数据健康总览**
 - **目标**：用 `GET /api/datasource/coverage` 重做数据页，默认一眼看出「哪块缺、为什么、点什么」，替代前端用 runs 推算与分散入口。

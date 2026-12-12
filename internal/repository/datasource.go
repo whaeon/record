@@ -245,6 +245,7 @@ type DatasetDayStats struct {
 	LatestDate    string
 	EarliestDate  string
 	Days          int
+	NoDataDays    int
 	LastSuccessAt string
 	LastStatus    string
 	LastErrorCode string
@@ -252,8 +253,10 @@ type DatasetDayStats struct {
 }
 
 // DatasetDayStats returns one aggregate row per dataset that has any ledger
-// entry. Latest/earliest/days/last_success_at only count successful days; the
-// last_* fields describe the most recent attempt of any status.
+// entry. Latest/earliest/days/last_success_at only count days that actually
+// hold data (success); no_data days (outside the upstream window) are counted
+// separately so coverage can tell "source has nothing" from "never collected".
+// The last_* fields describe the most recent attempt of any status.
 func (r *DatasourceRepository) DatasetDayStats(ctx context.Context) ([]DatasetDayStats, error) {
 	query := `
 		WITH success AS (
@@ -265,6 +268,11 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context) ([]DatasetDa
 			FROM datasource.dataset_days
 			WHERE status = 'success'
 			GROUP BY dataset
+		), nodata AS (
+			SELECT dataset, COUNT(*) AS no_data_days
+			FROM datasource.dataset_days
+			WHERE status = 'no_data'
+			GROUP BY dataset
 		), last AS (
 			SELECT DISTINCT ON (dataset) dataset, status, last_error_code, last_attempt_at
 			FROM datasource.dataset_days
@@ -274,11 +282,14 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context) ([]DatasetDa
 		       COALESCE(success.latest_date, ''),
 		       COALESCE(success.earliest_date, ''),
 		       COALESCE(success.days, 0),
+		       COALESCE(nodata.no_data_days, 0),
 		       COALESCE(success.last_success_at, ''),
 		       COALESCE(last.status, ''),
 		       COALESCE(last.last_error_code, ''),
 		       COALESCE(last.last_attempt_at, '')
-		FROM last LEFT JOIN success ON success.dataset = last.dataset
+		FROM last
+		LEFT JOIN success ON success.dataset = last.dataset
+		LEFT JOIN nodata ON nodata.dataset = last.dataset
 		ORDER BY last.dataset`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
@@ -289,7 +300,8 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context) ([]DatasetDa
 	for rows.Next() {
 		var s DatasetDayStats
 		if err := rows.Scan(&s.Dataset, &s.LatestDate, &s.EarliestDate, &s.Days,
-			&s.LastSuccessAt, &s.LastStatus, &s.LastErrorCode, &s.LastAttemptAt); err != nil {
+			&s.NoDataDays, &s.LastSuccessAt, &s.LastStatus, &s.LastErrorCode,
+			&s.LastAttemptAt); err != nil {
 			return nil, err
 		}
 		list = append(list, s)
@@ -297,12 +309,13 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context) ([]DatasetDa
 	return list, rows.Err()
 }
 
-// DatasetSuccessDates returns the set of dates a dataset was collected
-// successfully within [from, to], keyed by dataset.
-func (r *DatasourceRepository) DatasetSuccessDates(ctx context.Context, from, to string) (map[string]map[string]bool, error) {
+// DatasetCoveredDates returns the set of dates a dataset has a coverage answer
+// for within [from, to], keyed by dataset. A no_data day counts as covered: the
+// source was asked and has nothing, so it is not a coverage gap.
+func (r *DatasourceRepository) DatasetCoveredDates(ctx context.Context, from, to string) (map[string]map[string]bool, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT dataset, date FROM datasource.dataset_days
-		 WHERE status = 'success' AND date >= $1 AND date <= $2`, from, to)
+		 WHERE status IN ('success', 'no_data') AND date >= $1 AND date <= $2`, from, to)
 	if err != nil {
 		return nil, err
 	}

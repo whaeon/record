@@ -32,7 +32,7 @@ from typing import Any
 
 from .base import FetchResult, OutOfRange, ParamSpec, ProviderError
 
-FREE_FLOAT_SCHEMA_VERSION = 3
+FREE_FLOAT_SCHEMA_VERSION = 4
 DATACENTER_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 HTTP_TIMEOUT = 30.0
 PAGE_SIZE = 50000
@@ -223,9 +223,15 @@ class EastmoneyFreeFloatProvider:
         rows = list(change_points.values()) if range_mode else list(latest_by_code.values())
 
         # As-of and full-history pulls must cover the market; a bounded range
-        # may legitimately hold only a few changes, so it just needs non-empty.
+        # may legitimately hold only a few (or zero) changes, so it just needs
+        # to be a successful upstream response.
         if range_mode:
-            floor = MIN_EXPECTED_ROWS if not start and not end else 1
+            if not start and not end:
+                floor = MIN_EXPECTED_ROWS
+            elif start and end:
+                floor = 0
+            else:
+                floor = 1
         else:
             floor = MIN_EXPECTED_ROWS
         if len(rows) < floor:

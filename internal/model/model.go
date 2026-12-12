@@ -10,6 +10,7 @@ type DatasetCoverage struct {
 	LatestDate    string   `json:"latest_date"`
 	EarliestDate  string   `json:"earliest_date"`
 	Days          int      `json:"days"`
+	NoDataDays    int      `json:"no_data_days"`
 	RecentMissing []string `json:"recent_missing"`
 	LastSuccessAt string   `json:"last_success_at"`
 	LastAttemptAt string   `json:"last_attempt_at"`

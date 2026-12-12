@@ -938,12 +938,37 @@ func unitParams(base map[string]any) map[string]any {
 	return out
 }
 
+// backfillUnitsForRange expands a job range into per-day units, but only over
+// trading days for datasets whose upstream publishes nothing on weekends and
+// holidays (limit_pool / suspension). Asking for a non-trading day would only
+// add a no_data ledger row that can never become real data.
+func backfillUnitsForRange(dataset, from, to string) ([]string, error) {
+	days, err := dateRange(from, to)
+	if err != nil {
+		return nil, err
+	}
+	switch dataset {
+	case "limit_pool", "suspension":
+		trading := make([]string, 0, len(days))
+		for _, day := range days {
+			if calendar.IsTradingDay(day) {
+				trading = append(trading, day)
+			}
+		}
+		return trading, nil
+	default:
+		return days, nil
+	}
+}
+
 // buildBackfillUnits materializes the job's units. daily_bars jobs produce one
-// unit per code batch; every other dataset produces one unit per calendar day.
-// A retry job filters down to the units recorded in _retry_units.
+// unit per code batch, free_float one change-point range, and every other
+// dataset one unit per (trading) day. A retry job filters down to the units
+// recorded in _retry_units.
 func (s *SchedulerService) buildBackfillUnits(job *model.BackfillJob) ([]backfillUnit, error) {
 	units := make([]backfillUnit, 0)
-	if job.Dataset == "daily_bars" && job.Params["_codes"] != nil {
+	switch {
+	case job.Dataset == "daily_bars" && job.Params["_codes"] != nil:
 		codes := toStringSlice(job.Params["_codes"])
 		if len(codes) == 0 {
 			return nil, fmt.Errorf("daily_bars job has no code plan")
@@ -968,8 +993,16 @@ func (s *SchedulerService) buildBackfillUnits(job *model.BackfillJob) ([]backfil
 				},
 			})
 		}
-	} else {
-		days, err := dateRange(job.From, job.To)
+	case job.Dataset == "free_float":
+		// free_float stores equity change points, so a range is one unit: the
+		// adapter returns every change point inside [From, To] in one request.
+		units = append(units, backfillUnit{
+			Key:    "range",
+			Label:  fmt.Sprintf("%s~%s · 股本变更点", job.From, job.To),
+			Params: map[string]any{"start": job.From, "end": job.To},
+		})
+	default:
+		days, err := backfillUnitsForRange(job.Dataset, job.From, job.To)
 		if err != nil {
 			return nil, err
 		}
@@ -1013,15 +1046,15 @@ func (s *SchedulerService) CreateBackfillJob(ctx context.Context, dataset, from,
 	if dataset == "" || from == "" || to == "" {
 		return nil, fmt.Errorf("%w: dataset, from and to are required", ErrInvalidBackfill)
 	}
-	days, err := dateRange(from, to)
-	if err != nil {
+	if _, err := dateRange(from, to); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidBackfill, err)
 	}
 	if params == nil {
 		params = map[string]any{}
 	}
 	jobParams := params
-	totalUnits := len(days)
+	var totalUnits int
+	var err error
 	// daily_bars is fetched as ranges per code batch (never one full-market
 	// request per day), so its units are code batches, not calendar days.
 	if dataset == "daily_bars" {
@@ -1029,6 +1062,23 @@ func (s *SchedulerService) CreateBackfillJob(ctx context.Context, dataset, from,
 		if err != nil {
 			return nil, err
 		}
+	} else {
+		// Derive the unit count from the same plan the worker executes, so
+		// datasets with a non-day unit shape (free_float change-point range)
+		// report the right total.
+		units, uerr := s.buildBackfillUnits(&model.BackfillJob{
+			Dataset: dataset,
+			From:    from,
+			To:      to,
+			Params:  params,
+		})
+		if uerr != nil {
+			return nil, uerr
+		}
+		if len(units) == 0 {
+			return nil, fmt.Errorf("%w: range yields no units", ErrInvalidBackfill)
+		}
+		totalUnits = len(units)
 	}
 	var job *model.BackfillJob
 	err = s.withUserSchema(ctx, func(ctx context.Context) error {

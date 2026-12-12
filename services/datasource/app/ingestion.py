@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from psycopg import sql
@@ -51,6 +51,12 @@ def get_router(settings: Settings) -> SourceRouter:
 # successful run for the same dataset+params (guards against partial upstream).
 SHARP_DROP_RATIO = 0.5
 RAW_PAYLOAD_LIMIT = 4000
+
+# Datasets whose upstream legitimately has no rows for some days (a day before
+# its coverage window, or a genuinely empty list). Those days are recorded in
+# the coverage ledger as ``no_data`` instead of failing the run, so a historical
+# backfill can walk over uncovered days without being marked failed.
+NO_DATA_DATASETS = frozenset({"limit_pool", "suspension"})
 
 
 def _now_iso() -> str:
@@ -146,6 +152,60 @@ def _dataset_row_count(
         return int(cur.fetchone()[0])
 
 
+def _upsert_dataset_days(
+    settings: Settings,
+    entries: list[tuple[str, str, str, int, str | None]],
+) -> None:
+    """Upsert coverage-ledger rows. Entries are (dataset, date, status, rows, error_code).
+
+    Failures never downgrade an earlier success or no_data for the same day: the
+    canonical rows / upstream coverage fact are still valid. They only refresh
+    ``last_attempt_at`` and ``last_error_code`` so the failure stays visible. A
+    later success upgrades a no_data day and recomputes ``rows`` from the stored
+    data.
+    """
+    if not entries:
+        return
+    now = _now_iso()
+    values = [
+        (dataset, date, status, rows, error_code, now, now)
+        for dataset, date, status, rows, error_code in entries
+    ]
+    with connect(settings) as conn:
+        with conn.cursor() as cur:
+            cur.executemany(
+                sql.SQL(
+                    "INSERT INTO {schema}.dataset_days "
+                    "(dataset, date, status, rows, last_error_code, fetched_at, last_attempt_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                    "ON CONFLICT (dataset, date) DO UPDATE SET "
+                    "status = CASE "
+                    "WHEN EXCLUDED.status = 'success' THEN 'success' "
+                    "WHEN dataset_days.status = 'success' THEN 'success' "
+                    "WHEN EXCLUDED.status = 'no_data' THEN 'no_data' "
+                    "WHEN dataset_days.status = 'no_data' THEN 'no_data' "
+                    "ELSE 'failed' END, "
+                    # A success always wins; a no_data never erases an earlier
+                    # success, so its rows/fetched_at are kept for that day. In
+                    # every other overlap the incoming row is the better answer
+                    # (no_data over failed clears the error, failed over no_data
+                    # keeps no_data's rows at 0).
+                    "rows = CASE "
+                    "WHEN EXCLUDED.status = 'success' THEN EXCLUDED.rows "
+                    "WHEN dataset_days.status = 'success' THEN dataset_days.rows "
+                    "ELSE EXCLUDED.rows END, "
+                    "last_error_code = CASE WHEN EXCLUDED.status IN ('success', 'no_data') "
+                    "THEN NULL ELSE EXCLUDED.last_error_code END, "
+                    "fetched_at = CASE "
+                    "WHEN EXCLUDED.status = 'success' THEN EXCLUDED.fetched_at "
+                    "WHEN dataset_days.status = 'success' THEN dataset_days.fetched_at "
+                    "ELSE EXCLUDED.fetched_at END, "
+                    "last_attempt_at = EXCLUDED.last_attempt_at"
+                ).format(schema=sql.Identifier(settings.datasource_schema)),
+                values,
+            )
+
+
 def _record_dataset_day(
     settings: Settings,
     dataset: str,
@@ -154,46 +214,48 @@ def _record_dataset_day(
     status: str,
     error_code: str | None,
 ) -> None:
-    """Upsert the daily coverage row for one dataset.
-
-    A failed retry never downgrades an earlier success for the same day: the
-    canonical rows are still there. It does refresh ``last_attempt_at`` and
-    ``last_error_code`` so the failure stays visible. A later success clears the
-    error and recomputes ``rows`` from the stored data.
-    """
+    """Upsert the coverage row for one dataset/day (see _upsert_dataset_days)."""
     if not date:
         return
-    day_status = "success" if status == "success" else "failed"
-    now = _now_iso()
-    with connect(settings) as conn:
-        rows = _dataset_row_count(conn, settings, dataset, date) if day_status == "success" else 0
-        with conn.cursor() as cur:
-            cur.execute(
-                sql.SQL(
-                    "INSERT INTO {schema}.dataset_days "
-                    "(dataset, date, status, rows, last_error_code, fetched_at, last_attempt_at) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s) "
-                    "ON CONFLICT (dataset, date) DO UPDATE SET "
-                    "status = CASE WHEN EXCLUDED.status = 'success' THEN 'success' "
-                    "ELSE dataset_days.status END, "
-                    "rows = CASE WHEN EXCLUDED.status = 'success' THEN EXCLUDED.rows "
-                    "ELSE dataset_days.rows END, "
-                    "last_error_code = CASE WHEN EXCLUDED.status = 'success' THEN NULL "
-                    "ELSE EXCLUDED.last_error_code END, "
-                    "fetched_at = CASE WHEN EXCLUDED.status = 'success' THEN EXCLUDED.fetched_at "
-                    "ELSE dataset_days.fetched_at END, "
-                    "last_attempt_at = EXCLUDED.last_attempt_at"
-                ).format(schema=sql.Identifier(settings.datasource_schema)),
-                (
-                    dataset,
-                    date,
-                    day_status,
-                    rows,
-                    error_code,
-                    now,
-                    now,
-                ),
-            )
+    day_status = status if status in ("success", "no_data") else "failed"
+    rows = 0
+    if day_status == "success":
+        with connect(settings) as conn:
+            rows = _dataset_row_count(conn, settings, dataset, date)
+    _upsert_dataset_days(settings, [(dataset, date, day_status, rows, error_code)])
+
+
+def _record_free_float_range(
+    settings: Settings, start: str, end: str, rows: list[dict[str, Any]]
+) -> None:
+    """Record coverage for every day of a free_float change-point range fetch.
+
+    A range fetch answers "all equity change points inside the window", so every
+    day in [start, end] is collected; ``rows`` counts the change points that
+    became effective on that day.
+    """
+    try:
+        day = datetime.strptime(start, "%Y-%m-%d").date()
+        stop = datetime.strptime(end, "%Y-%m-%d").date()
+    except ValueError:
+        return
+    # Never claim coverage for days that have not happened yet.
+    today = datetime.now().date()
+    if stop > today:
+        stop = today
+    if day > stop:
+        return
+    counts: dict[str, int] = {}
+    for row in rows:
+        key = str(row.get("effective_date") or "")
+        if key:
+            counts[key] = counts.get(key, 0) + 1
+    entries: list[tuple[str, str, str, int, str | None]] = []
+    while day <= stop:
+        iso = day.isoformat()
+        entries.append(("free_float", iso, "success", counts.get(iso, 0), None))
+        day += timedelta(days=1)
+    _upsert_dataset_days(settings, entries)
 
 
 def _finish_run(
@@ -209,6 +271,7 @@ def _finish_run(
     error_code: str | None = None,
     error_detail: str | None = None,
     raw_payload: str | None = None,
+    day_status: str | None = None,
 ) -> None:
     attempts_json = json.dumps(attempts or [], ensure_ascii=False, default=str)
     with connect(settings) as conn:
@@ -235,7 +298,7 @@ def _finish_run(
         settings,
         dataset,
         day_date,
-        status=status,
+        status=day_status or status,
         error_code=error_code,
     )
 
@@ -323,14 +386,18 @@ def validate_rows(
     dataset: str,
     rows: list[dict[str, Any]],
     previous_count: int | None,
+    *,
+    allow_empty: bool = False,
 ) -> tuple[bool, str]:
     """Return (is_valid, reason). Rejects empty, all-zero and sharp-drop runs.
 
     ``suspension`` is the exception: "no suspended stocks that day" is a
-    legitimate state, so an empty result is valid.
+    legitimate state, so an empty result is valid. ``allow_empty`` extends that
+    to other explicitly-empty-capable runs (e.g. a bounded free_float
+    change-point window with no changes).
     """
     if not rows:
-        if dataset == "suspension":
+        if allow_empty or dataset == "suspension":
             return True, ""
         return False, "empty result set"
 
@@ -557,7 +624,11 @@ def run_fetch(
                     dataset=dataset,
                     source=provider.name,
                 )
-            if source is None:
+            # out_of_range is a deterministic "the upstream has no rows for this
+            # date/range", not an availability failure. Counting it would trip
+            # the breaker during a historical backfill that deliberately walks
+            # over uncovered days.
+            if source is None and exc.code != "out_of_range":
                 router.breaker.record_failure(provider.name)
             attempts.append(
                 {
@@ -574,8 +645,21 @@ def run_fetch(
 
         # Incremental runs only fetch the missing subset, so a sharp-drop check
         # against the last full run would falsely reject them. Skip it there.
+        # A bounded free_float change-point window may legitimately hold no
+        # changes, so an empty result is valid there too.
+        bounded_ff_range = (
+            dataset == "free_float"
+            and not params.get("date")
+            and bool(params.get("start") and params.get("end"))
+        )
+        # The sharp-drop heuristic is calibrated for whole-market snapshots and
+        # is meaningless on a bounded change-point window, where a legitimate
+        # count can be tiny, so skip it there as well.
         valid, reason = validate_rows(
-            dataset, result.rows, None if incremental else previous
+            dataset,
+            result.rows,
+            None if incremental or bounded_ff_range else previous,
+            allow_empty=bounded_ff_range,
         )
         if not valid:
             if source is None:
@@ -604,6 +688,13 @@ def run_fetch(
             router.breaker.record_success(provider.name)
             router.rate_limit_guard.record_success()
         written = _upsert(settings, spec, result.rows)
+        if bounded_ff_range:
+            # Attribute the change-point window to every day it covers so the
+            # coverage ledger reflects the backfill instead of leaving the whole
+            # range "never collected".
+            _record_free_float_range(
+                settings, str(params["start"]), str(params["end"]), result.rows
+            )
         elapsed_ms = int((time.monotonic() - started) * 1000)
         attempts.append(
             {
@@ -627,6 +718,30 @@ def run_fetch(
         }
 
     # Every candidate failed or was invalid.
+    real_attempts = [
+        a for a in attempts if a.get("outcome") not in ("skipped", "restricted")
+    ]
+    only_out_of_range = bool(real_attempts) and all(
+        a.get("code") == "out_of_range" for a in real_attempts
+    )
+    if only_out_of_range and dataset in NO_DATA_DATASETS:
+        # The upstream genuinely does not cover this day (outside its retained
+        # window / no announcement). That is "no data", not a failure: record it
+        # in the ledger as no_data and let a historical backfill continue.
+        _finish_run(
+            settings, run_id, dataset, day_date, status="success", rows_fetched=0,
+            attempts=attempts, day_status="no_data",
+            raw_payload="\n".join(raw_chunks) or "no_data: upstream has no rows for this date",
+        )
+        return {
+            "dataset": dataset,
+            "run_id": run_id,
+            "rows_written": 0,
+            "schema_version": 0,
+            "elapsed_ms": int((time.monotonic() - started) * 1000),
+            "meta": {"no_data": True, "attempts": attempts},
+        }
+
     final_code = "all_sources_failed" if source is None else (last_error.code if last_error else "upstream_error")
     _finish_run(
         settings, run_id, dataset, day_date, status="failed", rows_fetched=0,

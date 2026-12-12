@@ -25,7 +25,7 @@ from typing import Any
 
 from .base import FetchResult, OutOfRange, ParamSpec, ProviderError
 
-FREE_FLOAT_SCHEMA_VERSION = 3
+FREE_FLOAT_SCHEMA_VERSION = 4
 DEFAULT_CSV_DIR = "data/free_float"
 
 

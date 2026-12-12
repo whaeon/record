@@ -111,12 +111,14 @@ ALTER TABLE __SCHEMA__.fetch_runs ADD COLUMN IF NOT EXISTS attempts TEXT NOT NUL
 
 -- One row per dataset per collection day. This is the authoritative coverage
 -- ledger: it distinguishes "collected and empty" (success, rows=0) from "never
--- collected" (no row) and "last attempt failed". Snapshot datasets use the
--- sentinel date from catalog.SNAPSHOT_DATE because they have no date column.
+-- collected" (no row) and "last attempt failed". A day the upstream simply does
+-- not cover (out_of_range) is recorded as "no_data" so historical backfills do
+-- not look like failures. Snapshot datasets use the sentinel date from
+-- catalog.SNAPSHOT_DATE because they have no date column.
 CREATE TABLE IF NOT EXISTS __SCHEMA__.dataset_days (
 	dataset TEXT NOT NULL,
 	date TEXT NOT NULL,
-	status TEXT NOT NULL CHECK (status IN ('success', 'failed')),
+	status TEXT NOT NULL CHECK (status IN ('success', 'failed', 'no_data')),
 	rows INTEGER NOT NULL DEFAULT 0,
 	last_error_code TEXT,
 	fetched_at TEXT NOT NULL,
@@ -125,3 +127,7 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.dataset_days (
 );
 CREATE INDEX IF NOT EXISTS idx_dataset_days_dataset_date ON __SCHEMA__.dataset_days (dataset, date DESC);
 CREATE INDEX IF NOT EXISTS idx_dataset_days_status_date ON __SCHEMA__.dataset_days (status, date DESC);
+-- T-72: allow the no_data status on existing deployments (idempotent).
+ALTER TABLE __SCHEMA__.dataset_days DROP CONSTRAINT IF EXISTS dataset_days_status_check;
+ALTER TABLE __SCHEMA__.dataset_days ADD CONSTRAINT dataset_days_status_check
+	CHECK (status IN ('success', 'failed', 'no_data'));

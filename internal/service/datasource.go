@@ -199,7 +199,7 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 	trading := lastTradingDays(time.Now().In(marketLocation), recentDays)
 	successDates := map[string]map[string]bool{}
 	if len(trading) > 0 {
-		successDates, err = s.runs.DatasetSuccessDates(ctx, trading[0], trading[len(trading)-1])
+		successDates, err = s.runs.DatasetCoveredDates(ctx, trading[0], trading[len(trading)-1])
 		if err != nil {
 			return nil, err
 		}
@@ -214,6 +214,7 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 			LatestDate:    st.LatestDate,
 			EarliestDate:  st.EarliestDate,
 			Days:          st.Days,
+			NoDataDays:    st.NoDataDays,
 			RecentMissing: []string{},
 			LastSuccessAt: st.LastSuccessAt,
 			LastAttemptAt: st.LastAttemptAt,
@@ -232,10 +233,17 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 			}
 		}
 		switch {
-		case st.Days == 0 && st.LastAttemptAt == "":
+		case st.Days == 0 && st.LastStatus == "failed":
+			// A real failure is more actionable than "upstream had nothing",
+			// even when no_data rows exist for other days.
+			cov.Status = "failed"
+		case st.Days == 0 && st.NoDataDays > 0:
+			// Collected, but the upstream has nothing for these days (outside
+			// its retention window). Same user-facing meaning as never having
+			// data, and not a failure.
 			cov.Status = "no_data"
 		case st.Days == 0:
-			cov.Status = "failed"
+			cov.Status = "missing"
 		case !c.Snapshot && len(cov.RecentMissing) > 0:
 			cov.Status = "missing"
 		default:

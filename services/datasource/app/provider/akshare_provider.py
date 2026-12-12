@@ -34,8 +34,8 @@ SECURITIES_SCHEMA_VERSION = 2
 # Shared by every daily_bars source (akshare snapshot/history, tencent_batch,
 # sina_batch) so mixed-source days never write inconsistent versions.
 DAILY_BARS_SCHEMA_VERSION = 4
-LIMIT_POOL_SCHEMA_VERSION = 3
-SUSPENSION_SCHEMA_VERSION = 1
+LIMIT_POOL_SCHEMA_VERSION = 4
+SUSPENSION_SCHEMA_VERSION = 2
 CALL_TIMEOUT = 30.0
 
 # When most of the market is missing for the current day, one whole-market
@@ -723,12 +723,18 @@ class AkshareProvider:
             )
 
         rows: list[dict[str, Any]] = []
+        earliest_start: str | None = None
         for _, r in df.iterrows():
             code = normalize_code(r.get("代码"))
             if not code:
                 continue
             start = self._norm_date(r.get("停牌时间"))
             end = self._norm_date(r.get("停牌截止时间"))
+            # The upstream ignores the date filter and returns the current
+            # announcement list, so the earliest start it still carries is the
+            # front edge of the window it can answer for.
+            if start and (earliest_start is None or start < earliest_start):
+                earliest_start = start
             # Keep only names suspended on the requested day.
             if start is None or start > date:
                 continue
@@ -761,11 +767,17 @@ class AkshareProvider:
                 }
             )
 
-        if not rows:
+        if earliest_start is not None and date < earliest_start:
+            # The response cannot describe this day: every announcement it
+            # carries starts after it. A historical backfill treats this as
+            # "upstream has no data", not as a failure.
             raise OutOfRange(
                 "suspension",
                 source=self.name,
-                detail=f"no suspended stocks on {date}",
+                detail=(
+                    f"{date} predates the earliest suspension start "
+                    f"({earliest_start}) still returned by the upstream"
+                ),
             )
 
         return FetchResult(
