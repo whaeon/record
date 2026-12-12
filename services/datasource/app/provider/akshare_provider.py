@@ -304,19 +304,25 @@ class AkshareProvider:
         # topping up a small set of codes the snapshot could not serve.
         single_day = start == end
         today = _date.today().isoformat()
-        few_missing = requested_codes is not None and len(requested_codes) < SNAPSHOT_MIN_CODES
-        if single_day and start == today and _date.today().weekday() < 5 and not few_missing:
-            try:
-                return self._fetch_daily_bars_snapshot(start, requested_codes)
-            except ProviderError as exc:
-                if exc.code == "rate_limited":
-                    raise
-                # Snapshot missing/incomplete -> fall through to per-code top-up.
+        full_market = requested_codes is None or len(requested_codes) >= SNAPSHOT_MIN_CODES
+        # One whole-market snapshot is the only safe live path. Never fall back
+        # to per-code history for the full market: it serializes thousands of
+        # upstream calls and makes the main app's HTTP request time out.
+        if single_day and start == today and _date.today().weekday() < 5 and full_market:
+            return self._fetch_daily_bars_snapshot(start, requested_codes)
+
+        # Historical/range fetches must carry an explicit code batch (the
+        # backfill planner always does). A full-market historical request would
+        # run for hours, so reject it instead of hanging the request.
+        if requested_codes is None:
+            raise ProviderError(
+                "invalid_params",
+                "daily_bars historical/range fetch requires an explicit codes batch; use the backfill planner",
+                dataset="daily_bars",
+                source=self.name,
+            )
 
         codes = requested_codes
-        if codes is None:
-            securities = self._fetch_securities()
-            codes = [row["code"] for row in securities.rows]
 
         rows: list[dict[str, Any]] = []
         raw_parts: list[str] = []

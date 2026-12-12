@@ -70,9 +70,12 @@ type DatasourceService struct {
 
 func NewDatasourceService(baseURL string, runs *repository.DatasourceRepository) *DatasourceService {
 	return &DatasourceService{
-		baseURL:        baseURL,
-		client:         &http.Client{Timeout: 120 * time.Second},
-		backfillClient: &http.Client{Timeout: 300 * time.Second},
+		baseURL: baseURL,
+		// A full-market snapshot or one backfill batch can queue behind the
+		// datasource service's single fetch lock. Keep enough headroom so a
+		// slow-but-healthy upstream is not misreported as "service unavailable".
+		client:         &http.Client{Timeout: 600 * time.Second},
+		backfillClient: &http.Client{Timeout: 600 * time.Second},
 		runs:           runs,
 	}
 }

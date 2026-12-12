@@ -484,14 +484,22 @@ func (s *SchedulerService) maybeFire(now time.Time) {
 // retry. Auto rounds only collect datasets still missing for the day; manual and
 // retry force a full pass. retryOf links a retry to the run it repeats.
 func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, retryOf *int64) (*model.ScheduleRun, error) {
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		return nil, ErrInvalidDate
+	}
+	// A non-trading day has no market data to collect. This guard covers manual
+	// runs and retries (the automatic tick loop already skips closed days) and
+	// prevents a holiday/weekend from fanning out a full-market daily_bars fetch.
+	// It runs before the busy CAS so a closed day is skipped even while a
+	// backfill/correction holds the scheduler lock.
+	if !calendar.IsTradingDay(date) {
+		return s.skipRun(ctx, date, trigger, retryOf, "非交易日，跳过采集")
+	}
 	if !s.acquire() {
 		return nil, ErrSchedulerBusy
 	}
 	defer s.release()
 
-	if _, err := time.Parse("2006-01-02", date); err != nil {
-		return nil, ErrInvalidDate
-	}
 	// Detach from request cancellation so a client disconnect never strands a
 	// run in "running": the pass finalizes and records its outcome regardless.
 	ctx = context.WithoutCancel(ctx)

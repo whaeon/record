@@ -49,7 +49,7 @@ import { ListSkeleton } from "@/components/skeletons"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
 import { datasetShortLabel, sourceLabel } from "@/lib/datasets"
-import { todayISO } from "@/lib/date"
+import { isTradingDay, todayISO } from "@/lib/date"
 import { toastApiError } from "@/lib/notify"
 import { toast } from "sonner"
 import { cn } from "cn"
@@ -515,6 +515,8 @@ export default function CollectionRecordsPage() {
   const [runningNow, setRunningNow] = useState(false)
   const [retryingID, setRetryingID] = useState<number | null>(null)
   const [monitorJob, setMonitorJob] = useState<BackfillJob | null>(null)
+  const today = todayISO()
+  const marketClosed = !isTradingDay(today)
 
   const load = useCallback(
     async (silent = false) => {
@@ -660,9 +662,15 @@ export default function CollectionRecordsPage() {
               <RefreshCw className={loading ? "animate-spin" : ""} />
               刷新
             </Button>
-            <Button type="button" size="sm" onClick={() => void runNow()} disabled={runningNow}>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void runNow()}
+              disabled={runningNow || marketClosed}
+              title={marketClosed ? "今天休市，无需采集" : undefined}
+            >
               {runningNow ? <Loader2 className="animate-spin" /> : <Play />}
-              立即采集今日
+              {marketClosed ? "今日休市" : "立即采集今日"}
             </Button>
           </>
         }
