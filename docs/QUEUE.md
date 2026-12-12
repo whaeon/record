@@ -9,10 +9,9 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-69 | free_float 改为股本变更时点模型 | 数据源/后端 | 高 | — |
 | T-70 | 后台回填作业框架 | 后端 | 高 | — |
 | T-71 | daily_bars 区间分批回填 | 数据源/后端 | 中 | T-70 |
-| T-72 | limit_pool/suspension/free_float 历史补齐 | 数据源/后端 | 中 | T-70, T-69 |
+| T-72 | limit_pool/suspension/free_float 历史补齐 | 数据源/后端 | 中 | T-70 |
 | T-73 | 数据健康总览 | 前端 | 高 | T-70 |
 | T-74 | 采集记录统一与错误归一化 | 前端/后端 | 中 | T-70 |
 | T-75 | 数据集详情与数据浏览整合 | 前端 | 中 | T-73, T-74 |
@@ -30,13 +29,6 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-**T-69 free_float 改为股本变更时点模型**
-- **目标**：把自由流通从「每日市值快照」改为「股本变更时点」模型，市值与自由流通换手率按当日收盘/成交量派生；改 SPEC 数据模型、DATASETS 映射、选股与个股接口读取口径。
-- **范围边界**：允许修改 `services/datasource/app/{schema.sql,catalog.py,provider/{eastmoney_freefloat.py,csv_freefloat.py},ingestion.py,store.py}`、`internal/{repository/datasource.go,service/{selection.go,service.go,datasource.go},handler/{stocks.go,datasource.go},model/model.go}`、`frontend/src/{api/stocks.ts,lib/{stock-format.ts,datasets.ts},components/{stock-detail-card.tsx,stock-search-panel.tsx}}`、`docs/{SPEC.md,DATASETS.md,archive/datasets/*}`；禁止新增选股条件、改十条件公式；禁止保留旧每日表与新模型混读。
-- **关键约束**：存储 grain 为 `(code, effective_date)` 且只存 `free_float_shares`，`free_float_mktcap` 不落库；按 `effective_date <= 目标日` 取每 code 最新一条；市值 = shares × 当日 close，自由流通换手 = volume / shares × 100；选股条件 7 结果口径与旧模型一致；个股详情/搜索新增 `free_float_turnover` 并保留行情 `turnover` 区分命名；CSV 兜底同步为股本变更点语义；「无变更」以成功 0 行记录；schema_version 递增，旧数据不迁移（可重采）并写清处理方式。
-- **验收标准**：无历史每日快照时选股仍能按变更点算市值；个股详情同时返回流通口径与自由流通口径换手；`/api/datasource/data/free_float` 可按 code/日期读到变更点；SPEC/DATASETS 同步。
-- **完成后**：停止等待验收。
 
 **T-70 后台回填作业框架**
 - **目标**：新增可持久化、可取消、可断点续跑的后台回填作业，替代同步阻塞的逐日回填；改 SPEC 的回填接口与数据模型。
