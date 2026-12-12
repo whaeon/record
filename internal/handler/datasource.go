@@ -22,6 +22,9 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.POST("/datasource/test", h.DatasourceTest)
 	api.GET("/datasource/data/:dataset", h.DatasourceData)
 	api.GET("/datasource/coverage", h.DatasourceCoverage)
+	api.GET("/datasource/coverage/:dataset/failures", h.DatasourceCoverageFailures)
+	api.POST("/datasource/coverage/:dataset/ack", h.DatasourceCoverageAck)
+	api.DELETE("/datasource/coverage/:dataset/ack/:date", h.DatasourceCoverageUnack)
 	api.POST("/datasource/backfill", h.DatasourceBackfill)
 	api.GET("/datasource/backfill", h.DatasourceBackfillJobs)
 	api.GET("/datasource/backfill/:id", h.DatasourceBackfillJob)
@@ -65,6 +68,49 @@ func (h *Handler) DatasourceCoverage(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"datasets": list})
+}
+
+// DatasourceCoverageFailures lists a dataset's failed ledger days, split by
+// acknowledgement, so the detail page can offer per-day confirmation.
+func (h *Handler) DatasourceCoverageFailures(c *gin.Context) {
+	dataset := c.Param("dataset")
+	list, err := h.svc.Datasource().Failures(c.Request.Context(), dataset)
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+type coverageAckRequest struct {
+	Date string `json:"date"`
+	Note string `json:"note"`
+}
+
+// DatasourceCoverageAck acknowledges one failed day (body.date) or every
+// unresolved failed day of the dataset (no date). Returns refreshed coverage.
+func (h *Handler) DatasourceCoverageAck(c *gin.Context) {
+	var req coverageAckRequest
+	if err := c.ShouldBindJSON(&req); err != nil && err.Error() != "EOF" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		return
+	}
+	cov, err := h.svc.Datasource().AckFailure(c.Request.Context(), c.Param("dataset"), req.Date, req.Note)
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, cov)
+}
+
+// DatasourceCoverageUnack revokes the acknowledgement of one failed day.
+func (h *Handler) DatasourceCoverageUnack(c *gin.Context) {
+	cov, err := h.svc.Datasource().UnackFailure(c.Request.Context(), c.Param("dataset"), c.Param("date"))
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, cov)
 }
 
 func (h *Handler) DatasourceRuns(c *gin.Context) {
@@ -275,12 +321,17 @@ func publicBackfillJob(job *model.BackfillJob) *model.BackfillJob {
 }
 
 func writeDatasourceError(c *gin.Context, err error) {
-	if errors.Is(err, service.ErrDatasourceUnavailable) {
+	switch {
+	case errors.Is(err, service.ErrDatasourceUnavailable):
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error": "data source service unavailable",
 			"code":  "datasource_unavailable",
 		})
-		return
+	case errors.Is(err, service.ErrUnknownDataset), errors.Is(err, service.ErrInvalidDate):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+	case errors.Is(err, service.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "not_found"})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "internal"})
 	}
-	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "internal"})
 }

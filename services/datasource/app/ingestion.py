@@ -196,6 +196,11 @@ def _upsert_dataset_days(
                     "ELSE EXCLUDED.rows END, "
                     "last_error_code = CASE WHEN EXCLUDED.status IN ('success', 'no_data') "
                     "THEN NULL ELSE EXCLUDED.last_error_code END, "
+                    # T-76: any new attempt clears the manual acknowledgement.
+                    # A repeated failure reactivates the day; a success or
+                    # no_data resolves it (the acknowledgement is irrelevant).
+                    "acknowledged_at = NULL, "
+                    "ack_note = NULL, "
                     "fetched_at = CASE "
                     "WHEN EXCLUDED.status = 'success' THEN EXCLUDED.fetched_at "
                     "WHEN dataset_days.status = 'success' THEN dataset_days.fetched_at "

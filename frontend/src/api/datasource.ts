@@ -79,6 +79,28 @@ export type DatasetCoverage = {
   last_success_at: string
   last_attempt_at: string
   last_error_code: string
+  last_error_date: string
+  unresolved_failed: number
+  acknowledged_failed: number
+  expired_failed: number
+}
+
+// DatasetFailure is one failed ledger day. Acknowledged failures stay visible
+// for auditing but no longer drive coverage status.
+export type DatasetFailure = {
+  date: string
+  error_code: string
+  last_attempt_at: string
+  acknowledged_at: string
+  ack_note: string
+  expired: boolean
+}
+
+export type DatasetFailures = {
+  dataset: string
+  cutoff: string
+  unresolved: DatasetFailure[]
+  acknowledged: DatasetFailure[]
 }
 
 export type TestResult = {
@@ -117,6 +139,36 @@ export async function getCoverage(days = 7): Promise<DatasetCoverage[]> {
   const res = await apiFetch(`/api/datasource/coverage?days=${days}`)
   const body = await parseJson<{ datasets: DatasetCoverage[] }>(res)
   return body.datasets ?? []
+}
+
+// getFailures lists a dataset's failed ledger days, split into unresolved and
+// acknowledged, so the UI can offer per-day confirmation.
+export async function getFailures(dataset: string): Promise<DatasetFailures> {
+  const res = await apiFetch(`/api/datasource/coverage/${encodeURIComponent(dataset)}/failures`)
+  return parseJson<DatasetFailures>(res)
+}
+
+// ackFailure acknowledges one failed day, or all unresolved failures when date
+// is omitted. Returns refreshed coverage.
+export async function ackFailure(
+  dataset: string,
+  date?: string,
+  note = ""
+): Promise<DatasetCoverage> {
+  const res = await apiFetch(`/api/datasource/coverage/${encodeURIComponent(dataset)}/ack`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(date ? { date, note } : { note }),
+  })
+  return parseJson<DatasetCoverage>(res)
+}
+
+export async function unackFailure(dataset: string, date: string): Promise<DatasetCoverage> {
+  const res = await apiFetch(
+    `/api/datasource/coverage/${encodeURIComponent(dataset)}/ack/${encodeURIComponent(date)}`,
+    { method: "DELETE" }
+  )
+  return parseJson<DatasetCoverage>(res)
 }
 
 // listRuns 按数据集/状态/日期直接查原始采集请求；数据集详情页的「最近采集请求」

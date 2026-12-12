@@ -14,16 +14,21 @@ import {
   TableProperties,
 } from "lucide-react"
 import {
+  ackFailure,
   getCapabilities,
   getCoverage,
   getDatasets,
+  getFailures,
   getRouting,
   listBackfillJobs,
   listRuns,
   testConnection,
+  unackFailure,
   type BackfillJob,
   type Capabilities,
   type DatasetCoverage,
+  type DatasetFailure,
+  type DatasetFailures,
   type DatasetSummary,
   type FetchRun,
   type RoutingInfo,
@@ -108,6 +113,57 @@ function InfoRow({ label, children }: { label: string; children: React.ReactNode
     <div>
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <div className="mt-0.5 text-sm">{children}</div>
+    </div>
+  )
+}
+
+// FailureRow renders one failed ledger day with its acknowledgement action.
+function FailureRow({
+  failure,
+  acknowledged,
+  busy,
+  disabled,
+  onAck,
+  onUnack,
+}: {
+  failure: DatasetFailure
+  acknowledged: boolean
+  busy: boolean
+  disabled: boolean
+  onAck: () => void
+  onUnack: () => void
+}) {
+  const kind = failure.error_code ? describeErrorText(failure.error_code) : null
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
+      <span className="font-medium tabular-nums">{failure.date}</span>
+      <span className={toneClass(kind?.tone ?? "destructive")}>
+        {kind?.label ?? failure.error_code ?? "采集失败"}
+      </span>
+      {failure.expired && !acknowledged ? (
+        <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+          历史（不计入需关注）
+        </span>
+      ) : null}
+      <span className="text-muted-foreground">尝试 {fullTimeLabel(failure.last_attempt_at)}</span>
+      {acknowledged ? (
+        <span className="text-muted-foreground">
+          确认于 {fullTimeLabel(failure.acknowledged_at)}
+          {failure.ack_note ? ` · ${failure.ack_note}` : ""}
+        </span>
+      ) : null}
+      <div className="flex-1" />
+      {acknowledged ? (
+        <Button type="button" variant="ghost" size="xs" onClick={onUnack} disabled={disabled}>
+          {busy ? <Loader2 className="animate-spin" /> : null}
+          撤销
+        </Button>
+      ) : (
+        <Button type="button" variant="outline" size="xs" onClick={onAck} disabled={disabled}>
+          {busy ? <Loader2 className="animate-spin" /> : null}
+          标记已处理
+        </Button>
+      )}
     </div>
   )
 }
@@ -218,6 +274,9 @@ export default function DatasetDetailPage() {
   const [routing, setRouting] = useState<RoutingInfo | null>(null)
   const [caps, setCaps] = useState<Capabilities | null>(null)
   const [jobs, setJobs] = useState<BackfillJob[]>([])
+  const [failures, setFailures] = useState<DatasetFailures | null>(null)
+  const [ackNote, setAckNote] = useState("")
+  const [acking, setAcking] = useState<string | null>(null)
   const [loadedOnce, setLoadedOnce] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState("")
@@ -238,13 +297,14 @@ export default function DatasetDetailPage() {
     async (silent = false) => {
       if (!dataset) return
       if (!silent) setLoading(true)
-      const [dsRes, covRes, runRes, routingRes, capRes, jobRes] = await Promise.allSettled([
+      const [dsRes, covRes, runRes, routingRes, capRes, jobRes, failRes] = await Promise.allSettled([
         getDatasets(),
         getCoverage(COVERAGE_DAYS),
         listRuns({ dataset, limit: RUN_LIMIT }),
         getRouting(),
         getCapabilities(),
         listBackfillJobs(20),
+        getFailures(dataset),
       ])
 
       if (dsRes.status === "fulfilled") setDatasets(dsRes.value)
@@ -259,6 +319,7 @@ export default function DatasetDetailPage() {
       if (routingRes.status === "fulfilled") setRouting(routingRes.value)
       if (capRes.status === "fulfilled") setCaps(capRes.value)
       if (jobRes.status === "fulfilled") setJobs(jobRes.value)
+      if (failRes.status === "fulfilled") setFailures(failRes.value)
 
       setLoadedOnce(true)
       if (!silent) setLoading(false)
@@ -324,6 +385,51 @@ export default function DatasetDetailPage() {
     }
     if (from > target) from = target
     setBackfill({ from, to: target })
+  }
+
+  async function ackDay(date: string) {
+    setAcking(`day:${date}`)
+    try {
+      await ackFailure(dataset, date, ackNote.trim())
+      toast.success(`已标记 ${date} 的失败为已处理`)
+      setAckNote("")
+      await load(true)
+    } catch (err) {
+      toastApiError(err, "标记已处理失败")
+    } finally {
+      setAcking(null)
+    }
+  }
+
+  async function ackAllDays() {
+    setAcking("all")
+    try {
+      const cov = await ackFailure(dataset, undefined, ackNote.trim())
+      toast.success(
+        cov.unresolved_failed > 0
+          ? `已确认现有失败，仍有 ${cov.unresolved_failed} 天新的未解决失败`
+          : "已标记全部失败为已处理"
+      )
+      setAckNote("")
+      await load(true)
+    } catch (err) {
+      toastApiError(err, "全部标记失败")
+    } finally {
+      setAcking(null)
+    }
+  }
+
+  async function unackDay(date: string) {
+    setAcking(`unack:${date}`)
+    try {
+      await unackFailure(dataset, date)
+      toast.success(`已撤销 ${date} 的确认`)
+      await load(true)
+    } catch (err) {
+      toastApiError(err, "撤销确认失败")
+    } finally {
+      setAcking(null)
+    }
   }
 
   if (!loadedOnce && loading) {
@@ -525,11 +631,21 @@ export default function DatasetDetailPage() {
               <InfoRow label="最近错误">
                 {errorKind ? (
                   <div className={toneClass(errorKind.tone)}>
-                    <div>{errorKind.label}</div>
+                    <div>
+                      {coverage?.last_error_date ? `${coverage.last_error_date} · ` : ""}
+                      {errorKind.label}
+                      {(coverage?.unresolved_failed ?? 0) > 1
+                        ? `（未解决 ${coverage?.unresolved_failed} 天）`
+                        : ""}
+                    </div>
                     <div className="text-[11px] opacity-90">{errorKind.hint}</div>
                   </div>
                 ) : (
-                  <span className="text-muted-foreground">无</span>
+                  <span className="text-muted-foreground">
+                    {coverage?.acknowledged_failed
+                      ? `无未解决失败 · 已确认 ${coverage.acknowledged_failed} 天`
+                      : "无"}
+                  </span>
                 )}
               </InfoRow>
               <InfoRow label="数据结构">
@@ -608,6 +724,85 @@ export default function DatasetDetailPage() {
               </div>
             )}
           </div>
+
+          {failures && (failures.unresolved.length > 0 || failures.acknowledged.length > 0) ? (
+            <div className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+              <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+                <AlertTriangle className="size-3.5 text-muted-foreground" />
+                <span className="text-xs font-medium">失败处理</span>
+                <span className="text-[11px] text-muted-foreground">
+                  未解决 {failures.unresolved.length} · 已确认 {failures.acknowledged.length}
+                  {failures.cutoff ? ` · 早于 ${failures.cutoff} 的失败视为历史` : ""}
+                </span>
+                <div className="flex-1" />
+                {failures.unresolved.length > 0 ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    onClick={() => void ackAllDays()}
+                    disabled={acking !== null}
+                  >
+                    {acking === "all" ? <Loader2 className="animate-spin" /> : null}
+                    全部标记已处理
+                  </Button>
+                ) : null}
+              </div>
+
+              {failures.unresolved.length > 0 ? (
+                <div className="flex items-center gap-2 border-b px-3 py-2">
+                  <span className="shrink-0 text-[11px] text-muted-foreground">确认备注</span>
+                  <input
+                    value={ackNote}
+                    onChange={(e) => setAckNote(e.target.value)}
+                    placeholder="可选，例如「上游保留窗口外，不再追补」"
+                    className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs max-md:h-11"
+                  />
+                </div>
+              ) : null}
+
+              {failures.unresolved.length === 0 ? (
+                <p className="px-3 py-3 text-xs text-muted-foreground">
+                  没有未解决的失败。确认过的失败保留在下方，可随时撤销。
+                </p>
+              ) : (
+                <div className="divide-y">
+                  {failures.unresolved.map((f) => (
+                    <FailureRow
+                      key={f.date}
+                      failure={f}
+                      acknowledged={false}
+                      busy={acking === `day:${f.date}`}
+                      disabled={acking !== null}
+                      onAck={() => void ackDay(f.date)}
+                      onUnack={() => void unackDay(f.date)}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {failures.acknowledged.length > 0 ? (
+                <details className="group border-t">
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                    <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
+                    已确认的失败（{failures.acknowledged.length}）
+                  </summary>
+                  <div className="divide-y border-t">
+                    {failures.acknowledged.map((f) => (
+                      <FailureRow
+                        key={f.date}
+                        failure={f}
+                        acknowledged
+                        busy={acking === `unack:${f.date}`}
+                        disabled={acking !== null}
+                        onAck={() => void ackDay(f.date)}
+                        onUnack={() => void unackDay(f.date)}
+                      />
+                    ))}
+                  </div>
+                </details>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 

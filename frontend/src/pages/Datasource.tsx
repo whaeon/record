@@ -15,6 +15,7 @@ import {
   getDatasets,
   getRouting,
   listBackfillJobs,
+  ackFailure as apiAckFailure,
   type BackfillJob,
   type DatasetCoverage,
   type DatasetSummary,
@@ -221,9 +222,19 @@ function errorSummary(coverage: DatasetCoverage): { text: string; className: str
     }
   }
   if (coverage.last_error_code) {
+    const when = coverage.last_error_date
+      ? noteDateLabel(coverage.last_error_date)
+      : timeLabel(coverage.last_attempt_at)
+    const extra = coverage.unresolved_failed > 1 ? ` 等 ${coverage.unresolved_failed} 天` : ""
     return {
-      text: `${errorLabel(coverage.last_error_code)} · ${timeLabel(coverage.last_attempt_at)}`,
+      text: `${when} ${errorLabel(coverage.last_error_code)}${extra}`,
       className: "text-destructive",
+    }
+  }
+  if (coverage.acknowledged_failed > 0) {
+    return {
+      text: `已确认 ${coverage.acknowledged_failed} 天失败`,
+      className: "text-muted-foreground",
     }
   }
   return { text: "无", className: "text-muted-foreground" }
@@ -238,7 +249,14 @@ function reasonText(row: HealthRow): string {
     return "上游在可查询区间内没有该数据集的数据，已按「无数据」记录，不是采集故障。常见原因是请求日期早于上游保留窗口（部分上游只保留近 1 个月），换一个更近的区间即可。"
   }
   if (coverage.status === "failed") {
-    return "最近一次采集失败。可先「重试今天」；若持续失败，到采集记录里展开本轮，查看数据集步骤、回退链和原始错误。"
+    const when = coverage.last_error_date
+      ? `最近未解决的失败是 ${coverage.last_error_date}`
+      : "最近有采集失败"
+    const more =
+      coverage.unresolved_failed > 1
+        ? `，共 ${coverage.unresolved_failed} 天未处理${coverage.expired_failed > 0 ? `（其中 ${coverage.expired_failed} 天已超出关注窗口）` : ""}`
+        : ""
+    return `${when}${more}。可以重试该日；确认是上游限制或一次性故障、不再追补时，标记「已处理」后就不再计入需关注（记录仍保留可查）。`
   }
   if (coverage.status === "missing") {
     return `最近 ${COVERAGE_DAYS} 个交易日里有 ${coverage.recent_missing.length} 天没有成功记录。可以用「补齐历史」发起后台作业，也可以等收盘后的自动采集。`
@@ -283,6 +301,7 @@ export default function DatasourcePage() {
   const [loadError, setLoadError] = useState("")
   const [lastLoadedAt, setLastLoadedAt] = useState("")
   const [retrying, setRetrying] = useState<string | null>(null)
+  const [acking, setAcking] = useState(false)
   const [backfill, setBackfill] = useState<BackfillTarget | null>(null)
   const [reasonRow, setReasonRow] = useState<HealthRow | null>(null)
 
@@ -410,9 +429,35 @@ export default function DatasourcePage() {
     }
   }
 
+  async function ackFailures(dataset: string, date?: string) {
+    setAcking(true)
+    try {
+      const cov = await apiAckFailure(dataset, date)
+      toast.success(
+        date
+          ? `已标记 ${date} 的失败为已处理`
+          : `已标记全部失败为已处理（未解决剩余 ${cov.unresolved_failed} 天）`
+      )
+      setReasonRow(null)
+      await load(true)
+    } catch (err) {
+      toastApiError(err, "标记已处理失败")
+    } finally {
+      setAcking(false)
+    }
+  }
+
   function canBackfill(row: HealthRow): boolean {
     const contract = contractByName.get(row.coverage.dataset)
     return !row.coverage.snapshot && contract?.backfillable !== false
+  }
+
+  // 需要关注但失败不在最近交易日时，主按钮就是「查看原因」，行尾不再重复一个入口。
+  function reasonIsPrimary(row: HealthRow): boolean {
+    if (row.state !== "attention") return false
+    const cov = row.coverage
+    if (cov.status === "no_data") return true
+    return Boolean(cov.last_error_date && cov.last_error_date !== target)
   }
 
   function openBackfill(row: HealthRow) {
@@ -454,6 +499,15 @@ export default function DatasourcePage() {
     }
     if (row.state === "attention") {
       if (row.coverage.status === "no_data") {
+        return (
+          <Button type="button" size="sm" variant="outline" onClick={() => setReasonRow(row)}>
+            查看原因
+          </Button>
+        )
+      }
+      const failedToday =
+        !row.coverage.last_error_date || row.coverage.last_error_date === target
+      if (!failedToday) {
         return (
           <Button type="button" size="sm" variant="outline" onClick={() => setReasonRow(row)}>
             查看原因
@@ -711,14 +765,16 @@ export default function DatasourcePage() {
 
                   <div className="flex shrink-0 flex-wrap items-center gap-2 xl:justify-end">
                     {primaryAction(row)}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => setReasonRow(row)}
-                    >
-                      原因
-                    </Button>
+                    {reasonIsPrimary(row) ? null : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setReasonRow(row)}
+                      >
+                        原因
+                      </Button>
+                    )}
                   </div>
                 </div>
               )
@@ -813,14 +869,68 @@ export default function DatasourcePage() {
                     </div>
                   </div>
                   <div className="col-span-2">
-                    <div className="text-[11px] text-muted-foreground">最近错误码</div>
+                    <div className="text-[11px] text-muted-foreground">最近未解决失败</div>
                     <div className={reasonRow.coverage.last_error_code ? "text-destructive" : ""}>
                       {reasonRow.coverage.last_error_code
-                        ? `${errorLabel(reasonRow.coverage.last_error_code)}（${reasonRow.coverage.last_error_code}）`
+                        ? `${reasonRow.coverage.last_error_date || "—"} · ${errorLabel(
+                            reasonRow.coverage.last_error_code
+                          )}（${reasonRow.coverage.last_error_code}）`
                         : "无"}
                     </div>
                   </div>
                 </div>
+
+                {reasonRow.coverage.unresolved_failed > 0 ||
+                reasonRow.coverage.acknowledged_failed > 0 ? (
+                  <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+                    <div className="text-xs text-muted-foreground">
+                      未解决失败 {reasonRow.coverage.unresolved_failed} 天
+                      {reasonRow.coverage.expired_failed > 0
+                        ? `（其中 ${reasonRow.coverage.expired_failed} 天已超出 30 个交易日关注窗口）`
+                        : ""}
+                      {reasonRow.coverage.acknowledged_failed > 0
+                        ? ` · 已确认 ${reasonRow.coverage.acknowledged_failed} 天`
+                        : ""}
+                    </div>
+                    {reasonRow.coverage.unresolved_failed > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {reasonRow.coverage.last_error_date ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            onClick={() =>
+                              void ackFailures(
+                                reasonRow.coverage.dataset,
+                                reasonRow.coverage.last_error_date
+                              )
+                            }
+                            disabled={acking}
+                          >
+                            {acking ? <Loader2 className="animate-spin" /> : null}
+                            标记 {reasonRow.coverage.last_error_date} 已处理
+                          </Button>
+                        ) : null}
+                        {reasonRow.coverage.unresolved_failed > 1 ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => void ackFailures(reasonRow.coverage.dataset)}
+                            disabled={acking}
+                          >
+                            全部标记已处理
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    <Link
+                      to={`/datasource/${encodeURIComponent(reasonRow.coverage.dataset)}`}
+                      className="inline-block text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    >
+                      在数据集详情里逐日确认/撤销
+                    </Link>
+                  </div>
+                ) : null}
 
                 {reasonRow.coverage.recent_missing.length > 0 ? (
                   <div>

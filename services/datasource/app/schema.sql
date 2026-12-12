@@ -131,3 +131,7 @@ CREATE INDEX IF NOT EXISTS idx_dataset_days_status_date ON __SCHEMA__.dataset_da
 ALTER TABLE __SCHEMA__.dataset_days DROP CONSTRAINT IF EXISTS dataset_days_status_check;
 ALTER TABLE __SCHEMA__.dataset_days ADD CONSTRAINT dataset_days_status_check
 	CHECK (status IN ('success', 'failed', 'no_data'));
+-- T-76: manual acknowledgement of a failed day (idempotent). A new failed
+-- attempt for the same day clears both columns, reactivating the failure.
+ALTER TABLE __SCHEMA__.dataset_days ADD COLUMN IF NOT EXISTS acknowledged_at TEXT;
+ALTER TABLE __SCHEMA__.dataset_days ADD COLUMN IF NOT EXISTS ack_note TEXT;

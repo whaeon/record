@@ -241,23 +241,30 @@ func (r *DatasourceRepository) DatasetFetched(ctx context.Context, dataset, date
 
 // DatasetDayStats aggregates the coverage ledger per dataset.
 type DatasetDayStats struct {
-	Dataset       string
-	LatestDate    string
-	EarliestDate  string
-	Days          int
-	NoDataDays    int
-	LastSuccessAt string
-	LastStatus    string
-	LastErrorCode string
-	LastAttemptAt string
+	Dataset            string
+	LatestDate         string
+	EarliestDate       string
+	Days               int
+	NoDataDays         int
+	LastSuccessAt      string
+	LastAttemptAt      string
+	UnresolvedFailed   int
+	ExpiredFailed      int
+	AcknowledgedFailed int
+	LastErrorDate      string
+	LastErrorCode      string
+	LastErrorAttemptAt string
 }
 
 // DatasetDayStats returns one aggregate row per dataset that has any ledger
 // entry. Latest/earliest/days/last_success_at only count days that actually
 // hold data (success); no_data days (outside the upstream window) are counted
 // separately so coverage can tell "source has nothing" from "never collected".
-// The last_* fields describe the most recent attempt of any status.
-func (r *DatasourceRepository) DatasetDayStats(ctx context.Context) ([]DatasetDayStats, error) {
+// Failure counts only cover status='failed': unresolved means not acknowledged
+// by a human, and expired means its date is older than cutoff (so it no longer
+// drives coverage status). last_error_* describe the most recent unresolved
+// failure within the window, not the latest attempt of any status.
+func (r *DatasourceRepository) DatasetDayStats(ctx context.Context, cutoff string) ([]DatasetDayStats, error) {
 	query := `
 		WITH success AS (
 			SELECT dataset,
@@ -273,8 +280,21 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context) ([]DatasetDa
 			FROM datasource.dataset_days
 			WHERE status = 'no_data'
 			GROUP BY dataset
+		), failed AS (
+			SELECT dataset,
+			       COUNT(*) FILTER (WHERE acknowledged_at IS NULL) AS unresolved_failed,
+			       COUNT(*) FILTER (WHERE acknowledged_at IS NULL AND date < $1) AS expired_failed,
+			       COUNT(*) FILTER (WHERE acknowledged_at IS NOT NULL) AS acknowledged_failed
+			FROM datasource.dataset_days
+			WHERE status = 'failed'
+			GROUP BY dataset
+		), lastfail AS (
+			SELECT DISTINCT ON (dataset) dataset, date, last_error_code, last_attempt_at
+			FROM datasource.dataset_days
+			WHERE status = 'failed' AND acknowledged_at IS NULL AND date >= $1
+			ORDER BY dataset, last_attempt_at DESC, date DESC
 		), last AS (
-			SELECT DISTINCT ON (dataset) dataset, status, last_error_code, last_attempt_at
+			SELECT DISTINCT ON (dataset) dataset, last_attempt_at
 			FROM datasource.dataset_days
 			ORDER BY dataset, last_attempt_at DESC, date DESC
 		)
@@ -284,14 +304,20 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context) ([]DatasetDa
 		       COALESCE(success.days, 0),
 		       COALESCE(nodata.no_data_days, 0),
 		       COALESCE(success.last_success_at, ''),
-		       COALESCE(last.status, ''),
-		       COALESCE(last.last_error_code, ''),
-		       COALESCE(last.last_attempt_at, '')
+		       COALESCE(last.last_attempt_at, ''),
+		       COALESCE(failed.unresolved_failed, 0),
+		       COALESCE(failed.expired_failed, 0),
+		       COALESCE(failed.acknowledged_failed, 0),
+		       COALESCE(lastfail.date, ''),
+		       COALESCE(lastfail.last_error_code, ''),
+		       COALESCE(lastfail.last_attempt_at, '')
 		FROM last
 		LEFT JOIN success ON success.dataset = last.dataset
 		LEFT JOIN nodata ON nodata.dataset = last.dataset
+		LEFT JOIN failed ON failed.dataset = last.dataset
+		LEFT JOIN lastfail ON lastfail.dataset = last.dataset
 		ORDER BY last.dataset`
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := r.db.QueryContext(ctx, query, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -300,13 +326,87 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context) ([]DatasetDa
 	for rows.Next() {
 		var s DatasetDayStats
 		if err := rows.Scan(&s.Dataset, &s.LatestDate, &s.EarliestDate, &s.Days,
-			&s.NoDataDays, &s.LastSuccessAt, &s.LastStatus, &s.LastErrorCode,
-			&s.LastAttemptAt); err != nil {
+			&s.NoDataDays, &s.LastSuccessAt, &s.LastAttemptAt,
+			&s.UnresolvedFailed, &s.ExpiredFailed, &s.AcknowledgedFailed,
+			&s.LastErrorDate, &s.LastErrorCode, &s.LastErrorAttemptAt); err != nil {
 			return nil, err
 		}
 		list = append(list, s)
 	}
 	return list, rows.Err()
+}
+
+// DatasetFailedDays lists every failed day of a dataset, newest first. It is
+// small in practice: a day leaves this set as soon as a later attempt succeeds.
+func (r *DatasourceRepository) DatasetFailedDays(ctx context.Context, dataset string) ([]model.DatasetFailure, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT date, COALESCE(last_error_code, ''), last_attempt_at,
+		        COALESCE(acknowledged_at, ''), COALESCE(ack_note, '')
+		 FROM datasource.dataset_days
+		 WHERE dataset = $1 AND status = 'failed'
+		 ORDER BY date DESC`, dataset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []model.DatasetFailure{}
+	for rows.Next() {
+		var f model.DatasetFailure
+		if err := rows.Scan(&f.Date, &f.ErrorCode, &f.LastAttemptAt, &f.AcknowledgedAt, &f.AckNote); err != nil {
+			return nil, err
+		}
+		list = append(list, f)
+	}
+	return list, rows.Err()
+}
+
+// AckDatasetDay marks one failed day as acknowledged. Returns false when the
+// day is not a failed ledger row (nothing to acknowledge).
+func (r *DatasourceRepository) AckDatasetDay(ctx context.Context, dataset, date, note, at string) (bool, error) {
+	var ok int
+	err := r.db.QueryRowContext(ctx,
+		`UPDATE datasource.dataset_days
+		 SET acknowledged_at = $3, ack_note = $4
+		 WHERE dataset = $1 AND date = $2 AND status = 'failed'
+		 RETURNING 1`, dataset, date, at, note).Scan(&ok)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// AckAllFailed acknowledges every unresolved failed day of a dataset.
+func (r *DatasourceRepository) AckAllFailed(ctx context.Context, dataset, note, at string) (int64, error) {
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE datasource.dataset_days
+		 SET acknowledged_at = $2, ack_note = $3
+		 WHERE dataset = $1 AND status = 'failed' AND acknowledged_at IS NULL`,
+		dataset, at, note)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// UnackDatasetDay revokes an acknowledgement. Returns false when the day is not
+// a failed ledger row.
+func (r *DatasourceRepository) UnackDatasetDay(ctx context.Context, dataset, date string) (bool, error) {
+	var ok int
+	err := r.db.QueryRowContext(ctx,
+		`UPDATE datasource.dataset_days
+		 SET acknowledged_at = NULL, ack_note = NULL
+		 WHERE dataset = $1 AND date = $2 AND status = 'failed'
+		 RETURNING 1`, dataset, date).Scan(&ok)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // DatasetCoveredDates returns the set of dates a dataset has a coverage answer

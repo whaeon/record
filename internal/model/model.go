@@ -4,17 +4,40 @@ package model
 // derived from datasource.dataset_days plus the trading calendar, so the UI
 // never has to guess gaps from fetch_runs.
 type DatasetCoverage struct {
-	Dataset       string   `json:"dataset"`
-	Snapshot      bool     `json:"snapshot"`
-	Status        string   `json:"status"` // ok / missing / failed / no_data
-	LatestDate    string   `json:"latest_date"`
-	EarliestDate  string   `json:"earliest_date"`
-	Days          int      `json:"days"`
-	NoDataDays    int      `json:"no_data_days"`
-	RecentMissing []string `json:"recent_missing"`
-	LastSuccessAt string   `json:"last_success_at"`
-	LastAttemptAt string   `json:"last_attempt_at"`
-	LastErrorCode string   `json:"last_error_code"`
+	Dataset            string   `json:"dataset"`
+	Snapshot           bool     `json:"snapshot"`
+	Status             string   `json:"status"` // ok / missing / failed / no_data
+	LatestDate         string   `json:"latest_date"`
+	EarliestDate       string   `json:"earliest_date"`
+	Days               int      `json:"days"`
+	NoDataDays         int      `json:"no_data_days"`
+	RecentMissing      []string `json:"recent_missing"`
+	LastSuccessAt      string   `json:"last_success_at"`
+	LastAttemptAt      string   `json:"last_attempt_at"`
+	LastErrorCode      string   `json:"last_error_code"`
+	LastErrorDate      string   `json:"last_error_date"`     // 未确认失败中最近一天的日期
+	UnresolvedFailed   int      `json:"unresolved_failed"`   // 未确认失败日数（含过期）
+	AcknowledgedFailed int      `json:"acknowledged_failed"` // 已人工确认的失败日数
+	ExpiredFailed      int      `json:"expired_failed"`      // 其中超过窗口、不再计入需关注的
+}
+
+// DatasetFailure is one failed day in the coverage ledger. Acknowledged failures
+// stay visible for auditing but no longer drive coverage status.
+type DatasetFailure struct {
+	Date           string `json:"date"`
+	ErrorCode      string `json:"error_code"`
+	LastAttemptAt  string `json:"last_attempt_at"`
+	AcknowledgedAt string `json:"acknowledged_at"`
+	AckNote        string `json:"ack_note"`
+	Expired        bool   `json:"expired"`
+}
+
+// DatasetFailures lists a dataset's failed days, split by acknowledgement.
+type DatasetFailures struct {
+	Dataset      string           `json:"dataset"`
+	Cutoff       string           `json:"cutoff"` // 早于该日期的未确认失败视为历史
+	Unresolved   []DatasetFailure `json:"unresolved"`
+	Acknowledged []DatasetFailure `json:"acknowledged"`
 }
 
 // StrategyParams is the structured, executable form of a strategy's screening

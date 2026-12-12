@@ -9,8 +9,7 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-76 | 采集失败确认与过期降级 | 数据源/后端/前端 | 中 | — |
-| T-77 | 快照数据集按日台账与退市识别 | 数据源/后端/前端 | 中 | T-76 |
+| T-77 | 快照数据集按日台账与退市识别 | 数据源/后端/前端 | 中 | — |
 
 ## 数据源服务架构约定（长期遵守）
 
@@ -25,13 +24,6 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-**T-76 采集失败确认与过期降级**
-- **目标**：给采集失败一条「后续处理」出口：按「数据集+日期」或整数据集人工确认、失败被后续成功自动清除、旧失败过期降级；健康页与详情页只显示未解决错误且带失败日期。本任务会改 `datasource.dataset_days` 表结构与 `GET /api/datasource/coverage` 契约，需同步 SPEC。
-- **范围边界**：允许修改 `services/datasource/app/{schema.sql,ingestion.py}`（仅台账确认状态与重置）、`internal/{model/model.go,repository/datasource.go,service/datasource.go,handler/datasource.go}`、`frontend/src/{pages/*,components/*,api/*}`、`docs/SPEC.md`；禁止修改采集选源/回退、回填单元规划与调度判定语义。
-- **关键约束**：`dataset_days` 增加 `acknowledged_at`、`ack_note`（幂等迁移，缺省 NULL/空）；同一 `dataset+date` 再次失败必须清空确认并重新激活；成功/无数据仍按现有优先级升级并清空错误码。`coverage` 增加 `last_error_date` 与已确认计数，`last_error_code` 只取「未确认失败」中最近一条；未确认失败超过 30 个交易日仍未成功即视为历史，不计入需关注、不置顶。接口 `POST /api/datasource/coverage/{dataset}/ack`（body `{date?, note?}`，省略 date 表示确认该数据集当前全部未解决失败）与 `DELETE /api/datasource/coverage/{dataset}/ack/{date}`（撤销）；非法数据集/日期 400，重复确认与撤销幂等。前端：健康行显示「失败日期 + 中文类别」并给「标记已处理」；详情页新增「失败处理」区，分「未解决 / 已确认」两段，支持逐日确认、全部确认、撤销与备注；确认仅影响判定与展示，不自动删数据行，旧记录清理另行排期。
-- **验收标准**：造一条历史失败 → 健康页显示失败日期与类别；逐日确认与全部确认后不再计入需关注，详情页可见并列出已确认项；对该日期再次失败会重新激活；该日期后续成功自动清除；超过 30 个交易日的未确认失败不再置顶；重复确认/撤销幂等。
-- **完成后**：停止等待验收。
 
 **T-77 快照数据集按日台账与退市识别**
 - **目标**：让快照数据集（`securities`）能回答「某日有多少票、当天新增/退市了哪些」，并把快照从「按日缺口」判定里彻底剥离。现状：`securities` 只做 `ON CONFLICT(code) DO UPDATE`，退市票永不消失且无标记；快照台账用哨兵日 `1970-01-01` 覆盖写，没有按日历史；健康页仍用「快照/不按日/待采集」这类日频话术展示。本任务会改 `datasource.securities` 表结构与 `coverage` 的快照语义，需同步 SPEC/DATASETS。

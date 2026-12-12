@@ -324,11 +324,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - last_error_code TEXT
 - fetched_at TEXT NOT NULL　—— 最近一次成功时间
 - last_attempt_at TEXT NOT NULL　—— 最近一次尝试时间（成功或失败）
+- acknowledged_at TEXT NULL　—— 人工确认「该日失败已处理」的时间（ISO8601）；NULL 表示未确认（T-76）
+- ack_note TEXT NULL　—— 确认备注，可空（T-76）
 - PRIMARY KEY (dataset, date)；索引：idx_dataset_days_dataset_date (dataset, date DESC)、idx_dataset_days_status_date (status, date DESC)
 - 写入规则：每次采集结束按 `dataset + date` upsert。优先级 `success` > `no_data` > `failed`：失败重试不降级已有成功行（`status`/`rows`/`fetched_at` 保留成功值），只刷新 `last_attempt_at` 与 `last_error_code`；`no_data` 同样不降级已有成功行；后续成功清除错误码并升级状态。
+- 确认重置（T-76）：任何一次新的 upsert 都会清空 `acknowledged_at` / `ack_note`——同一日期再次失败即重新激活失败，成功或 `no_data` 则视为已解决（确认信息不再有意义）。确认只影响覆盖状态与展示，不删除台账行。
 - `no_data`（T-72）：上游对某日确无数据（如 `limit_pool` / `suspension` 超出上游保留窗口，`out_of_range`）时记 `no_data`、`rows=0`，运行记录仍为成功、不判作业失败；失败重试不降级已有 `no_data`，后续成功可升级为 `success`。
-- 语义：区分「采过且为空」「上游确无数据」「从未采集」「最近一次失败」四种状态，是覆盖度与缺口的权威来源。
+- 语义：区分「采过且为空」「上游确无数据」「从未采集」「有未确认失败」「失败已确认」五种情形，是覆盖度与缺口的权威来源。
 - 变更（T-72）：新增 `no_data` 状态；`no_data` 日视为已覆盖（不计入 `recent_missing`）；`free_float` 区间补齐按区间内每个自然日（截至今天）写一条 `success`，`rows` 为该日生效的变更点数。
+- 变更（T-76）：新增 `acknowledged_at` / `ack_note`；未确认失败超过 30 个交易日仍未成功即视为历史（仍保留、仍列出，但不再计入需关注）。
 
 ### Provider 端口与能力矩阵［已实现］
 数据源适配统一走 Provider 端口（`services/datasource/app/provider`）。新增/替换源只加一个 adapter 并在注册表注册，不改服务编排与对外契约。
@@ -509,7 +513,10 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /api/datasource/runs　［已实现］　读 `datasource.fetch_runs`，查询参数 `dataset` / `status` / `from` / `to`（均可选，`from`/`to` 为 `YYYY-MM-DD` 含端点）/ `limit`（默认 50，上限 500）；返回运行记录数组，按 id 倒序（含 `attempts`、`raw_payload`）；`from`/`to` 非法返回 400 `invalid_params`
 - GET  /api/datasource/runs/{id}　［已实现］　读单条运行记录；非法 id 400，不存在 404
 - GET  /api/datasource/data/{dataset}　［已实现］　代理服务 `/datasets/{name}` 只读浏览，透传 `date/start/end/code/codes/board/status/limit/offset`；返回 `{dataset, rows, total, limit, offset}`；上游错误码与状态原样透传（未知数据集 404、参数非法 400）
-- GET  /api/datasource/coverage　［已实现］　读 `datasource.dataset_days` 返回每数据集覆盖摘要，查询参数 `days`（近 N 个交易日，默认 7，范围 1–30）。返回 `{datasets:[{dataset, snapshot, status, latest_date, earliest_date, days, no_data_days, recent_missing, last_success_at, last_attempt_at, last_error_code}]}`；`status` 为 `ok` / `missing` / `failed` / `no_data`；`days` 只计有数据的成功日，`no_data_days` 计上游确无数据日（两者都不计入 `recent_missing`）；近 N 天缺口由后端按内置交易日历计算；快照数据集不参与缺口判断；服务不可达 503 `datasource_unavailable`
+- GET  /api/datasource/coverage　［已实现］　读 `datasource.dataset_days` 返回每数据集覆盖摘要，查询参数 `days`（近 N 个交易日，默认 7，范围 1–30）。返回 `{datasets:[{dataset, snapshot, status, latest_date, earliest_date, days, no_data_days, recent_missing, last_success_at, last_attempt_at, last_error_code, last_error_date, unresolved_failed, acknowledged_failed, expired_failed}]}`；`status` 为 `ok` / `missing` / `failed` / `no_data`；`days` 只计有数据的成功日，`no_data_days` 计上游确无数据日（两者都不计入 `recent_missing`）；近 N 天缺口由后端按内置交易日历计算；快照数据集不参与缺口判断；服务不可达 503 `datasource_unavailable`。T-76：`failed` 仅由「未确认且在 30 个交易日关注窗口内」的失败触发（`unresolved_failed - expired_failed > 0`）；`last_error_code` / `last_error_date` 取窗口内未确认失败中最近一条，不再取任意状态的最近尝试；`acknowledged_failed` 为已人工确认的失败日数
+- GET  /api/datasource/coverage/{dataset}/failures　［已实现］　返回该数据集全部失败日，按确认状态分组：`{dataset, cutoff, unresolved:[{date, error_code, last_attempt_at, acknowledged_at, ack_note, expired}], acknowledged:[...]}`；`cutoff` 为关注窗口起点，`date < cutoff` 的未确认失败 `expired=true`（视为历史）；未知数据集 400 `invalid_params`，服务不可达 503
+- POST /api/datasource/coverage/{dataset}/ack　［已实现］　body `{date?, note?}`；带 `date` 时确认该日失败，省略 `date` 时确认该数据集当前全部未解决失败；重复确认幂等。返回更新后的该数据集覆盖摘要（同 coverage 数组元素结构）；未知数据集/非法日期 400 `invalid_params`，该日不是失败台账 404 `not_found`，服务不可达 503
+- DELETE /api/datasource/coverage/{dataset}/ack/{date}　［已实现］　撤销该日的确认（`acknowledged_at`/`ack_note` 置空），返回更新后的覆盖摘要；该日不是失败台账 404 `not_found`，未知数据集/非法日期 400 `invalid_params`
 - POST /api/datasource/test　［已实现］　body `{dataset, params}`，转发服务 `/datasets/{name}/fetch`，返回 `{dataset, ok, status, elapsed_ms, sample, count, schema_version, attempts, error, error_code, raw}`；上游非 200 作为结构化失败返回（`ok:false`），非桥接错误
 - POST /api/datasource/backfill　［已实现］　body `{dataset, from, to, params?}`；创建后台回填作业并**立即**返回 202 与作业对象 `{id, dataset, status, from, to, params, total_units, done_units, failed_units, rows_written, current_unit, failed_unit_keys, error, created_at, started_at, finished_at, updated_at}`；区间为 `YYYY-MM-DD`（最多 1095 天）。`daily_bars` 作业按「区间 + 代码批」规划：`params.codes` 缺省为 `securities` 全市场，`params.batch_size` 缺省 60（限定 10–100），`total_units` 为批数；`free_float` 为股本变更点模型，整段区间作为 1 个单元（`params={start,end}`），`total_units=1`；`limit_pool` / `suspension` 仅按交易日历展开交易日，`total_units` 为交易日数（区间内无交易日则 400 `invalid_params`）；其余数据集按自然日展开，`total_units` 为天数。作业在后台单 worker 串行执行，逐单元复用同一采集逻辑、每单元持久化进度，不与自动采集并发压上游；已有 pending/running 作业时返回 409 `backfill_in_progress`；区间/代码非法 400 `invalid_params`；`params` 中的内部键（`_` 前缀，如 `_codes`/`_batch_size`/`_retry_units`）不返回前端；`limit_pool` / `suspension` 单元遇到上游 `out_of_range` 视为「该日上游无数据」，记 `dataset_days.status=no_data` 并继续，不判作业失败
 - GET  /api/datasource/backfill　［已实现］　查询参数 `limit`（默认 20，上限 200）；返回最近作业数组，按 id 倒序

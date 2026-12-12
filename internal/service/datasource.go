@@ -20,6 +20,25 @@ import (
 
 var ErrDatasourceUnavailable = errors.New("data source service unavailable")
 
+// ErrUnknownDataset rejects ledger operations for a dataset the contract does
+// not know about.
+var ErrUnknownDataset = errors.New("unknown dataset")
+
+// failureWindowDays is how many trading days a failed ledger day stays
+// actionable. Older unresolved failures are treated as history: they are kept
+// and still listed, but no longer drive coverage status.
+const failureWindowDays = 30
+
+// failureCutoff returns the oldest date still counted as an actionable
+// failure. A failed day dated before it is "expired".
+func failureCutoff(now time.Time) string {
+	window := lastTradingDays(now, failureWindowDays+1)
+	if len(window) == 0 {
+		return calendar.MinDate
+	}
+	return window[0]
+}
+
 // DatasourceUpstreamError carries a non-200 datasource response through so the
 // handler can mirror the upstream status and error body for read endpoints.
 type DatasourceUpstreamError struct {
@@ -187,7 +206,9 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 	if err != nil {
 		return nil, err
 	}
-	stats, err := s.runs.DatasetDayStats(ctx)
+	now := time.Now().In(marketLocation)
+	cutoff := failureCutoff(now)
+	stats, err := s.runs.DatasetDayStats(ctx, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +217,7 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 		byName[st.Dataset] = st
 	}
 
-	trading := lastTradingDays(time.Now().In(marketLocation), recentDays)
+	trading := lastTradingDays(now, recentDays)
 	successDates := map[string]map[string]bool{}
 	if len(trading) > 0 {
 		successDates, err = s.runs.DatasetCoveredDates(ctx, trading[0], trading[len(trading)-1])
@@ -209,16 +230,20 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 	for _, c := range contract {
 		st := byName[c.Name]
 		cov := model.DatasetCoverage{
-			Dataset:       c.Name,
-			Snapshot:      c.Snapshot,
-			LatestDate:    st.LatestDate,
-			EarliestDate:  st.EarliestDate,
-			Days:          st.Days,
-			NoDataDays:    st.NoDataDays,
-			RecentMissing: []string{},
-			LastSuccessAt: st.LastSuccessAt,
-			LastAttemptAt: st.LastAttemptAt,
-			LastErrorCode: st.LastErrorCode,
+			Dataset:            c.Name,
+			Snapshot:           c.Snapshot,
+			LatestDate:         st.LatestDate,
+			EarliestDate:       st.EarliestDate,
+			Days:               st.Days,
+			NoDataDays:         st.NoDataDays,
+			RecentMissing:      []string{},
+			LastSuccessAt:      st.LastSuccessAt,
+			LastAttemptAt:      st.LastAttemptAt,
+			LastErrorCode:      st.LastErrorCode,
+			LastErrorDate:      st.LastErrorDate,
+			UnresolvedFailed:   st.UnresolvedFailed,
+			AcknowledgedFailed: st.AcknowledgedFailed,
+			ExpiredFailed:      st.ExpiredFailed,
 		}
 		if c.Snapshot {
 			// The sentinel date is an implementation detail; snapshots are
@@ -232,10 +257,12 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 				}
 			}
 		}
+		// Only unacknowledged, unexpired failures make a dataset "failed":
+		// a human can acknowledge a day, and old failures age out of the
+		// actionable window (but stay listed for auditing).
+		actionableFailed := st.UnresolvedFailed - st.ExpiredFailed
 		switch {
-		case st.Days == 0 && st.LastStatus == "failed":
-			// A real failure is more actionable than "upstream had nothing",
-			// even when no_data rows exist for other days.
+		case actionableFailed > 0:
 			cov.Status = "failed"
 		case st.Days == 0 && st.NoDataDays > 0:
 			// Collected, but the upstream has nothing for these days (outside
@@ -250,6 +277,113 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 			cov.Status = "ok"
 		}
 		out = append(out, cov)
+	}
+	return out, nil
+}
+
+// validateDatasetDay checks the dataset is in the contract and the optional
+// date is well formed.
+func (s *DatasourceService) validateDatasetDay(ctx context.Context, dataset, date string) error {
+	contract, err := s.Contract(ctx)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, c := range contract {
+		if c.Name == dataset {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("%w: %s", ErrUnknownDataset, dataset)
+	}
+	if date != "" {
+		if _, err := time.Parse("2006-01-02", date); err != nil {
+			return ErrInvalidDate
+		}
+	}
+	return nil
+}
+
+// coverageFor returns one dataset's freshly computed coverage summary.
+func (s *DatasourceService) coverageFor(ctx context.Context, dataset string) (model.DatasetCoverage, error) {
+	list, err := s.Coverage(ctx, 7)
+	if err != nil {
+		return model.DatasetCoverage{}, err
+	}
+	for _, c := range list {
+		if c.Dataset == dataset {
+			return c, nil
+		}
+	}
+	return model.DatasetCoverage{}, fmt.Errorf("%w: %s", ErrUnknownDataset, dataset)
+}
+
+// AckFailure acknowledges one failed day, or every currently unresolved failed
+// day of the dataset when date is empty. Acknowledgement only affects status and
+// display; the ledger rows are kept. Returns the refreshed coverage summary.
+func (s *DatasourceService) AckFailure(ctx context.Context, dataset, date, note string) (model.DatasetCoverage, error) {
+	if err := s.validateDatasetDay(ctx, dataset, date); err != nil {
+		return model.DatasetCoverage{}, err
+	}
+	at := time.Now().In(marketLocation).Format(time.RFC3339)
+	if date != "" {
+		ok, err := s.runs.AckDatasetDay(ctx, dataset, date, note, at)
+		if err != nil {
+			return model.DatasetCoverage{}, err
+		}
+		if !ok {
+			return model.DatasetCoverage{}, fmt.Errorf("%w: %s has no failed day %s", ErrNotFound, dataset, date)
+		}
+	} else if _, err := s.runs.AckAllFailed(ctx, dataset, note, at); err != nil {
+		return model.DatasetCoverage{}, err
+	}
+	return s.coverageFor(ctx, dataset)
+}
+
+// UnackFailure revokes the acknowledgement of one failed day.
+func (s *DatasourceService) UnackFailure(ctx context.Context, dataset, date string) (model.DatasetCoverage, error) {
+	if date == "" {
+		return model.DatasetCoverage{}, ErrInvalidDate
+	}
+	if err := s.validateDatasetDay(ctx, dataset, date); err != nil {
+		return model.DatasetCoverage{}, err
+	}
+	ok, err := s.runs.UnackDatasetDay(ctx, dataset, date)
+	if err != nil {
+		return model.DatasetCoverage{}, err
+	}
+	if !ok {
+		return model.DatasetCoverage{}, fmt.Errorf("%w: %s has no failed day %s", ErrNotFound, dataset, date)
+	}
+	return s.coverageFor(ctx, dataset)
+}
+
+// Failures lists a dataset's failed days split into unresolved and
+// acknowledged, with the actionable cutoff so the UI can mark history.
+func (s *DatasourceService) Failures(ctx context.Context, dataset string) (model.DatasetFailures, error) {
+	if err := s.validateDatasetDay(ctx, dataset, ""); err != nil {
+		return model.DatasetFailures{}, err
+	}
+	cutoff := failureCutoff(time.Now().In(marketLocation))
+	rows, err := s.runs.DatasetFailedDays(ctx, dataset)
+	if err != nil {
+		return model.DatasetFailures{}, err
+	}
+	out := model.DatasetFailures{
+		Dataset:      dataset,
+		Cutoff:       cutoff,
+		Unresolved:   []model.DatasetFailure{},
+		Acknowledged: []model.DatasetFailure{},
+	}
+	for _, f := range rows {
+		f.Expired = f.Date < cutoff
+		if f.AcknowledgedAt == "" {
+			out.Unresolved = append(out.Unresolved, f)
+		} else {
+			out.Acknowledged = append(out.Acknowledged, f)
+		}
 	}
 	return out, nil
 }
