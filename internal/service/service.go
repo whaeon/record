@@ -109,12 +109,50 @@ func (s *Service) RunAutoMetrics(ctx context.Context, req AutoMetricsRequest) ([
 
 // ParseStrategy compiles prose and previews the matches for a date.
 func (s *Service) ParseStrategy(ctx context.Context, detail, date string) (ParsedStrategy, error) {
-	res, err := s.selection.ParseAndPreview(ctx, detail, date)
+	res, err := s.selection.ParseAndPreview(ctx, detail, date, s.loadParseLexicon(ctx))
 	if err != nil {
 		return ParsedStrategy{}, err
 	}
 	s.recordParseUnknowns(ctx, res.Warnings, detail)
 	return res, nil
+}
+
+// loadParseLexicon builds the runtime synonym/clause tables from the user
+// schema. Errors degrade to the built-in lexicon only.
+func (s *Service) loadParseLexicon(ctx context.Context) *ParseLexicon {
+	if s.metrics == nil {
+		return nil
+	}
+	entries, err := s.metrics.ListParseLexicon(ctx)
+	if err != nil {
+		return nil
+	}
+	lex := &ParseLexicon{
+		Synonyms: map[string]string{},
+		Clauses:  map[string][]model.StrategyCondition{},
+	}
+	for _, e := range entries {
+		if !e.Enabled {
+			continue
+		}
+		switch e.Kind {
+		case "synonym":
+			var m struct {
+				To string `json:"to"`
+			}
+			if json.Unmarshal([]byte(e.Mapping), &m) == nil && m.To != "" {
+				lex.Synonyms[e.Normalized] = normalizeText(m.To, nil)
+			}
+		case "clause":
+			var m struct {
+				Conditions []model.StrategyCondition `json:"conditions"`
+			}
+			if json.Unmarshal([]byte(e.Mapping), &m) == nil && len(m.Conditions) > 0 {
+				lex.Clauses[e.Normalized] = m.Conditions
+			}
+		}
+	}
+	return lex
 }
 
 // recordParseUnknowns logs unrecognised fragments without affecting the save.
@@ -171,7 +209,7 @@ func (s *Service) CreateStrategy(ctx context.Context, name, detail string, param
 		}
 		compiled = *ir
 	} else {
-		parsed, _, warnings, perr := ParseStrategyText(detail)
+		parsed, _, warnings, perr := ParseStrategyText(detail, s.loadParseLexicon(ctx))
 		if perr != nil {
 			return nil, perr
 		}
@@ -243,7 +281,7 @@ func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail str
 		}
 		compiled = *ir
 	} else {
-		parsed, _, warnings, perr := ParseStrategyText(detail)
+		parsed, _, warnings, perr := ParseStrategyText(detail, s.loadParseLexicon(ctx))
 		if perr != nil {
 			return nil, perr
 		}
@@ -660,4 +698,100 @@ func isUniqueConstraint(err error) bool {
 	return strings.Contains(msg, "UNIQUE constraint failed") ||
 		strings.Contains(msg, "duplicate key value violates unique constraint") ||
 		strings.Contains(msg, "SQLSTATE 23505")
+}
+
+// ParseUnknowns lists unresolved strategy-text fragments.
+func (s *Service) ParseUnknowns(ctx context.Context, limit int) ([]model.ParseUnknown, error) {
+	return s.metrics.ListParseUnknowns(ctx, limit)
+}
+
+// SetParseUnknownStatus marks a fragment as new / mapped / ignored.
+func (s *Service) SetParseUnknownStatus(ctx context.Context, normalized, status string) error {
+	switch status {
+	case "new", "mapped", "ignored":
+	default:
+		return fmt.Errorf("%w: unknown status %q", ErrInvalidIR, status)
+	}
+	return s.metrics.SetParseUnknownStatus(ctx, normalized, status)
+}
+
+// ParseLexicon lists user-maintained synonyms/clause mappings.
+func (s *Service) ParseLexicon(ctx context.Context) ([]model.ParseLexiconEntry, error) {
+	return s.metrics.ListParseLexicon(ctx)
+}
+
+// SaveParseLexicon validates and stores one synonym or clause mapping.
+func (s *Service) SaveParseLexicon(ctx context.Context, phrase, kind, mapping, unknown string) (model.ParseLexiconEntry, error) {
+	phrase = strings.TrimSpace(phrase)
+	if phrase == "" {
+		return model.ParseLexiconEntry{}, fmt.Errorf("%w: phrase is required", ErrInvalidIR)
+	}
+	normalized := normalizeText(phrase, nil)
+	if normalized == "" {
+		return model.ParseLexiconEntry{}, fmt.Errorf("%w: phrase is empty after normalisation", ErrInvalidIR)
+	}
+	switch kind {
+	case "synonym":
+		var m struct {
+			To string `json:"to"`
+		}
+		if err := json.Unmarshal([]byte(mapping), &m); err != nil || strings.TrimSpace(m.To) == "" {
+			return model.ParseLexiconEntry{}, fmt.Errorf("%w: synonym mapping needs {to}", ErrInvalidIR)
+		}
+	case "clause":
+		var m struct {
+			Conditions []model.StrategyCondition `json:"conditions"`
+		}
+		if err := json.Unmarshal([]byte(mapping), &m); err != nil || len(m.Conditions) == 0 {
+			return model.ParseLexiconEntry{}, fmt.Errorf("%w: clause mapping needs conditions", ErrInvalidIR)
+		}
+		ir := model.StrategyIR{Version: model.IRVersion, Logic: "and", Conditions: m.Conditions}
+		if err := model.ValidateIR(ir); err != nil {
+			return model.ParseLexiconEntry{}, fmt.Errorf("%w: %v", ErrInvalidIR, err)
+		}
+	default:
+		return model.ParseLexiconEntry{}, fmt.Errorf("%w: kind must be synonym or clause", ErrInvalidIR)
+	}
+	entry := model.ParseLexiconEntry{
+		Phrase:     phrase,
+		Normalized: normalized,
+		Kind:       kind,
+		Mapping:    mapping,
+		Enabled:    true,
+		Source:     "user",
+		CreatedAt:  nowISO(),
+	}
+	id, err := s.metrics.UpsertParseLexicon(ctx, entry)
+	if err != nil {
+		return model.ParseLexiconEntry{}, err
+	}
+	entry.ID = id
+	if unknown != "" {
+		_ = s.metrics.SetParseUnknownStatus(ctx, unknown, "mapped")
+	}
+	return entry, nil
+}
+
+// SetParseLexiconEnabled toggles one entry.
+func (s *Service) SetParseLexiconEnabled(ctx context.Context, id int64, enabled bool) error {
+	ok, err := s.metrics.SetParseLexiconEnabled(ctx, id, enabled)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteParseLexicon removes one entry.
+func (s *Service) DeleteParseLexicon(ctx context.Context, id int64) error {
+	ok, err := s.metrics.DeleteParseLexicon(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	return nil
 }

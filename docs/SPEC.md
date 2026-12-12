@@ -134,7 +134,8 @@ JSON：`{version, logic, conditions:[{field, op, value}]}`；`version=1`，`logi
 - 执行：引擎逐票计算上述字段并求值；需要但缺失的字段（如无自由流通市值）视为该条件不满足
 - 迁移：启动时把 `ir` 为空的策略与修订按旧 `params` 编译为等价 IR（幂等）；之后引擎只读 IR
 - 文本解析（T-82，parser_version=2）：确定性流水线「归一化 → 同义词/否定词典 → 槽位模板」，不调用外部模型。同义词覆盖 ST 的多种说法（非/不是/去除/排除/不要/避开/规避）、次新/新股、涨停/封板、连板/几连板、开盘/高开、自由流通市值/流通市值等；数字支持中文数字与单位（二十亿到一百五十亿）。模板覆盖：近 N 个交易日区间振幅、排除 ST/次新、主板/创业板/科创板/北交所、开盘≠涨停、自由流通市值区间、昨日涨停/未涨停、股价上限、涨幅下限、连板上限、开盘涨幅、振幅区间。未识别片段以 `warnings` 返回并异步记录（不阻断保存）
-- 未识别记录（T-82）：`strategy_parse_unknowns`（用户 schema）保存 `normalized`（唯一）、原文片段、出现次数、首次/最近时间、示例策略、解析器版本；解析与保存都会 upsert 计数，供后续补词条（维护页见 T-83）
+- 未识别记录（T-82）：`strategy_parse_unknowns`（用户 schema）保存 `normalized`（唯一）、原文片段、出现次数、首次/最近时间、示例策略、解析器版本、`status`（new / mapped / ignored）；解析与保存都会 upsert 计数，供后续补词条
+- 用户词条（T-83）：`strategy_parse_lexicon`（用户 schema）保存 `phrase`、`normalized`、`kind`（synonym / clause）、`mapping`（JSON：同义词 `{to}` 或整句 `{conditions}`）、`enabled`、`source`、`created_at`；`UNIQUE(normalized, kind)`。解析顺序：内置同义词 → 用户同义词（长词优先）→ 整句映射 → 槽位模板；词条保存前用 IR 校验，停用/删除后立即不再生效，历史 IR 不自动重写
 - 兼容：创建/更新省略 `ir` 时按 `params` 编译（旧客户端可用）；建议新客户端总是提交 IR
 
 ### 策略可执行参数（strategies.params）［旧版·仅兼容］
@@ -483,6 +484,12 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 写库与幂等：按 (date, strategy_id) upsert 到 `strategy_metrics`，写 `source='auto'` 及 provenance；重复执行同参数结果为 update，不产生重复行；若目标行已是 `manual`，保留原值并返回 `kept_manual`。
 - POST /api/selection/run　［已实现］　body `{date, strategy_ids?}`；无 strategy_ids 时对全部启用策略计算。返回 `{date, results:[SelectionResult]}`；`SelectionResult` 含 date、strategy_id、strategy_name、status（computed / written / kept_manual）、total_picks、limit_up_count、failed_limit_count、picks、datasets（各数据集 schema_version / rows 版本快照）。错误：date 非法 400 `invalid_params`；`daily_bars` 缺失 422 `no_data`；无启用策略 422 `no_active_strategies`；数据源服务不可用 503 `datasource_unavailable`。
 - POST /api/strategies/:id/auto　［已实现］　body `{date}`；对单个策略计算并写库，返回单个 `SelectionResult`；策略不存在 404。错误码同上。
+- GET  /api/parse/unknowns?limit=　［已实现·T-83］　未识别片段列表，按出现次数倒序（默认 200，上限 500）；返回 `[{normalized, fragment, count, first_seen, last_seen, sample_detail, parser_version, status}]`
+- POST /api/parse/unknowns/status　［已实现·T-83］　body `{normalized, status}`，status 为 new / mapped / ignored；成功 204；非法 status 400
+- GET  /api/parse/lexicon　［已实现·T-83］　用户词条列表（新建优先）；返回 `[{id, phrase, normalized, kind, mapping, enabled, source, created_at}]`
+- POST /api/parse/lexicon　［已实现·T-83］　body `{phrase, kind, mapping, unknown?}`；kind=synonym 时 mapping 必须含非空 `to`，kind=clause 时必须含至少一个合法 `conditions`；保存成功返回词条；提供 `unknown` 时把对应未识别片段标记为 mapped；非法 400 `invalid_ir`
+- PUT  /api/parse/lexicon/:id/enabled　［已实现·T-83］　body `{enabled}`；不存在 404；成功 204
+- DELETE /api/parse/lexicon/:id　［已实现·T-83］　删除词条；不存在 404；成功 204
 - POST /api/strategies/parse　［已实现·T-82］　body `{detail, date?}`（date 缺省最近交易日）；规则解析策略内容为 IR 并试算该日，**不写策略表**；返回 `{detail, date, parser:"rule", ir, explanation:[可读条件], warnings:[未识别片段], preview:SelectionResult}`；全部未识别时返回空 IR 与 warnings，不报错；日期非法 400 `invalid_params`；数据缺失 422；数据源不可用 503；未识别片段同时写入 `strategy_parse_unknowns`
 - POST /api/selection/preview　［已实现·T-82］　body `{date, ir}`；按 IR 计算该日命中票但**不写任何表**，返回 `SelectionResult`（status=computed）；用于表单预览命中数与名单。date 非法 400 `invalid_params`；IR 非法 400 `invalid_ir`；`daily_bars` 缺失 422 `no_data`；数据源不可用 503。
 

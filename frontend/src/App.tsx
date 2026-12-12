@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { Database, History, LineChart, LogOut, Menu, NotebookPen, Target } from "lucide-react"
+import { BookMarked, Database, History, LineChart, LogOut, Menu, NotebookPen, Target } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { ExportMenu } from "@/components/export-menu"
@@ -19,6 +19,7 @@ import MetricsChart from "@/pages/MetricsChart"
 import { Login } from "@/pages/Login"
 import ReviewNotes from "@/pages/ReviewNotes"
 import TrackingPage from "@/pages/Tracking"
+import ParseLexiconPage from "@/pages/ParseLexicon"
 import DatasourcePage from "@/pages/Datasource"
 import DatasetDetailPage from "@/pages/DatasetDetail"
 import CollectionRecordsPage from "@/pages/CollectionRecords"
@@ -37,6 +38,7 @@ const navGroups = [
     items: [
       { to: "/datasource", label: "数据健康", icon: Database, end: true },
       { to: "/datasource/runs", label: "采集记录", icon: History, end: false },
+      { to: "/parse-lexicon", label: "解析词条", icon: BookMarked, end: false },
     ],
   },
 ] as const
@@ -182,6 +184,7 @@ function App() {
               <Route path="/" element={<MetricsChart />} />
               <Route path="/chart" element={<ChartRedirect />} />
               <Route path="/tracking" element={<TrackingPage />} />
+              <Route path="/parse-lexicon" element={<ParseLexiconPage />} />
               <Route path="/notes" element={<ReviewNotes />} />
               <Route path="/datasource" element={<DatasourcePage />} />
               <Route path="/datasource/runs" element={<CollectionRecordsPage />} />

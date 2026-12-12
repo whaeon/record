@@ -141,3 +141,17 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_parse_unknowns (
 	parser_version INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_parse_unknowns_count ON __SCHEMA__.strategy_parse_unknowns (count DESC, last_seen DESC);
+-- T-83: user-maintained parse lexicon and unknown-fragment status.
+ALTER TABLE __SCHEMA__.strategy_parse_unknowns ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'new';
+CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_parse_lexicon (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	phrase TEXT NOT NULL,
+	normalized TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('synonym', 'clause')),
+	mapping TEXT NOT NULL DEFAULT '{}',
+	enabled BOOLEAN NOT NULL DEFAULT TRUE,
+	source TEXT NOT NULL DEFAULT 'user',
+	created_at TEXT NOT NULL,
+	UNIQUE (normalized, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_parse_lexicon_kind ON __SCHEMA__.strategy_parse_lexicon (kind, enabled);

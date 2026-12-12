@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -20,6 +21,12 @@ func (h *Handler) registerSelection(api *gin.RouterGroup) {
 	api.POST("/strategies/:id/auto", h.RunStrategyAutoMetrics)
 	api.POST("/selection/preview", h.PreviewSelection)
 	api.POST("/strategies/parse", h.ParseStrategy)
+	api.GET("/parse/unknowns", h.ParseUnknowns)
+	api.POST("/parse/unknowns/status", h.ParseUnknownStatus)
+	api.GET("/parse/lexicon", h.ParseLexicon)
+	api.POST("/parse/lexicon", h.SaveParseLexicon)
+	api.PUT("/parse/lexicon/:id/enabled", h.SetParseLexiconEnabled)
+	api.DELETE("/parse/lexicon/:id", h.DeleteParseLexicon)
 	api.GET("/strategies/:id/picks", h.StrategyPicks)
 	api.GET("/strategies/:id/pick-days", h.StrategyPickDays)
 }
@@ -171,4 +178,96 @@ func writeSelectionError(c *gin.Context, err error) {
 	default:
 		writeError(c, err)
 	}
+}
+
+
+// ParseUnknowns lists unresolved strategy-text fragments.
+func (h *Handler) ParseUnknowns(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "200"))
+	list, err := h.svc.ParseUnknowns(c.Request.Context(), limit)
+	if err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+// ParseUnknownStatus marks a fragment as new / mapped / ignored.
+func (h *Handler) ParseUnknownStatus(c *gin.Context) {
+	var req struct {
+		Normalized string `json:"normalized"`
+		Status     string `json:"status"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Normalized == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "normalized and status are required", "code": "invalid_params"})
+		return
+	}
+	if err := h.svc.SetParseUnknownStatus(c.Request.Context(), req.Normalized, req.Status); err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// ParseLexicon lists user-maintained parse entries.
+func (h *Handler) ParseLexicon(c *gin.Context) {
+	list, err := h.svc.ParseLexicon(c.Request.Context())
+	if err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+// SaveParseLexicon stores one synonym or clause mapping.
+func (h *Handler) SaveParseLexicon(c *gin.Context) {
+	var req struct {
+		Phrase  string `json:"phrase"`
+		Kind    string `json:"kind"`
+		Mapping string `json:"mapping"`
+		Unknown string `json:"unknown"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		return
+	}
+	entry, err := h.svc.SaveParseLexicon(c.Request.Context(), req.Phrase, req.Kind, req.Mapping, req.Unknown)
+	if err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, entry)
+}
+
+// SetParseLexiconEnabled toggles one entry.
+func (h *Handler) SetParseLexiconEnabled(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "enabled is required", "code": "invalid_params"})
+		return
+	}
+	if err := h.svc.SetParseLexiconEnabled(c.Request.Context(), id, *req.Enabled); err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// DeleteParseLexicon removes one entry.
+func (h *Handler) DeleteParseLexicon(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	if err := h.svc.DeleteParseLexicon(c.Request.Context(), id); err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }

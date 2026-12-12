@@ -681,3 +681,97 @@ func (r *MetricRepository) PickDays(ctx context.Context, strategyID int64, from,
 	}
 	return list, rows.Err()
 }
+
+// ListParseUnknowns returns unresolved fragments, most frequent first.
+func (r *MetricRepository) ListParseUnknowns(ctx context.Context, limit int) ([]model.ParseUnknown, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT normalized, fragment, count, first_seen, last_seen,
+		        sample_detail, parser_version, status
+		 FROM strategy_parse_unknowns
+		 ORDER BY count DESC, last_seen DESC
+		 LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []model.ParseUnknown{}
+	for rows.Next() {
+		var u model.ParseUnknown
+		if err := rows.Scan(&u.Normalized, &u.Fragment, &u.Count, &u.FirstSeen,
+			&u.LastSeen, &u.SampleDetail, &u.ParserVersion, &u.Status); err != nil {
+			return nil, err
+		}
+		list = append(list, u)
+	}
+	return list, rows.Err()
+}
+
+// SetParseUnknownStatus marks one fragment as new / mapped / ignored.
+func (r *MetricRepository) SetParseUnknownStatus(ctx context.Context, normalized, status string) error {
+	_, err := q(ctx, r.db).ExecContext(ctx,
+		`UPDATE strategy_parse_unknowns SET status = $1 WHERE normalized = $2`,
+		status, normalized)
+	return err
+}
+
+// ListParseLexicon returns all user-maintained entries, newest first.
+func (r *MetricRepository) ListParseLexicon(ctx context.Context) ([]model.ParseLexiconEntry, error) {
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT id, phrase, normalized, kind, mapping, enabled, source, created_at
+		 FROM strategy_parse_lexicon ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []model.ParseLexiconEntry{}
+	for rows.Next() {
+		var e model.ParseLexiconEntry
+		if err := rows.Scan(&e.ID, &e.Phrase, &e.Normalized, &e.Kind, &e.Mapping,
+			&e.Enabled, &e.Source, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, e)
+	}
+	return list, rows.Err()
+}
+
+// UpsertParseLexicon inserts or updates one entry.
+func (r *MetricRepository) UpsertParseLexicon(ctx context.Context, e model.ParseLexiconEntry) (int64, error) {
+	var id int64
+	err := q(ctx, r.db).QueryRowContext(ctx,
+		`INSERT INTO strategy_parse_lexicon (phrase, normalized, kind, mapping, enabled, source, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 ON CONFLICT (normalized, kind) DO UPDATE SET
+		   phrase = EXCLUDED.phrase,
+		   mapping = EXCLUDED.mapping,
+		   enabled = EXCLUDED.enabled
+		 RETURNING id`,
+		e.Phrase, e.Normalized, e.Kind, e.Mapping, e.Enabled, e.Source, e.CreatedAt,
+	).Scan(&id)
+	return id, err
+}
+
+// SetParseLexiconEnabled toggles one entry.
+func (r *MetricRepository) SetParseLexiconEnabled(ctx context.Context, id int64, enabled bool) (bool, error) {
+	res, err := q(ctx, r.db).ExecContext(ctx,
+		`UPDATE strategy_parse_lexicon SET enabled = $1 WHERE id = $2`, enabled, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// DeleteParseLexicon removes one entry.
+func (r *MetricRepository) DeleteParseLexicon(ctx context.Context, id int64) (bool, error) {
+	res, err := q(ctx, r.db).ExecContext(ctx,
+		`DELETE FROM strategy_parse_lexicon WHERE id = $1`, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}

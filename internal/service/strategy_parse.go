@@ -22,6 +22,35 @@ const ParserVersion = 2
 
 var segmentSplit = regexp.MustCompile(`[,，;；。、\n]+`)
 
+// ParseLexicon carries user-maintained synonyms and whole-clause mappings.
+type ParseLexicon struct {
+	Synonyms map[string]string
+	Clauses  map[string][]model.StrategyCondition
+}
+
+func (l *ParseLexicon) sortedSynonyms() []struct{ from, to string } {
+	if l == nil || len(l.Synonyms) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(l.Synonyms))
+	for k := range l.Synonyms {
+		keys = append(keys, k)
+	}
+	// Longest first so overlapping phrases cannot shadow the specific one.
+	for i := 0; i < len(keys); i++ {
+		for j := i + 1; j < len(keys); j++ {
+			if len(keys[j]) > len(keys[i]) {
+				keys[i], keys[j] = keys[j], keys[i]
+			}
+		}
+	}
+	out := make([]struct{ from, to string }, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, struct{ from, to string }{k, l.Synonyms[k]})
+	}
+	return out
+}
+
 // synonymPairs canonicalise common paraphrases before template matching.
 var synonymPairs = []struct{ from, to string }{
 	{"特别处理", "ST"},
@@ -209,7 +238,7 @@ func atof(raw string) float64 {
 
 // normalizeText converts full-width punctuation, lowercases latin letters and
 // replaces Chinese numerals that carry a unit with Arabic digits.
-func normalizeText(detail string) string {
+func normalizeText(detail string, lex *ParseLexicon) string {
 	text := strings.NewReplacer(
 		"％", "%", "，", ",", "；", ";", "。", ".", "、", ",",
 		"（", "(", "）", ")", "：", ":", "～", "~", "—", "-", "－", "-",
@@ -217,6 +246,9 @@ func normalizeText(detail string) string {
 	text = strings.ToLower(text)
 	text = normalizeChineseNumbers(text)
 	for _, pair := range synonymPairs {
+		text = strings.ReplaceAll(text, pair.from, pair.to)
+	}
+	for _, pair := range lex.sortedSynonyms() {
 		text = strings.ReplaceAll(text, pair.from, pair.to)
 	}
 	return text
@@ -298,8 +330,8 @@ func normalizeChineseNumbers(text string) string {
 // warnings for clauses no rule understood. It never fails on unrecognised
 // prose: an empty IR is returned together with warnings, and the caller records
 // them for later lexicon updates.
-func ParseStrategyText(detail string) (model.StrategyIR, []string, []string, error) {
-	text := normalizeText(detail)
+func ParseStrategyText(detail string, lex *ParseLexicon) (model.StrategyIR, []string, []string, error) {
+	text := normalizeText(detail, lex)
 	segments := segmentSplit.Split(text, -1)
 	conds := []model.StrategyCondition{}
 	warnings := []string{}
@@ -310,7 +342,26 @@ func ParseStrategyText(detail string) (model.StrategyIR, []string, []string, err
 			continue
 		}
 		matched := false
+		if lex != nil {
+			if mapped, ok := lex.Clauses[seg]; ok && len(mapped) > 0 {
+				for _, c := range mapped {
+					key := fmt.Sprintf("%s|%s|%v|%d", c.Field, c.Op, c.Value, c.Window)
+					if seen[key] {
+						continue
+					}
+					seen[key] = true
+					conds = append(conds, c)
+				}
+				matched = true
+			}
+		}
+		if matched {
+			// clause mapping wins over templates
+		}
 		for _, rule := range parseRules {
+			if matched {
+				break
+			}
 			m := rule.re.FindStringSubmatch(seg)
 			if m == nil {
 				continue
@@ -351,13 +402,13 @@ type ParsedStrategy struct {
 }
 
 // ParseAndPreview compiles prose and screens the date without writing anything.
-func (s *SelectionService) ParseAndPreview(ctx context.Context, detail, date string) (ParsedStrategy, error) {
+func (s *SelectionService) ParseAndPreview(ctx context.Context, detail, date string, lex *ParseLexicon) (ParsedStrategy, error) {
 	if date == "" {
 		if days := lastTradingDays(time.Now().In(marketLocation), 1); len(days) > 0 {
 			date = days[0]
 		}
 	}
-	ir, explanation, warnings, _ := ParseStrategyText(detail)
+	ir, explanation, warnings, _ := ParseStrategyText(detail, lex)
 	preview := model.SelectionResult{Date: date, Status: "computed", Picks: []model.Pick{}}
 	if len(ir.Conditions) > 0 {
 		res, err := s.Preview(ctx, date, ir)

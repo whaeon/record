@@ -33,7 +33,7 @@ func TestParseSynonyms(t *testing.T) {
 	cases := []string{"非ST", "不是ST", "去除ST", "排除ST", "不要ST", "避开ST", "规避ST"}
 	want := wantSet(model.StrategyCondition{Field: model.FieldIsST, Op: "eq", Value: false})
 	for _, text := range cases {
-		ir, _, warnings, err := ParseStrategyText(text)
+		ir, _, warnings, err := ParseStrategyText(text, nil)
 		if err != nil {
 			t.Fatalf("%q: %v", text, err)
 		}
@@ -47,7 +47,7 @@ func TestParseSynonyms(t *testing.T) {
 }
 
 func TestParseChineseNumbers(t *testing.T) {
-	ir, _, warnings, err := ParseStrategyText("自由流通市值二十亿到一百五十亿")
+	ir, _, warnings, err := ParseStrategyText("自由流通市值二十亿到一百五十亿", nil)
 	if err != nil || len(warnings) > 0 {
 		t.Fatalf("err=%v warnings=%v", err, warnings)
 	}
@@ -60,7 +60,7 @@ func TestParseChineseNumbers(t *testing.T) {
 }
 
 func TestParseChineseRangeWithoutUnitOnFirst(t *testing.T) {
-	ir, _, warnings, err := ParseStrategyText("自由流通市值在二十至一百五十亿之间")
+	ir, _, warnings, err := ParseStrategyText("自由流通市值在二十至一百五十亿之间", nil)
 	if err != nil || len(warnings) > 0 {
 		t.Fatalf("err=%v warnings=%v", err, warnings)
 	}
@@ -83,7 +83,7 @@ func TestParseComparators(t *testing.T) {
 		{"连板大于2", model.StrategyCondition{Field: model.FieldConsecutive, Op: "gt", Value: 2.0}},
 	}
 	for _, c := range cases {
-		ir, _, warnings, err := ParseStrategyText(c.text)
+		ir, _, warnings, err := ParseStrategyText(c.text, nil)
 		if err != nil || len(warnings) > 0 {
 			t.Fatalf("%q: err=%v warnings=%v", c.text, err, warnings)
 		}
@@ -94,8 +94,28 @@ func TestParseComparators(t *testing.T) {
 	}
 }
 
+func TestParseLexiconSynonymAndClause(t *testing.T) {
+	lex := &ParseLexicon{
+		Synonyms: map[string]string{"盘子": "流通市值"},
+		Clauses: map[string][]model.StrategyCondition{
+			"小盘股": {{Field: model.FieldFreeFloatCap, Op: "lte", Value: 50.0}},
+		},
+	}
+	ir, _, warnings, err := ParseStrategyText("盘子二十到五十亿,小盘股", lex)
+	if err != nil || len(warnings) > 0 {
+		t.Fatalf("err=%v warnings=%v", err, warnings)
+	}
+	want := wantSet(
+		model.StrategyCondition{Field: model.FieldFreeFloatCap, Op: "between", Value: []any{20.0, 50.0}},
+		model.StrategyCondition{Field: model.FieldFreeFloatCap, Op: "lte", Value: 50.0},
+	)
+	if !reflect.DeepEqual(conditionSet(ir), want) {
+		t.Fatalf("got %v", conditionSet(ir))
+	}
+}
+
 func TestParseWindowRange(t *testing.T) {
-	ir, _, warnings, err := ParseStrategyText("最近10个交易日内区间最高价超过区间最低价15%")
+	ir, _, warnings, err := ParseStrategyText("最近10个交易日内区间最高价超过区间最低价15%", nil)
 	if err != nil || len(warnings) > 0 {
 		t.Fatalf("err=%v warnings=%v", err, warnings)
 	}
@@ -114,7 +134,7 @@ func TestParsePrevLimitUp(t *testing.T) {
 		"昨天没涨停":    false,
 	}
 	for text, wantVal := range cases {
-		ir, _, warnings, err := ParseStrategyText(text)
+		ir, _, warnings, err := ParseStrategyText(text, nil)
 		if err != nil || len(warnings) > 0 {
 			t.Fatalf("%q: err=%v warnings=%v", text, err, warnings)
 		}
@@ -126,7 +146,7 @@ func TestParsePrevLimitUp(t *testing.T) {
 }
 
 func TestParseUnknownIsRecordedNotFatal(t *testing.T) {
-	ir, _, warnings, err := ParseStrategyText("非ST,近期有资金流入")
+	ir, _, warnings, err := ParseStrategyText("非ST,近期有资金流入", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -139,7 +159,7 @@ func TestParseUnknownIsRecordedNotFatal(t *testing.T) {
 }
 
 func TestParseAllUnknownSavesEmptyIR(t *testing.T) {
-	ir, explanation, warnings, err := ParseStrategyText("有资金流入")
+	ir, explanation, warnings, err := ParseStrategyText("有资金流入", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
