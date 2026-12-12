@@ -516,6 +516,21 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/schedule/run　［已实现］　body `{date?}`（省略取今日）；手动触发一轮（强制全量），返回该 `ScheduleRun`；执行中 409 `scheduler_busy`
 - POST /api/schedule/runs/:id/retry　［已实现］　body `{date?}`（省略沿用原记录日期）；重跑并写入 `trigger='retry'`、`retry_of=原 id` 的新记录，返回该 `ScheduleRun`；记录不存在 404；执行中 409 `scheduler_busy`
 
+### 自动历史补齐（auto-backfill）［已实现·T-85］
+后台规划器在空闲窗口按覆盖缺口渐进回填历史数据，创建的是普通 `backfill_jobs`，复用单 worker、逐单元进度、取消与重试。配置项（后端环境变量）：
+- `AUTO_BACKFILL_ENABLED`（缺省 true）：是否启用自动补齐循环
+- `AUTO_BACKFILL_WINDOW`（缺省 `20:00-08:00`，`HH:MM-HH:MM`，可跨零点）：允许自动创建作业的时间窗
+- `AUTO_BACKFILL_MAX_UNITS_PER_DAY`（缺省 200）：每日自动补齐单元配额（按自然日重置，按已处理单元累计；取消或未开始的单元不占额度）
+- `AUTO_BACKFILL_LOOKBACK_DAYS`（缺省 365）：只规划最近 N 天内的缺口
+- `AUTO_BACKFILL_RANGE_DAYS`（缺省 20）：单次作业最多覆盖的交易日数（`daily_bars` / `free_float` 除外）
+- `AUTO_BACKFILL_MAX_ATTEMPTS`（缺省 3）：同一区间（数据集+起止）最多创建/重试次数，按作业历史累计（跨日、跨重启），超过后跳过，避免死循环
+- `AUTO_BACKFILL_DATASETS`（缺省 `daily_bars,limit_pool,suspension,free_float`）：规划顺序即优先级；`securities` 为快照，不参与按日补齐
+- 缺口来源：`datasource.dataset_days` 中 `no_data` 视为已覆盖；`success` 默认视为已覆盖，但 `daily_bars` 额外要求该日 `rows >= 500`（区间批次会让整段日期先出现少量行，行数达到可交易规模才算补齐）；覆盖按数据集分别计算，新增数据集不需改动规划器
+- 规划规则：每分钟检查一次；仅当处于运行窗口、不在盘后自动采集时段（`SCHEDULE_TIME` ~ `SCHEDULE_DEADLINE`，即窗口与采集时段重叠时等到当日截止后再补）、无 pending/running 作业、且当日配额未用完时，取每个数据集「最近的缺口日」为一个区间终点，向过去取至多 `RANGE_DAYS` 个交易日；`daily_bars` 用全市场代码批（自动补齐固定批大小 100，批数超过当日剩余配额则跳过该数据集，留给次日）；`free_float` 整段区间为 1 个单元；数据集按配置顺序轮转（每次创建作业后切到下一个），避免单个大数据集的积压长期饿死其它数据集
+- 重试与熔断：自动作业失败后，下次运行时优先重试其失败单元，直至该区间达到 `MAX_ATTEMPTS`（按作业历史累计，跨日与重启后仍生效）；上游不可用/限流沿用采集器熔断，恢复后继续
+- 优先级与互斥：手动创建回填作业时，若当前活动作业是自动作业，先取消自动作业（单元边界生效）再创建手动作业；自动规划器不会在手动作业活动时创建新作业
+- 状态可见：`GET /api/datasource/auto-backfill` 返回当前配置、是否暂停、是否在窗口内、今日已用配额（由当天自动作业的已处理单元汇总，重启不清零）、活动作业进度、上次规划与下次窗口时间；暂停状态仅存于进程内，重启恢复为运行
+
 ### 复盘
 - GET /api/notes/:date ［已实现］　不存在返回 200 + 空 content
 - PUT /api/notes/:date ［已实现］　upsert
@@ -579,6 +594,10 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/datasource/backfill/{id}/cancel　［已实现］　请求取消 pending/running 作业；取消在单元边界生效，已写数据保留；返回更新后的作业；作业不存在或已终态 404
 - POST /api/datasource/backfill/{id}/retry　［已实现］　为已结束作业创建只重跑 `failed_unit_keys` 的新作业（202），新作业 `total_units` = 失败单元数；成功单元不重复抓取（主键幂等）；作业无失败单元或仍在 pending/running 时返回 400 `invalid_params`；已有活动作业 409 `backfill_in_progress`
 - 作业终态：全部成功 `success`；部分失败 `partial`；全部失败或数据源不可达 `failed`；取消 `cancelled`。旧同步 `POST /api/datasource/backfill`（逐日阻塞返回）已删除
+- GET  /api/datasource/auto-backfill　［已实现·T-85］　返回自动补齐状态 `{enabled, paused, window, window_active, units_today, max_units, lookback_days, range_days, max_attempts, datasets, active_job_id, active_dataset, active_status, active_unit, active_done, active_total, last_plan, last_run_at, next_run_at}`
+- POST /api/datasource/auto-backfill/pause　［已实现·T-85］　暂停自动创建作业（不影响手动回填与已在跑的作业），返回最新状态
+- POST /api/datasource/auto-backfill/resume　［已实现·T-85］　恢复自动补齐，返回最新状态
+- POST /api/datasource/auto-backfill/run　［已实现·T-85］　忽略时间窗立即规划一次（仍受暂停、配额、活动作业限制），返回最新状态；无缺口或无配额时状态不变
 - 代理层错误：服务不可达/非 200（非浏览透传）→ 503 `datasource_unavailable`
 
 #### 个股搜索与详情（Go，`/api/stocks/*`）［已实现］

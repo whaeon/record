@@ -524,10 +524,11 @@ func (r *DatasourceRepository) UnackDatasetDay(ctx context.Context, dataset, dat
 // DatasetCoveredDates returns the set of dates a dataset has a coverage answer
 // for within [from, to], keyed by dataset. A no_data day counts as covered: the
 // source was asked and has nothing, so it is not a coverage gap.
-func (r *DatasourceRepository) DatasetCoveredDates(ctx context.Context, from, to string) (map[string]map[string]bool, error) {
+func (r *DatasourceRepository) DatasetCoveredDates(ctx context.Context, from, to string, minRows int) (map[string]map[string]bool, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT dataset, date FROM datasource.dataset_days
-		 WHERE status IN ('success', 'no_data') AND date >= $1 AND date <= $2`, from, to)
+		 WHERE (status = 'no_data' OR (status = 'success' AND rows >= $3))
+		   AND date >= $1 AND date <= $2`, from, to, minRows)
 	if err != nil {
 		return nil, err
 	}

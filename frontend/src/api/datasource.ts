@@ -271,6 +271,49 @@ export type BackfillJob = {
   updated_at: string
 }
 
+// AutoBackfillStatus mirrors the backend automatic historical backfill planner.
+export type AutoBackfillStatus = {
+  enabled: boolean
+  paused: boolean
+  window: string
+  window_active: boolean
+  units_today: number
+  max_units: number
+  lookback_days: number
+  range_days: number
+  max_attempts: number
+  datasets: string[]
+  active_job_id: number
+  active_dataset: string
+  active_status: string
+  active_unit: string
+  active_done: number
+  active_total: number
+  last_plan: string
+  last_run_at: string
+  next_run_at: string
+}
+
+export async function getAutoBackfillStatus(): Promise<AutoBackfillStatus> {
+  const res = await apiFetch("/api/datasource/auto-backfill")
+  return parseJson<AutoBackfillStatus>(res)
+}
+
+export async function pauseAutoBackfill(): Promise<AutoBackfillStatus> {
+  const res = await apiFetch("/api/datasource/auto-backfill/pause", { method: "POST" })
+  return parseJson<AutoBackfillStatus>(res)
+}
+
+export async function resumeAutoBackfill(): Promise<AutoBackfillStatus> {
+  const res = await apiFetch("/api/datasource/auto-backfill/resume", { method: "POST" })
+  return parseJson<AutoBackfillStatus>(res)
+}
+
+export async function runAutoBackfill(): Promise<AutoBackfillStatus> {
+  const res = await apiFetch("/api/datasource/auto-backfill/run", { method: "POST" })
+  return parseJson<AutoBackfillStatus>(res)
+}
+
 export async function createBackfillJob(
   dataset: string,
   from: string,

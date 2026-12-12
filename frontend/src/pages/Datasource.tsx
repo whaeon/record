@@ -11,11 +11,16 @@ import {
   ShieldAlert,
 } from "lucide-react"
 import {
+  getAutoBackfillStatus,
   getCoverage,
   getDatasets,
   getRouting,
   listBackfillJobs,
+  pauseAutoBackfill,
+  resumeAutoBackfill,
+  runAutoBackfill,
   ackFailure as apiAckFailure,
+  type AutoBackfillStatus,
   type BackfillJob,
   type DatasetCoverage,
   type DatasetSummary,
@@ -321,6 +326,8 @@ export default function DatasourcePage() {
   const [acking, setAcking] = useState(false)
   const [backfill, setBackfill] = useState<BackfillTarget | null>(null)
   const [reasonRow, setReasonRow] = useState<HealthRow | null>(null)
+  const [auto, setAuto] = useState<AutoBackfillStatus | null>(null)
+  const [autoBusy, setAutoBusy] = useState(false)
 
   const today = todayISO()
   const target = lastTradingDayOnOrBefore(today)
@@ -329,12 +336,13 @@ export default function DatasourcePage() {
   const load = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true)
-      const [covRes, dsRes, jobRes, routingRes, sessionRes] = await Promise.allSettled([
+      const [covRes, dsRes, jobRes, routingRes, sessionRes, autoRes] = await Promise.allSettled([
         getCoverage(COVERAGE_DAYS),
         getDatasets(),
         listBackfillJobs(20),
         getRouting(),
         getScheduleSession(target),
+        getAutoBackfillStatus(),
       ])
 
       if (covRes.status === "fulfilled") {
@@ -349,6 +357,7 @@ export default function DatasourcePage() {
       if (jobRes.status === "fulfilled") setJobs(jobRes.value)
       if (routingRes.status === "fulfilled") setRouting(routingRes.value)
       setSession(sessionRes.status === "fulfilled" ? sessionRes.value : null)
+      if (autoRes.status === "fulfilled") setAuto(autoRes.value)
 
       setLoadedOnce(true)
       if (!silent) setLoading(false)
@@ -432,6 +441,38 @@ export default function DatasourcePage() {
     }
     return null
   })()
+
+  async function toggleAuto() {
+    if (!auto) return
+    setAutoBusy(true)
+    try {
+      const next = auto.paused ? await resumeAutoBackfill() : await pauseAutoBackfill()
+      setAuto(next)
+      toast.success(next.paused ? "已暂停自动补齐" : "已继续自动补齐")
+    } catch (err) {
+      toastApiError(err, "切换自动补齐失败")
+    } finally {
+      setAutoBusy(false)
+    }
+  }
+
+  async function runAutoNow() {
+    setAutoBusy(true)
+    try {
+      const next = await runAutoBackfill()
+      setAuto(next)
+      if (next.active_job_id > 0) {
+        toast.success("已创建自动补齐作业，进度会显示在下方")
+        void load(true)
+      } else {
+        toast.message("当前没有可补的缺口，或今日配额已用完")
+      }
+    } catch (err) {
+      toastApiError(err, "启动自动补齐失败")
+    } finally {
+      setAutoBusy(false)
+    }
+  }
 
   async function retryDataset(dataset: string) {
     setRetrying(dataset)
@@ -691,6 +732,72 @@ export default function DatasourcePage() {
             <AlertTriangle className="size-3.5 shrink-0" />
           )}
           {sessionHint.text}
+        </div>
+      ) : null}
+
+      {auto ? (
+        <div className="rounded-lg border px-3 py-2.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="flex items-center gap-2 text-xs font-medium">
+              <History className="size-3.5" />
+              自动补齐
+            </div>
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 text-[11px]",
+                !auto.enabled
+                  ? "bg-muted text-muted-foreground"
+                  : auto.paused
+                    ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                    : auto.window_active
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      : "bg-sky-500/10 text-sky-700 dark:text-sky-400"
+              )}
+            >
+              {!auto.enabled
+                ? "未启用"
+                : auto.paused
+                  ? "已暂停"
+                  : auto.window_active
+                    ? "运行窗口内"
+                    : "等待窗口"}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              今日 {Math.min(auto.units_today, auto.max_units)}/{auto.max_units} 单元
+              {auto.units_today >= auto.max_units ? "（今日配额已用完）" : ""} · 窗口{" "}
+              {auto.window} · 回看 {auto.lookback_days} 天 · 同一缺口最多尝试 {auto.max_attempts} 次
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void runAutoNow()}
+                disabled={autoBusy || !auto.enabled}
+              >
+                立即补一次
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void toggleAuto()}
+                disabled={autoBusy || !auto.enabled}
+              >
+                {auto.paused ? "继续" : "暂停"}
+              </Button>
+            </div>
+          </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {auto.active_job_id > 0
+              ? `正在补齐 ${auto.active_dataset ? datasetShortLabel(auto.active_dataset) : ""} ${auto.active_done}/${auto.active_total}${auto.active_unit ? ` · ${auto.active_unit}` : ""}`
+              : auto.last_plan
+                ? `上次：${auto.last_plan}`
+                : auto.units_today > 0
+                  ? `今日已处理 ${auto.units_today} 个单元；空闲时按缺口从近到远补。`
+                  : "还没有自动补齐记录；空闲时按缺口从近到远补。"}
+            {auto.enabled && !auto.paused && auto.next_run_at ? ` · 下次运行 ${auto.next_run_at}` : ""}
+          </p>
         </div>
       ) : null}
 

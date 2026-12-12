@@ -9,7 +9,7 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-85 | 数据自动补齐 | 后端/前端 | 高 | — |
+| — | 暂无未完成任务 | — | — | — |
 
 ## 数据源服务架构约定（长期遵守）
 
@@ -25,18 +25,7 @@
 
 ## 任务简报
 
-**T-85 数据自动补齐**
-- **目标**：让系统在空闲时段自动、渐进地补齐历史数据，优先保证策略近期所需窗口；数据不足时不要让策略悄悄失效。当前只有手动回填，自动调度只采当天。
-- **范围边界**：允许修改 `internal/{service/{scheduler.go,datasource.go},repository/{backfill.go,datasource.go},handler/*}`、`frontend/src/{pages/Datasource.tsx,components/*,api/*}`、`docs/{SPEC.md,QUEUE.md}`、`docker-compose.yml`（新增环境变量）；禁止修改采集源、字段语义与筛选逻辑。
-- **关键约束**：
-  - 缺口来源：用 `datasource.dataset_days` / coverage 计算每个数据集缺失的交易日；为每个数据集维护「已覆盖前沿」，优先补最近缺口，再逐步前推。
-  - 自动计划：调度循环在「没有 pending/running 回填作业、且不在盘后自动采集时段」时，按缺口创建回填作业；单 worker 串行，不与手动/自动采集并发。
-  - 配额与窗口：可配置 `AUTO_BACKFILL_ENABLED`（缺省 true）、运行窗口 `AUTO_BACKFILL_WINDOW`（缺省 `20:00-08:00`）、每日最大单元数 `AUTO_BACKFILL_MAX_UNITS_PER_DAY`（缺省 200）、回看上限 `AUTO_BACKFILL_LOOKBACK_DAYS`（缺省 365）；达到配额后当天停止。
-  - 数据集优先：`securities` → `daily_bars` → `limit_pool` / `suspension` → `free_float`；`limit_pool` / `suspension` 只在上游可覆盖窗口内补，`out_of_range` 记 `no_data` 不算失败。
-  - 重试与熔断：失败单元自动重试有次数上限（缺省 2 次），超过后跳过并在健康页提示，避免死循环；数据源不可用/限流时暂停自动补齐，恢复后继续。
-  - 可见与可控：健康页展示自动补齐状态（当前数据集、区间、进度、今日已用配额、下次运行），提供暂停/继续；手动创建作业时自动补齐让路。
-- **验收标准**：人为制造近期缺口后，系统在运行窗口内自动创建并完成回填作业，coverage 显示补齐；暂停后不再自动创建；手动回填优先且不被自动作业阻塞；失败单元重试达上限后不再无限重试；每日单元数不超过配额；自动补齐不影响当天盘后采集与选股。
-- **完成后**：停止等待验收。
+（暂无）
 
 ## 想法池（未排期）
 

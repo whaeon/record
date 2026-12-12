@@ -223,7 +223,7 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 	trading := lastTradingDays(now, recentDays)
 	successDates := map[string]map[string]bool{}
 	if len(trading) > 0 {
-		successDates, err = s.runs.DatasetCoveredDates(ctx, trading[0], trading[len(trading)-1])
+		successDates, err = s.runs.DatasetCoveredDates(ctx, trading[0], trading[len(trading)-1], 0)
 		if err != nil {
 			return nil, err
 		}
@@ -468,6 +468,17 @@ func lastTradingDays(end time.Time, n int) []string {
 		days[i], days[j] = days[j], days[i]
 	}
 	return days
+}
+
+// CoveredDates returns the dates a dataset has a coverage answer for within
+// [from,to] (no_data, or success with at least minRows rows). Used by the
+// auto-backfill planner so a partially fetched range is still a gap.
+func (s *DatasourceService) CoveredDates(ctx context.Context, dataset, from, to string, minRows int) (map[string]bool, error) {
+	all, err := s.runs.DatasetCoveredDates(ctx, from, to, minRows)
+	if err != nil {
+		return nil, err
+	}
+	return all[dataset], nil
 }
 
 // StockBars returns one code's daily candles for the K-line view.

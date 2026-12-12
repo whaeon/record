@@ -87,6 +87,26 @@ type SchedulerService struct {
 	backfill     *repository.BackfillRepository
 	backfillOnce sync.Once
 	backfillWake chan struct{}
+
+	// Automatic historical backfill planner (T-85).
+	autoEnabled      bool
+	autoWindow       string
+	autoStartMin     int
+	autoEndMin       int
+	autoMaxUnits     int
+	autoLookbackDays int
+	autoRangeDays    int
+	autoMaxAttempts  int
+	autoDatasets     []string
+	autoPaused       bool
+	autoMu           sync.Mutex
+	autoUnitsDay     string
+	autoUnitsToday   int
+	autoRetried      map[int64]bool
+	autoLastPlan     string
+	autoLastRun      time.Time
+	autoCursor       int
+	autoOnce         sync.Once
 }
 
 // NewSchedulerService builds the scheduler from environment configuration.
@@ -130,6 +150,33 @@ func NewSchedulerService(
 			explicit = parts
 		}
 	}
+	autoEnabled := true
+	if raw := os.Getenv("AUTO_BACKFILL_ENABLED"); raw != "" {
+		if v, err := strconv.ParseBool(raw); err == nil {
+			autoEnabled = v
+		}
+	}
+	autoWindow := strings.TrimSpace(os.Getenv("AUTO_BACKFILL_WINDOW"))
+	if autoWindow == "" {
+		autoWindow = "20:00-08:00"
+	}
+	autoStartMin, autoEndMin := parseWindowMinutes(autoWindow)
+	autoMaxUnits := envInt("AUTO_BACKFILL_MAX_UNITS_PER_DAY", 200)
+	autoLookback := envInt("AUTO_BACKFILL_LOOKBACK_DAYS", 365)
+	autoRange := envInt("AUTO_BACKFILL_RANGE_DAYS", 20)
+	autoAttempts := envInt("AUTO_BACKFILL_MAX_ATTEMPTS", 3)
+	autoDatasets := []string{"daily_bars", "limit_pool", "suspension", "free_float"}
+	if raw := strings.TrimSpace(os.Getenv("AUTO_BACKFILL_DATASETS")); raw != "" {
+		parsed := []string{}
+		for _, p := range strings.Split(raw, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				parsed = append(parsed, p)
+			}
+		}
+		if len(parsed) > 0 {
+			autoDatasets = parsed
+		}
+	}
 	return &SchedulerService{
 		db:               database,
 		ds:               ds,
@@ -144,7 +191,54 @@ func NewSchedulerService(
 		explicitDatasets: explicit,
 		backfill:         repository.NewBackfillRepository(database),
 		backfillWake:     make(chan struct{}, 1),
+		autoEnabled:      autoEnabled,
+		autoWindow:       autoWindow,
+		autoStartMin:     autoStartMin,
+		autoEndMin:       autoEndMin,
+		autoMaxUnits:     autoMaxUnits,
+		autoLookbackDays: autoLookback,
+		autoRangeDays:    autoRange,
+		autoMaxAttempts:  autoAttempts,
+		autoDatasets:     autoDatasets,
+		autoRetried:      map[int64]bool{},
 	}
+}
+
+// envInt reads a positive integer env var with a default.
+func envInt(key string, def int) int {
+	if raw := os.Getenv(key); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
+			return v
+		}
+	}
+	return def
+}
+
+// parseWindowMinutes parses "HH:MM-HH:MM" into start/end minutes.
+func parseWindowMinutes(raw string) (int, int) {
+	parts := strings.Split(raw, "-")
+	if len(parts) != 2 {
+		return 20 * 60, 8 * 60
+	}
+	start, ok1 := parseHHMM(parts[0])
+	end, ok2 := parseHHMM(parts[1])
+	if !ok1 || !ok2 {
+		return 20 * 60, 8 * 60
+	}
+	return start, end
+}
+
+func parseHHMM(raw string) (int, bool) {
+	parts := strings.Split(strings.TrimSpace(raw), ":")
+	if len(parts) != 2 {
+		return 0, false
+	}
+	h, err1 := strconv.Atoi(parts[0])
+	m, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
 }
 
 // Start begins the background tick loop (no-op if already started).
@@ -153,6 +247,9 @@ func (s *SchedulerService) Start() {
 	// enabled: manual backfills must still work on demand.
 	s.backfillOnce.Do(func() {
 		go s.backfillLoop()
+	})
+	s.autoOnce.Do(func() {
+		go s.autoBackfillLoop()
 	})
 	s.loop.Do(func() {
 		if !s.enabled {
@@ -847,12 +944,21 @@ func (s *SchedulerService) planDailyBarsRange(
 	}
 	sort.Strings(codes)
 	batch := batchSizeFromParams(params)
-	return map[string]any{
+	plan := map[string]any{
 		"start":       from,
 		"end":         to,
 		"_codes":      codes,
 		"_batch_size": batch,
-	}, (len(codes) + batch - 1) / batch, nil
+	}
+	// Preserve planner metadata (e.g. the automatic-backfill marker) so retries
+	// and status reporting can still recognize the job's origin.
+	for k, v := range params {
+		if _, exists := plan[k]; exists || k == "codes" || k == "batch_size" {
+			continue
+		}
+		plan[k] = v
+	}
+	return plan, (len(codes) + batch - 1) / batch, nil
 }
 
 // batchSizeFromParams reads the batch size from explicit params (planning) or
@@ -1080,6 +1186,7 @@ func (s *SchedulerService) CreateBackfillJob(ctx context.Context, dataset, from,
 		}
 		totalUnits = len(units)
 	}
+	autoJob, _ := params["_auto"].(bool)
 	var job *model.BackfillJob
 	err = s.withUserSchema(ctx, func(ctx context.Context) error {
 		active, err := s.backfill.Active(ctx)
@@ -1087,7 +1194,21 @@ func (s *SchedulerService) CreateBackfillJob(ctx context.Context, dataset, from,
 			return err
 		}
 		if active != nil {
-			return ErrBackfillActive
+			// Manual work takes precedence: stop a running automatic job and
+			// let the caller queue its own. The worker stops at the next unit
+			// boundary and the new job runs immediately after.
+			if !autoJob && isAutoJob(active) {
+				ok, cerr := s.backfill.Cancel(ctx, active.ID, nowISO())
+				if cerr != nil {
+					return cerr
+				}
+				if !ok {
+					return ErrBackfillActive
+				}
+				log.Printf("backfill: manual job preempted auto job #%d", active.ID)
+			} else {
+				return ErrBackfillActive
+			}
 		}
 		now := nowISO()
 		job = &model.BackfillJob{

@@ -31,6 +31,10 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.GET("/datasource/backfill/:id", h.DatasourceBackfillJob)
 	api.POST("/datasource/backfill/:id/cancel", h.DatasourceBackfillCancel)
 	api.POST("/datasource/backfill/:id/retry", h.DatasourceBackfillRetry)
+	api.GET("/datasource/auto-backfill", h.DatasourceAutoBackfill)
+	api.POST("/datasource/auto-backfill/pause", h.DatasourceAutoBackfillPause)
+	api.POST("/datasource/auto-backfill/resume", h.DatasourceAutoBackfillResume)
+	api.POST("/datasource/auto-backfill/run", h.DatasourceAutoBackfillRun)
 }
 
 func (h *Handler) DatasourceCapabilities(c *gin.Context) {
@@ -241,6 +245,30 @@ func (h *Handler) DatasourceBackfill(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusAccepted, publicBackfillJob(job))
+}
+
+// DatasourceAutoBackfill reports the automatic historical backfill planner.
+func (h *Handler) DatasourceAutoBackfill(c *gin.Context) {
+	c.JSON(http.StatusOK, h.svc.Scheduler().AutoBackfillStatus(c.Request.Context()))
+}
+
+// DatasourceAutoBackfillPause suspends automatic gap filling until resumed.
+func (h *Handler) DatasourceAutoBackfillPause(c *gin.Context) {
+	h.svc.Scheduler().SetAutoBackfillPaused(true)
+	c.JSON(http.StatusOK, h.svc.Scheduler().AutoBackfillStatus(c.Request.Context()))
+}
+
+// DatasourceAutoBackfillResume re-enables automatic gap filling.
+func (h *Handler) DatasourceAutoBackfillResume(c *gin.Context) {
+	h.svc.Scheduler().SetAutoBackfillPaused(false)
+	c.JSON(http.StatusOK, h.svc.Scheduler().AutoBackfillStatus(c.Request.Context()))
+}
+
+// DatasourceAutoBackfillRun plans and creates one job now, bypassing the
+// window check but still respecting pause, quota and the active-job lock.
+func (h *Handler) DatasourceAutoBackfillRun(c *gin.Context) {
+	h.svc.Scheduler().RunAutoBackfillNow(c.Request.Context())
+	c.JSON(http.StatusOK, h.svc.Scheduler().AutoBackfillStatus(c.Request.Context()))
 }
 
 // DatasourceBackfillJobs lists recent backfill jobs, newest first.

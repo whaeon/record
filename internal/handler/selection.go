@@ -180,7 +180,6 @@ func writeSelectionError(c *gin.Context, err error) {
 	}
 }
 
-
 // ParseUnknowns lists unresolved strategy-text fragments.
 func (h *Handler) ParseUnknowns(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "200"))

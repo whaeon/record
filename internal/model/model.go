@@ -174,6 +174,29 @@ type SelectionPickDay struct {
 	LimitUp int    `json:"limit_up"`
 }
 
+// AutoBackfillStatus describes the automatic historical backfill planner.
+type AutoBackfillStatus struct {
+	Enabled       bool     `json:"enabled"`
+	Paused        bool     `json:"paused"`
+	Window        string   `json:"window"`
+	WindowActive  bool     `json:"window_active"`
+	UnitsToday    int      `json:"units_today"`
+	MaxUnits      int      `json:"max_units"`
+	LookbackDays  int      `json:"lookback_days"`
+	RangeDays     int      `json:"range_days"`
+	MaxAttempts   int      `json:"max_attempts"`
+	Datasets      []string `json:"datasets"`
+	ActiveJobID   int64    `json:"active_job_id"`
+	ActiveDataset string   `json:"active_dataset"`
+	ActiveStatus  string   `json:"active_status"`
+	ActiveUnit    string   `json:"active_unit"`
+	ActiveDone    int      `json:"active_done"`
+	ActiveTotal   int      `json:"active_total"`
+	LastPlan      string   `json:"last_plan"`
+	LastRunAt     string   `json:"last_run_at"`
+	NextRunAt     string   `json:"next_run_at"`
+}
+
 type StrategyMetric struct {
 	ID               int64  `json:"id"`
 	Date             string `json:"date"`
