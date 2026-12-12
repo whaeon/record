@@ -43,6 +43,15 @@ CALL_TIMEOUT = 30.0
 # codes we top up per code (throttled) so a repeat run only touches the gaps.
 SNAPSHOT_MIN_CODES = 500
 
+# One backfill request must return before the main app's HTTP timeout. Stop
+# starting new per-code calls once this budget is spent and return whatever was
+# collected; the next job can continue from the remaining codes.
+BATCH_TIME_BUDGET_SECONDS = 420.0
+# BSE symbols are not reliably served by the Sina history endpoint. Keep their
+# timeout short and do not fall back to Sina; a failed code should not hold a
+# whole 25-code batch for the full 30s (x2 attempts) each.
+BSE_HISTORY_TIMEOUT_SECONDS = 10.0
+
 
 def _run_with_timeout(fn: Callable[[], Any], timeout: float = CALL_TIMEOUT) -> Any:
     """Run a blocking akshare call with a hard timeout (akshare does not expose
@@ -58,6 +67,7 @@ def _run_with_timeout(fn: Callable[[], Any], timeout: float = CALL_TIMEOUT) -> A
                 last_exc = ProviderError(
                     "upstream_timeout", f"upstream call timed out after {timeout}s"
                 )
+                break
             except Exception as exc:  # noqa: BLE001 - normalize all upstream errors
                 last_exc = exc
                 if _classify_exception(exc).code == "rate_limited":
@@ -327,7 +337,13 @@ class AkshareProvider:
         rows: list[dict[str, Any]] = []
         raw_parts: list[str] = []
         errors: list[str] = []
+        started = time.monotonic()
+        budget_exhausted = False
         for code in codes:
+            if time.monotonic() - started > BATCH_TIME_BUDGET_SECONDS:
+                budget_exhausted = True
+                errors.append("batch time budget exhausted; remaining codes deferred")
+                break
             self._throttle()
             try:
                 series = self._history_for(code, start, end)
@@ -369,6 +385,7 @@ class AkshareProvider:
                 "path": "per_code",
                 "codes_requested": len(codes),
                 "partial_errors": errors[:50],
+                "time_budget_exhausted": budget_exhausted,
             },
         )
 
@@ -463,11 +480,15 @@ class AkshareProvider:
         """
         import akshare as ak
 
+        board = board_from_prefix(code)
+        timeout = BSE_HISTORY_TIMEOUT_SECONDS if board == "bse" else CALL_TIMEOUT
         symbol = exchange_prefix(code) + normalize_code(code)
         lookback = self._shift_days(start, -15)
 
         def from_sina() -> list[dict[str, Any]]:
-            df = _run_with_timeout(lambda: ak.stock_zh_a_hist_sina(symbol=symbol))
+            df = _run_with_timeout(
+                lambda: ak.stock_zh_a_hist_sina(symbol=symbol), timeout=timeout
+            )
             return self._rows_from_sina(df, start, end, lookback)
 
         def from_em() -> list[dict[str, Any]]:
@@ -478,11 +499,17 @@ class AkshareProvider:
                     start_date=lookback.replace("-", ""),
                     end_date=end.replace("-", ""),
                     adjust="",
-                )
+                ),
+                timeout=timeout,
             )
             return self._rows_from_em(df, start, end)
 
-        sources = [from_em, from_sina] if start != end else [from_sina, from_em]
+        # Sina does not reliably cover BSE symbols. Do not pay a second timeout
+        # (and a futile fallback) for every BSE code in a batch.
+        if board == "bse":
+            sources = [from_em]
+        else:
+            sources = [from_em, from_sina] if start != end else [from_sina, from_em]
         errors: list[Exception] = []
         for idx, fn in enumerate(sources):
             try:
