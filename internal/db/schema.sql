@@ -155,3 +155,15 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_parse_lexicon (
 	UNIQUE (normalized, kind)
 );
 CREATE INDEX IF NOT EXISTS idx_parse_lexicon_kind ON __SCHEMA__.strategy_parse_lexicon (kind, enabled);
+-- T-84: per-condition evidence for each pick snapshot.
+ALTER TABLE __SCHEMA__.selection_picks ADD COLUMN IF NOT EXISTS evidence TEXT NOT NULL DEFAULT '[]';
+-- T-84: cumulative per-condition match counts for each strategy/date.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.selection_funnels (
+	date TEXT NOT NULL,
+	strategy_id INTEGER NOT NULL,
+	funnel TEXT NOT NULL DEFAULT '[]',
+	ir_version INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (date, strategy_id),
+	FOREIGN KEY (strategy_id) REFERENCES __SCHEMA__.strategies(id) ON DELETE CASCADE
+);

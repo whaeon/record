@@ -560,19 +560,36 @@ func (r *MetricRepository) ReplacePicks(
 		return err
 	}
 	for _, p := range picks {
+		evidence, eerr := json.Marshal(p.Evidence)
+		if eerr != nil {
+			return eerr
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO selection_picks
 			 (date, strategy_id, code, name, board, close, pct_chg, amplitude,
 			  free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit,
-			  strategy_revision_id, params, ir, ir_version, created_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+			  strategy_revision_id, params, ir, ir_version, evidence, created_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 			date, strategyID, p.Code, p.Name, p.Board, p.Close, p.PctChg, p.Amplitude,
 			p.FreeFloatMktcap, p.ConsecutiveCount, p.IsLimitUp, p.IsFailedLimit,
-			revisionID, paramsJSON, irJSON, irVersion, now); err != nil {
+			revisionID, paramsJSON, irJSON, irVersion, string(evidence), now); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// ReplaceFunnel stores one strategy/date's cumulative condition counts.
+func (r *MetricRepository) ReplaceFunnel(ctx context.Context, date string, strategyID int64, funnelJSON string, irVersion int, now string) error {
+	_, err := q(ctx, r.db).ExecContext(ctx,
+		`INSERT INTO selection_funnels (date, strategy_id, funnel, ir_version, created_at)
+		 VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (date, strategy_id) DO UPDATE SET
+		   funnel = EXCLUDED.funnel,
+		   ir_version = EXCLUDED.ir_version,
+		   created_at = EXCLUDED.created_at`,
+		date, strategyID, funnelJSON, irVersion, now)
+	return err
 }
 
 // Picks returns one strategy/date snapshot plus its aggregate counts. The
@@ -603,7 +620,7 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT date, strategy_id, code, name, board, close, pct_chg, amplitude,
 		        free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit,
-		        strategy_revision_id, created_at, params, ir
+		        strategy_revision_id, created_at, params, ir, evidence
 		 FROM selection_picks
 		 WHERE strategy_id = $1 AND date = $2
 		 ORDER BY pct_chg DESC, code ASC`, strategyID, date)
@@ -616,17 +633,21 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 	revisionID := int64(0)
 	for rows.Next() {
 		var p model.SelectionPick
-		var params, ir string
+		var params, ir, evidence string
 		if err := rows.Scan(&p.Date, &p.StrategyID, &p.Code, &p.Name, &p.Board,
 			&p.Close, &p.PctChg, &p.Amplitude, &p.FreeFloatMktcap,
 			&p.ConsecutiveCount, &p.IsLimitUp, &p.IsFailedLimit,
-			&p.StrategyRevisionID, &p.CreatedAt, &params, &ir); err != nil {
+			&p.StrategyRevisionID, &p.CreatedAt, &params, &ir, &evidence); err != nil {
 			return out, err
 		}
 		if paramsRaw == "" {
 			paramsRaw = params
 			irRaw = ir
 			revisionID = p.StrategyRevisionID
+		}
+		p.Evidence = []model.ConditionResult{}
+		if evidence != "" {
+			_ = json.Unmarshal([]byte(evidence), &p.Evidence)
 		}
 		out.Picks = append(out.Picks, p)
 		if p.IsLimitUp {
@@ -642,6 +663,13 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 	out.Total = len(out.Picks)
 	out.Params = decodeParams(paramsRaw)
 	out.IR = decodeIR(irRaw)
+	out.Funnel = []model.FunnelStep{}
+	var funnelRaw string
+	if err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT funnel FROM selection_funnels WHERE strategy_id = $1 AND date = $2`,
+		strategyID, date).Scan(&funnelRaw); err == nil && funnelRaw != "" {
+		_ = json.Unmarshal([]byte(funnelRaw), &out.Funnel)
+	}
 	// Snapshot-time detail: the revision that produced these picks, not the
 	// strategy's current text (which may have changed since).
 	if revisionID > 0 {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { RefreshCw, Target, Play, Loader2, CalendarDays } from "lucide-react"
+import { CalendarDays, Loader2, Play, RefreshCw, Target } from "lucide-react"
 import {
   getStrategyPickDays,
   getStrategyPicks,
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button"
 import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 import { toastApiError } from "@/lib/notify"
 import { toast } from "sonner"
-import { explainIR } from "@/lib/strategy-ir"
+import { conditionText, explainIR } from "@/lib/strategy-ir"
 import { cn } from "cn"
 
 const BOARD_LABEL: Record<string, string> = {
@@ -154,7 +154,7 @@ export default function TrackingPage() {
     setRunning(true)
     try {
       await runStrategyAutoMetrics(strategyID, date)
-      toast.success(`已重算 ${date} 的选股与命中票快照`)
+      toast.success(`已按「${strategy?.name ?? strategyID}」重算 ${date} 的选股与命中票快照`)
       await loadDays(strategyID)
       await loadPicks(strategyID, date)
     } catch (err) {
@@ -242,15 +242,24 @@ export default function TrackingPage() {
             </span>
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {(data.ir?.conditions?.length ? explainIR(data.ir) : criteria(data.params)).map((c) => (
-              <span
-                key={c}
-                className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground"
-              >
-                {c}
-              </span>
-            ))}
-            {(data.ir?.conditions?.length ? explainIR(data.ir) : criteria(data.params)).length === 0 ? (
+            {data.funnel && data.funnel.length > 0
+              ? data.funnel.map((step, i) => (
+                  <span
+                    key={`${step.field}-${i}`}
+                    className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground"
+                  >
+                    {conditionText(step)}
+                    <span className="font-semibold tabular-nums">{step.count}</span>
+                    <span className="text-muted-foreground">只</span>
+                  </span>
+                ))
+              : (data.ir?.conditions?.length ? explainIR(data.ir) : criteria(data.params)).map((c) => (
+                  <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground">
+                    {c}
+                  </span>
+                ))}
+            {(!data.funnel || data.funnel.length === 0) &&
+            (data.ir?.conditions?.length ? explainIR(data.ir) : criteria(data.params)).length === 0 ? (
               <span className="text-[11px] text-muted-foreground">无额外限制</span>
             ) : null}
           </div>

@@ -63,3 +63,25 @@ export function explainIR(ir: StrategyIR | undefined | null): string[] {
   if (!ir || !Array.isArray(ir.conditions)) return []
   return ir.conditions.map(explainCondition)
 }
+
+
+// explainResult renders a condition's actual value for the evidence table.
+export function explainResult(v: unknown): string {
+  if (v === null || v === undefined) return "—"
+  if (typeof v === "boolean") return v ? "是" : "否"
+  if (typeof v === "number") {
+    return Number.isInteger(v) ? String(v) : v.toFixed(2)
+  }
+  if (typeof v === "string") return BOARD_LABELS[v] ?? v
+  return String(v)
+}
+
+// conditionText renders one evidence row's condition (threshold included).
+export function conditionText(c: {
+  field: string
+  op: string
+  window?: number
+  value: unknown
+}): string {
+  return explainCondition({ field: c.field, op: c.op, window: c.window, value: c.value })
+}

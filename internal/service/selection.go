@@ -353,32 +353,67 @@ func irOf(st model.Strategy) model.StrategyIR {
 	return ir
 }
 
-// MatchIR evaluates an IR tree against one stock's daily values. A condition
-// whose input is unavailable (e.g. no free-float row) fails rather than passing.
+// MatchIR evaluates an IR tree against one stock's daily values.
 func MatchIR(ir model.StrategyIR, b model.SelectionBar) bool {
+	ok, _ := EvaluateIR(ir, b)
+	return ok
+}
+
+// evaluateFunnel counts, for every condition in order, how many stocks pass
+// that condition and all previous ones. The last step equals the final pick
+// count; earlier steps show "非ST 4078只" style context.
+func evaluateFunnel(ir model.StrategyIR, bars map[string]model.SelectionBar) []model.FunnelStep {
 	if len(ir.Conditions) == 0 {
-		return false
+		return []model.FunnelStep{}
+	}
+	steps := make([]model.FunnelStep, len(ir.Conditions))
+	for i, c := range ir.Conditions {
+		steps[i] = model.FunnelStep{Field: c.Field, Op: c.Op, Window: c.Window, Value: c.Value}
+	}
+	for _, bar := range bars {
+		pass := true
+		for i, c := range ir.Conditions {
+			if pass {
+				pass = evaluateCondition(c, bar).Pass
+			}
+			if pass {
+				steps[i].Count++
+			}
+		}
+	}
+	return steps
+}
+
+// EvaluateIR returns the overall decision plus per-condition evidence. A
+// condition whose input is unavailable (e.g. no free-float row) fails and is
+// marked Missing rather than silently passing.
+func EvaluateIR(ir model.StrategyIR, b model.SelectionBar) (bool, []model.ConditionResult) {
+	results := make([]model.ConditionResult, 0, len(ir.Conditions))
+	if len(ir.Conditions) == 0 {
+		return false, results
 	}
 	logic := ir.Logic
 	if logic == "" {
 		logic = "and"
 	}
+	allPass, anyPass := true, false
 	for _, c := range ir.Conditions {
-		ok := matchCondition(c, b)
-		if logic == "or" {
-			if ok {
-				return true
-			}
-			continue
-		}
-		if !ok {
-			return false
+		res := evaluateCondition(c, b)
+		results = append(results, res)
+		if res.Pass {
+			anyPass = true
+		} else {
+			allPass = false
 		}
 	}
-	return logic != "or"
+	if logic == "or" {
+		return anyPass, results
+	}
+	return allPass, results
 }
 
-func matchCondition(c model.StrategyCondition, b model.SelectionBar) bool {
+func evaluateCondition(c model.StrategyCondition, b model.SelectionBar) model.ConditionResult {
+	res := model.ConditionResult{Field: c.Field, Op: c.Op, Window: c.Window, Value: c.Value}
 	switch model.FieldKind(c.Field) {
 	case "number":
 		var v float64
@@ -389,45 +424,55 @@ func matchCondition(c model.StrategyCondition, b model.SelectionBar) bool {
 			v, ok = barNumber(c.Field, b)
 		}
 		if !ok {
-			return false
+			res.Missing = true
+			return res
 		}
-		return compareNumber(v, c)
+		res.Actual = v
+		res.Pass = compareNumber(v, c)
 	case "bool":
 		v, ok := barBool(c.Field, b)
 		if !ok {
-			return false
+			res.Missing = true
+			return res
 		}
+		res.Actual = v
 		want, ok := c.Value.(bool)
 		if !ok {
-			return false
+			return res
 		}
 		if c.Op == "neq" {
-			return v != want
+			res.Pass = v != want
+		} else {
+			res.Pass = v == want
 		}
-		return v == want
 	case "board":
+		res.Actual = b.Board
 		if c.Op == "in" {
 			list, ok := stringList(c.Value)
 			if !ok {
-				return false
+				return res
 			}
 			for _, item := range list {
 				if item == b.Board {
-					return true
+					res.Pass = true
+					break
 				}
 			}
-			return false
+			return res
 		}
 		want, ok := c.Value.(string)
 		if !ok {
-			return false
+			return res
 		}
 		if c.Op == "neq" {
-			return b.Board != want
+			res.Pass = b.Board != want
+		} else {
+			res.Pass = b.Board == want
 		}
-		return b.Board == want
+	default:
+		res.Missing = true
 	}
-	return false
+	return res
 }
 
 func barNumber(field string, b model.SelectionBar) (float64, bool) {
@@ -565,8 +610,10 @@ func ScreenStrategy(date string, st model.Strategy, input *SelectionInput) model
 		Datasets:     input.Datasets,
 	}
 	ir := irOf(st)
+	res.Funnel = evaluateFunnel(ir, input.Bars)
 	for _, bar := range input.Bars {
-		if !MatchIR(ir, bar) {
+		ok, evidence := EvaluateIR(ir, bar)
+		if !ok {
 			continue
 		}
 		pick := model.Pick{
@@ -579,6 +626,7 @@ func ScreenStrategy(date string, st model.Strategy, input *SelectionInput) model
 			ConsecutiveCount: derefInt(bar.ConsecutiveCount),
 			IsLimitUp:        bar.IsLimitUp,
 			IsFailedLimit:    bar.IsFailedLimit,
+			Evidence:         evidence,
 		}
 		if bar.FreeFloatMktcap != nil {
 			pick.FreeFloatMktcap = *bar.FreeFloatMktcap / yi
@@ -708,10 +756,18 @@ func (s *SelectionService) RunAutoMetrics(ctx context.Context, req AutoMetricsRe
 		if ierr != nil {
 			return results, ierr
 		}
+		funnelJSON, ferr := json.Marshal(res.Funnel)
+		if ferr != nil {
+			return results, ferr
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
 		if werr := s.metrics.ReplacePicks(
 			ctx, req.Date, st.ID, revisionID, string(paramsJSON), string(irJSON), ir.Version,
-			res.Picks, time.Now().UTC().Format(time.RFC3339),
+			res.Picks, now,
 		); werr != nil {
+			return results, werr
+		}
+		if werr := s.metrics.ReplaceFunnel(ctx, req.Date, st.ID, string(funnelJSON), ir.Version, now); werr != nil {
 			return results, werr
 		}
 		results = append(results, res)

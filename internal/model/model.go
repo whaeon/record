@@ -133,20 +133,21 @@ type StrategyRevision struct {
 // SelectionPick is one stock in a strategy's daily snapshot. The values are
 // frozen at screening time so historical views never drift with later data.
 type SelectionPick struct {
-	Date               string  `json:"date"`
-	StrategyID         int64   `json:"strategy_id"`
-	Code               string  `json:"code"`
-	Name               string  `json:"name"`
-	Board              string  `json:"board"`
-	Close              float64 `json:"close"`
-	PctChg             float64 `json:"pct_chg"`
-	Amplitude          float64 `json:"amplitude"`
-	FreeFloatMktcap    float64 `json:"free_float_mktcap"`
-	ConsecutiveCount   int     `json:"consecutive_count"`
-	IsLimitUp          bool    `json:"is_limit_up"`
-	IsFailedLimit      bool    `json:"is_failed_limit"`
-	StrategyRevisionID int64   `json:"strategy_revision_id"`
-	CreatedAt          string  `json:"created_at"`
+	Date               string            `json:"date"`
+	StrategyID         int64             `json:"strategy_id"`
+	Code               string            `json:"code"`
+	Name               string            `json:"name"`
+	Board              string            `json:"board"`
+	Close              float64           `json:"close"`
+	PctChg             float64           `json:"pct_chg"`
+	Amplitude          float64           `json:"amplitude"`
+	FreeFloatMktcap    float64           `json:"free_float_mktcap"`
+	ConsecutiveCount   int               `json:"consecutive_count"`
+	IsLimitUp          bool              `json:"is_limit_up"`
+	IsFailedLimit      bool              `json:"is_failed_limit"`
+	StrategyRevisionID int64             `json:"strategy_revision_id"`
+	CreatedAt          string            `json:"created_at"`
+	Evidence           []ConditionResult `json:"evidence"`
 }
 
 // SelectionPickList is one strategy/date's snapshot of screened stocks.
@@ -159,6 +160,7 @@ type SelectionPickList struct {
 	FailedLimit  int             `json:"failed_limit"`
 	MetricTotal  int             `json:"metric_total"`  // 同日指标里的命中数（可能来自手动覆盖）
 	MetricSource string          `json:"metric_source"` // auto / manual / ""
+	Funnel       []FunnelStep    `json:"funnel"`        // 条件漏斗计数
 	Detail       string          `json:"detail"`        // 快照时点的策略说明（来自修订）
 	Params       StrategyParams  `json:"params"`        // 旧版结构化参数（兼容）
 	IR           StrategyIR      `json:"ir"`            // 快照时点的执行条件树
@@ -221,18 +223,41 @@ type SelectionBar struct {
 	WindowRange map[int]float64
 }
 
+// ConditionResult records how one IR condition evaluated for one stock at
+// screening time. Actual is nil when the required input was unavailable.
+type ConditionResult struct {
+	Field   string `json:"field"`
+	Op      string `json:"op"`
+	Window  int    `json:"window,omitempty"`
+	Value   any    `json:"value"`
+	Actual  any    `json:"actual"`
+	Pass    bool   `json:"pass"`
+	Missing bool   `json:"missing,omitempty"`
+}
+
+// FunnelStep is one condition's cumulative match count (stocks passing this
+// condition and every previous one), for the "非ST 4078只" summary.
+type FunnelStep struct {
+	Field  string `json:"field"`
+	Op     string `json:"op"`
+	Window int    `json:"window,omitempty"`
+	Value  any    `json:"value"`
+	Count  int    `json:"count"`
+}
+
 // Pick is a code that passed all screening conditions.
 type Pick struct {
-	Code             string  `json:"code"`
-	Name             string  `json:"name"`
-	Board            string  `json:"board"`
-	Close            float64 `json:"close"`
-	PctChg           float64 `json:"pct_chg"`
-	Amplitude        float64 `json:"amplitude"`
-	FreeFloatMktcap  float64 `json:"free_float_mktcap"`
-	ConsecutiveCount int     `json:"consecutive_count"`
-	IsLimitUp        bool    `json:"is_limit_up"`
-	IsFailedLimit    bool    `json:"is_failed_limit"`
+	Code             string            `json:"code"`
+	Name             string            `json:"name"`
+	Board            string            `json:"board"`
+	Close            float64           `json:"close"`
+	PctChg           float64           `json:"pct_chg"`
+	Amplitude        float64           `json:"amplitude"`
+	FreeFloatMktcap  float64           `json:"free_float_mktcap"`
+	ConsecutiveCount int               `json:"consecutive_count"`
+	IsLimitUp        bool              `json:"is_limit_up"`
+	IsFailedLimit    bool              `json:"is_failed_limit"`
+	Evidence         []ConditionResult `json:"evidence,omitempty"`
 }
 
 // DatasetVersion records the source dataset provenance for a computed metric.
@@ -253,6 +278,7 @@ type SelectionResult struct {
 	LimitUpCount     int              `json:"limit_up_count"`
 	FailedLimitCount int              `json:"failed_limit_count"`
 	Message          string           `json:"message,omitempty"`
+	Funnel           []FunnelStep     `json:"funnel,omitempty"`
 	Picks            []Pick           `json:"picks,omitempty"`
 	Datasets         []DatasetVersion `json:"datasets,omitempty"`
 }

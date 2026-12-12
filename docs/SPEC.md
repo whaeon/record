@@ -183,12 +183,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - strategy_revision_id INTEGER NOT NULL DEFAULT 0　—— 生成该快照时的最新策略修订 id（0 表示从未修订）
 - ir TEXT NOT NULL DEFAULT '{}'　—— 该次筛选使用的条件树快照（T-82）
 - ir_version INTEGER NOT NULL DEFAULT 0
+- evidence TEXT NOT NULL DEFAULT '[]'　—— 该票每个条件的判定明细（字段/操作符/阈值/实际值/是否通过/是否缺数据），T-84 起随快照保存（当前用于诊断，页面默认展示条件漏斗而不是逐票明细）
 - params TEXT NOT NULL DEFAULT '{}'　—— 旧版参数快照（仅兼容）
 - created_at TEXT NOT NULL（ISO8601）
 - PRIMARY KEY (date, strategy_id, code)；索引：idx_selection_picks_strategy_date (strategy_id, date DESC)
 - 规则：选股成功（`RunAutoMetrics`）后按策略+日期整体替换该日快照（先删后插），同日重跑幂等，其它日期不受影响；即使同日指标被手动覆盖（kept_manual），快照仍按引擎计算落库
 - 规则：无选股数据（`no_data`）时不写空快照；历史读取只读快照，不用当前数据重算
 - 规则：`total_picks` 由快照行数派生；与同日 `strategy_metrics` 的手动值可能不同，读取接口同时返回 `metric_total` / `metric_source` 供前端提示
+- 规则（T-84）：`evidence` 在选股时由 IR 求值产生并随快照冻结；历史读取不重算，策略修改不影响历史依据；缺少输入（如无自由流通市值）标记为缺数据且判定不通过
+- 条件漏斗（T-84）：每次选股另存 `selection_funnels(date, strategy_id, funnel, ir_version, created_at)`，`funnel` 为按 IR 顺序的累计计数 `[{field, op, window?, value, count}]`——每一项表示「通过该条件及之前所有条件」的票数，最后一项等于 `total_picks`；页面在筛选依据区展示为「非ST 5386 只」形式
 
 ### schedule_runs（定时调度执行记录）［已实现］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -457,7 +460,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PUT    /api/strategies/:id/active ［已实现］　body `{ "is_active": true|false }`；停用不删历史数据、不生成 revision
 - DELETE /api/strategies/:id?confirm=true ［已实现］　未带 confirm 且存在关联数据 409；带 confirm 级联删除
 - GET    /api/strategies/:id/revisions ［已实现］　changed_at 倒序，每条含 detail、ir 与 params 快照
-- GET    /api/strategies/:id/picks ［已实现·T-80］　查询参数 `date`（必填）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404
+- GET    /api/strategies/:id/picks ［已实现·T-80］　查询参数 `date`（必填）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照，`funnel` 为条件漏斗 `[{field, op, window?, value, count}]`（累计通过票数），`picks[].evidence` 为逐条件判定明细 `[{field, op, window?, value, actual, pass, missing?}]`；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404
 - GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up}]`，按日期倒序，最多 200 条；策略不存在 404
 
 ### 指标
@@ -481,8 +484,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   9. 涨幅下限：`pct_chg > min_pct`
   10. 价格上限：`close <= max_price`
 - 统计口径：total_picks = 通过全部条件的代码数；limit_up_count / failed_limit_count 为 picks 中命中 `limit_pool` 对应状态的数量。
+- 判定明细（T-84）：对每只命中票输出每个 IR 条件的实际值与是否通过（缺输入记 missing），随快照保存到 `selection_picks.evidence`；同时按条件顺序计算累计漏斗并存 `selection_funnels`，页面展示「非ST 5386 只」这类逐条件剩余票数。
 - 写库与幂等：按 (date, strategy_id) upsert 到 `strategy_metrics`，写 `source='auto'` 及 provenance；重复执行同参数结果为 update，不产生重复行；若目标行已是 `manual`，保留原值并返回 `kept_manual`。
-- POST /api/selection/run　［已实现］　body `{date, strategy_ids?}`；无 strategy_ids 时对全部启用策略计算。返回 `{date, results:[SelectionResult]}`；`SelectionResult` 含 date、strategy_id、strategy_name、status（computed / written / kept_manual）、total_picks、limit_up_count、failed_limit_count、picks、datasets（各数据集 schema_version / rows 版本快照）。错误：date 非法 400 `invalid_params`；`daily_bars` 缺失 422 `no_data`；无启用策略 422 `no_active_strategies`；数据源服务不可用 503 `datasource_unavailable`。
+- POST /api/selection/run　［已实现］　body `{date, strategy_ids?}`；无 strategy_ids 时对全部启用策略计算。返回 `{date, results:[SelectionResult]}`；`SelectionResult` 含 date、strategy_id、strategy_name、status（computed / written / kept_manual）、total_picks、limit_up_count、failed_limit_count、funnel（条件累计计数）、picks、datasets（各数据集 schema_version / rows 版本快照）。错误：date 非法 400 `invalid_params`；`daily_bars` 缺失 422 `no_data`；无启用策略 422 `no_active_strategies`；数据源服务不可用 503 `datasource_unavailable`。
 - POST /api/strategies/:id/auto　［已实现］　body `{date}`；对单个策略计算并写库，返回单个 `SelectionResult`；策略不存在 404。错误码同上。
 - GET  /api/parse/unknowns?limit=　［已实现·T-83］　未识别片段列表，按出现次数倒序（默认 200，上限 500）；返回 `[{normalized, fragment, count, first_seen, last_seen, sample_detail, parser_version, status}]`
 - POST /api/parse/unknowns/status　［已实现·T-83］　body `{normalized, status}`，status 为 new / mapped / ignored；成功 204；非法 status 400

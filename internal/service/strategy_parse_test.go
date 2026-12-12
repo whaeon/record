@@ -130,8 +130,12 @@ func TestParseWindowRange(t *testing.T) {
 func TestParsePrevLimitUp(t *testing.T) {
 	cases := map[string]bool{
 		"昨日涨停":     true,
+		"昨日的涨停":    true,
+		"昨日的涨停板":   true,
+		"上一交易日的涨停": true,
 		"上个交易日未涨停": false,
 		"昨天没涨停":    false,
+		"昨日没有涨停":   false,
 	}
 	for text, wantVal := range cases {
 		ir, _, warnings, err := ParseStrategyText(text, nil)

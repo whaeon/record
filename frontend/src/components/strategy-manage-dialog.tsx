@@ -28,7 +28,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { StrategyIREditor } from "@/components/strategy-ir-editor"
-import { explainIR } from "@/lib/strategy-ir"
+import { conditionText, explainIR } from "@/lib/strategy-ir"
 import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 import {
   AlertDialog,
@@ -542,7 +542,10 @@ export function StrategyManageDialog({
                         value={detail}
                         onChange={(e) => {
                           setDetail(e.target.value)
+                          // 文本变了，旧的 IR 不再代表这段内容：清空，保存时由
+                          // 后端按新文本重新解析，避免把旧条件写回去。
                           setParsed(null)
+                          setIr({ version: 1, logic: "and", conditions: [] })
                         }}
                         placeholder="用文字描述策略逻辑、适用场景与观察要点，内容不可为空。"
                         rows={5}
@@ -570,11 +573,22 @@ export function StrategyManageDialog({
                       {parsed ? (
                         <div className="space-y-2">
                           <div className="flex flex-wrap gap-1.5">
-                            {parsed.explanation.map((c) => (
-                              <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
-                                {c}
-                              </span>
-                            ))}
+                            {parsed.preview.funnel && parsed.preview.funnel.length > 0
+                              ? parsed.preview.funnel.map((step, i) => (
+                                  <span
+                                    key={`${step.field}-${i}`}
+                                    className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]"
+                                  >
+                                    {conditionText(step)}
+                                    <span className="font-semibold tabular-nums">{step.count}</span>
+                                    <span className="text-muted-foreground">只</span>
+                                  </span>
+                                ))
+                              : parsed.explanation.map((c) => (
+                                  <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
+                                    {c}
+                                  </span>
+                                ))}
                           </div>
                           {parsed.warnings.length > 0 ? (
                             <p className="text-[11px] text-amber-600 dark:text-amber-400">

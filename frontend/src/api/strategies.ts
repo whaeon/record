@@ -163,6 +163,16 @@ export async function reorderStrategies(ids: number[]): Promise<void> {
   }
 }
 
+export type ConditionResult = {
+  field: string
+  op: string
+  window?: number
+  value: unknown
+  actual: unknown
+  pass: boolean
+  missing?: boolean
+}
+
 export type SelectionPick = {
   date: string
   strategy_id: number
@@ -178,6 +188,15 @@ export type SelectionPick = {
   is_failed_limit: boolean
   strategy_revision_id: number
   created_at: string
+  evidence: ConditionResult[]
+}
+
+export type FunnelStep = {
+  field: string
+  op: string
+  window?: number
+  value: unknown
+  count: number
 }
 
 export type SelectionPickList = {
@@ -190,6 +209,7 @@ export type SelectionPickList = {
   metric_total: number
   metric_source: string
   detail: string
+  funnel: FunnelStep[]
   params: StrategyParams
   ir: StrategyIR
   picks: SelectionPick[]
@@ -264,6 +284,7 @@ export type ParsedStrategy = {
     total_picks: number
     limit_up_count: number
     failed_limit_count: number
+    funnel: FunnelStep[]
     picks: Array<{ code: string; name: string; close: number; pct_chg: number }>
   }
 }
