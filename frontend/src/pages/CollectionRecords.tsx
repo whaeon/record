@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { useSearchParams } from "react-router-dom"
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
-  Copy,
   Database,
   History,
   Loader2,
@@ -36,6 +36,7 @@ import {
   type ScheduleStep,
 } from "@/api/schedule"
 import { BackfillJobDialog } from "@/components/backfill-job-dialog"
+import { FoldedPre } from "@/components/folded-pre"
 import {
   describeErrorText,
   summarizeRunError,
@@ -124,24 +125,6 @@ function dateTimeLabel(rfc3339: string | null | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-async function copyText(text: string, okMessage = "已复制") {
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.success(okMessage)
-  } catch {
-    toast.error("复制失败，请手动选择文本")
-  }
-}
-
-function CopyButton({ text, label = "复制" }: { text: string; label?: string }) {
-  return (
-    <Button type="button" variant="ghost" size="xs" onClick={() => void copyText(text)}>
-      <Copy />
-      {label}
-    </Button>
-  )
-}
-
 type Attempt = {
   source?: string
   outcome?: string
@@ -175,36 +158,6 @@ function attemptChain(raw: string): string {
       return `${src}:${outcome}${code}${rows}${ms}`
     })
     .join(" › ")
-}
-
-function FoldedPre({
-  title,
-  text,
-  tone = "",
-}: {
-  title: string
-  text: string
-  tone?: string
-}) {
-  return (
-    <details className="group">
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground">
-        <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
-        {title}
-      </summary>
-      <div className="mt-1 flex items-start gap-2">
-        <pre
-          className={cn(
-            "max-h-64 flex-1 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/60 p-2 text-[11px] leading-relaxed",
-            tone
-          )}
-        >
-          {text}
-        </pre>
-        <CopyButton text={text} />
-      </div>
-    </details>
-  )
 }
 
 // FetchRunDetail 展示一个步骤对应的原始采集请求：源、回退链、错误与响应。
@@ -543,6 +496,8 @@ function BackfillJobs({
 }
 
 export default function CollectionRecordsPage() {
+  const [searchParams] = useSearchParams()
+  const initialDataset = searchParams.get("dataset") ?? ""
   const [config, setConfig] = useState<ScheduleConfig | null>(null)
   const [runs, setRuns] = useState<ScheduleRun[]>([])
   const [jobs, setJobs] = useState<BackfillJob[]>([])
@@ -550,8 +505,9 @@ export default function CollectionRecordsPage() {
   const [loading, setLoading] = useState(true)
   const [loadedOnce, setLoadedOnce] = useState(false)
   const [loadError, setLoadError] = useState("")
-  const [statusFilter, setStatusFilter] = useState("attention")
-  const [datasetFilter, setDatasetFilter] = useState("")
+  // 从数据集详情跳进来时带着 ?dataset=，直接定位到该数据集且不过滤掉成功轮次。
+  const [statusFilter, setStatusFilter] = useState(initialDataset ? "all" : "attention")
+  const [datasetFilter, setDatasetFilter] = useState(initialDataset)
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
   const [limit, setLimit] = useState("50")

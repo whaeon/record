@@ -1,0 +1,768 @@
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { Link, useParams, useSearchParams } from "react-router-dom"
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ChevronRight,
+  Database,
+  FlaskConical,
+  History,
+  Loader2,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  TableProperties,
+} from "lucide-react"
+import {
+  getCapabilities,
+  getCoverage,
+  getDatasets,
+  getRouting,
+  listBackfillJobs,
+  listRuns,
+  testConnection,
+  type BackfillJob,
+  type Capabilities,
+  type DatasetCoverage,
+  type DatasetSummary,
+  type FetchRun,
+  type RoutingInfo,
+  type TestResult,
+} from "@/api/datasource"
+import { runSchedule } from "@/api/schedule"
+import { BackfillJobDialog } from "@/components/backfill-job-dialog"
+import { DataBrowser } from "@/components/data-browser"
+import { CoverageStrip, HealthBadge, type HealthState } from "@/components/dataset-health"
+import { describeErrorText, toneClass } from "@/components/collect-error"
+import { EmptyState } from "@/components/empty-state"
+import { FoldedPre } from "@/components/folded-pre"
+import { ListSkeleton } from "@/components/skeletons"
+import { Button } from "@/components/ui/button"
+import {
+  isTradingDay,
+  lastTradingDayOnOrBefore,
+  noteDateLabel,
+  todayISO,
+} from "@/lib/date"
+import { DATASET_META, datasetPurpose, datasetShortLabel, fieldLabel, sourceLabel } from "@/lib/datasets"
+import { toastApiError } from "@/lib/notify"
+import { toast } from "sonner"
+import { cn } from "cn"
+
+const POLL_MS = 10000
+const COVERAGE_DAYS = 7
+const RUN_LIMIT = 8
+
+const FETCH_STATUS_LABEL: Record<string, string> = {
+  success: "成功",
+  failed: "失败",
+  invalid: "无效",
+  running: "运行中",
+}
+
+type Tab = "overview" | "data" | "advanced"
+
+function shiftISO(iso: string, days: number): string {
+  const d = new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)))
+  d.setDate(d.getDate() + days)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function lastTradingDays(target: string, n: number): string[] {
+  const out: string[] = []
+  let cur = target
+  for (let i = 0; i < 4000 && out.length < n; i++) {
+    if (isTradingDay(cur)) out.push(cur)
+    cur = shiftISO(cur, -1)
+  }
+  return out.reverse()
+}
+
+function timeLabel(rfc3339: string | null | undefined): string {
+  if (!rfc3339) return ""
+  const d = new Date(rfc3339)
+  if (Number.isNaN(d.getTime())) return rfc3339
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function fullTimeLabel(rfc3339: string | null | undefined): string {
+  if (!rfc3339) return ""
+  const d = new Date(rfc3339)
+  if (Number.isNaN(d.getTime())) return rfc3339
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function stateOf(coverage: DatasetCoverage | undefined, hasActiveJob: boolean): HealthState {
+  if (hasActiveJob) return "collecting"
+  if (!coverage) return "missing"
+  if (coverage.status === "failed" || coverage.status === "no_data") return "attention"
+  if (coverage.status === "missing") return "missing"
+  return "ok"
+}
+
+function InfoRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="mt-0.5 text-sm">{children}</div>
+    </div>
+  )
+}
+
+function TestConnectionPanel({ dataset, summary }: { dataset: string; summary?: DatasetSummary }) {
+  const fetchParams = summary?.fetch_params ?? []
+  const [params, setParams] = useState<Record<string, string>>({})
+  const [running, setRunning] = useState(false)
+  const [result, setResult] = useState<TestResult | null>(null)
+
+  useEffect(() => {
+    const next: Record<string, string> = {}
+    for (const p of fetchParams) next[p] = p === "date" ? todayISO() : ""
+    setParams(next)
+    setResult(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataset])
+
+  async function run() {
+    setRunning(true)
+    setResult(null)
+    try {
+      const payload: Record<string, unknown> = {}
+      for (const p of fetchParams) {
+        const v = params[p]?.trim()
+        if (v) payload[p] = v
+      }
+      const r = await testConnection(dataset, payload)
+      setResult(r)
+      if (!r.ok) toastApiError(new Error(r.error ?? "测试失败"), "测试连接失败")
+    } catch (err) {
+      toastApiError(err, "测试连接失败")
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end gap-3">
+        {fetchParams.length === 0 ? (
+          <p className="text-xs text-muted-foreground">该数据集不需要参数。</p>
+        ) : (
+          fetchParams.map((p) => (
+            <div key={p} className="space-y-1.5">
+              <div className="text-xs font-medium text-muted-foreground">
+                {fieldLabel(p, "filter")}
+              </div>
+              <input
+                value={params[p] ?? ""}
+                placeholder={p === "date" ? "YYYY-MM-DD" : p}
+                onChange={(e) => setParams((prev) => ({ ...prev, [p]: e.target.value }))}
+                className="h-8 w-40 rounded-lg border border-border bg-background px-2 text-sm tabular-nums max-md:h-11"
+              />
+            </div>
+          ))
+        )}
+        <Button type="button" variant="outline" onClick={() => void run()} disabled={running}>
+          {running ? <Loader2 className="animate-spin" /> : <FlaskConical />}
+          试采集一次
+        </Button>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        会真实调用上游并按正常流程写库；仅用于确认源可用与字段是否变化，日常采集不需要手动点。
+      </p>
+
+      {result ? (
+        <div className="space-y-2 rounded-lg border p-3 text-sm">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className={result.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}>
+              {result.ok ? "成功" : "失败"}
+            </span>
+            <span className="text-muted-foreground">{result.elapsed_ms} ms</span>
+            <span className="text-muted-foreground">HTTP {result.status}</span>
+            {result.ok && typeof result.count === "number" ? (
+              <span className="text-muted-foreground">{result.count} 行</span>
+            ) : null}
+            {typeof result.schema_version === "number" ? (
+              <span className="text-muted-foreground">数据版本 v{result.schema_version}</span>
+            ) : null}
+            {result.error_code ? (
+              <span className="text-destructive">
+                {describeErrorText(result.error_code)?.label ?? result.error_code}
+              </span>
+            ) : null}
+            {!result.ok && result.error ? (
+              <span className="break-all text-xs text-destructive">{result.error}</span>
+            ) : null}
+          </div>
+          {result.ok && result.sample?.length ? (
+            <FoldedPre title="样本数据" text={JSON.stringify(result.sample, null, 2)} />
+          ) : null}
+          {result.raw !== undefined ? (
+            <FoldedPre title="原始响应" text={JSON.stringify(result.raw, null, 2)} />
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export default function DatasetDetailPage() {
+  const { dataset = "" } = useParams()
+  const [searchParams] = useSearchParams()
+  const [datasets, setDatasets] = useState<DatasetSummary[]>([])
+  const [coverage, setCoverage] = useState<DatasetCoverage | undefined>()
+  const [runs, setRuns] = useState<FetchRun[]>([])
+  const [routing, setRouting] = useState<RoutingInfo | null>(null)
+  const [caps, setCaps] = useState<Capabilities | null>(null)
+  const [jobs, setJobs] = useState<BackfillJob[]>([])
+  const [loadedOnce, setLoadedOnce] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState("")
+  const [tab, setTab] = useState<Tab>(() => {
+    const t = searchParams.get("tab")
+    return t === "data" || t === "advanced" ? t : "overview"
+  })
+  const [retrying, setRetrying] = useState(false)
+  const [backfill, setBackfill] = useState<{ from: string; to: string; job?: BackfillJob | null } | null>(
+    null
+  )
+
+  const today = todayISO()
+  const target = lastTradingDayOnOrBefore(today)
+  const days = useMemo(() => lastTradingDays(target, COVERAGE_DAYS), [target])
+
+  const load = useCallback(
+    async (silent = false) => {
+      if (!dataset) return
+      if (!silent) setLoading(true)
+      const [dsRes, covRes, runRes, routingRes, capRes, jobRes] = await Promise.allSettled([
+        getDatasets(),
+        getCoverage(COVERAGE_DAYS),
+        listRuns({ dataset, limit: RUN_LIMIT }),
+        getRouting(),
+        getCapabilities(),
+        listBackfillJobs(20),
+      ])
+
+      if (dsRes.status === "fulfilled") setDatasets(dsRes.value)
+      if (covRes.status === "fulfilled") {
+        setCoverage(covRes.value.find((c) => c.dataset === dataset))
+        setLoadError("")
+      } else {
+        const err = covRes.reason
+        setLoadError(err instanceof Error ? err.message : "数据源暂不可用")
+      }
+      if (runRes.status === "fulfilled") setRuns(runRes.value)
+      if (routingRes.status === "fulfilled") setRouting(routingRes.value)
+      if (capRes.status === "fulfilled") setCaps(capRes.value)
+      if (jobRes.status === "fulfilled") setJobs(jobRes.value)
+
+      setLoadedOnce(true)
+      if (!silent) setLoading(false)
+    },
+    [dataset]
+  )
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const summary = useMemo(() => datasets.find((d) => d.name === dataset), [datasets, dataset])
+  const activeJob = useMemo(
+    () =>
+      jobs.find(
+        (j) => j.dataset === dataset && (j.status === "pending" || j.status === "running")
+      ),
+    [jobs, dataset]
+  )
+  const state = stateOf(coverage, Boolean(activeJob))
+
+  useEffect(() => {
+    if (!activeJob) return
+    const timer = window.setInterval(() => void load(true), POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [activeJob, load])
+
+  const orderedSources = useMemo(() => {
+    const fromRouting = routing?.order?.[dataset]
+    if (fromRouting?.length) return fromRouting
+    return (caps?.matrix?.[dataset] ?? []).filter((e) => e.supported).map((e) => e.source)
+  }, [routing, caps, dataset])
+
+  const errorKind = coverage?.last_error_code ? describeErrorText(coverage.last_error_code) : null
+
+  // 快照数据集不写按日台账，coverage 的最近成功/尝试为空；详情页已加载采集请求，
+  // 用最近一次成功请求补足展示，避免显示「从未成功」这种误导。
+  const lastSuccessRun = useMemo(
+    () => runs.find((r) => r.status === "success"),
+    [runs]
+  )
+  const successAt = coverage?.last_success_at || lastSuccessRun?.started_at || ""
+  const attemptAt = coverage?.last_attempt_at || runs[0]?.started_at || ""
+  const successFromRun = !coverage?.last_success_at && Boolean(lastSuccessRun)
+
+  async function collectNow() {
+    setRetrying(true)
+    try {
+      const run = await runSchedule(target)
+      toast.success(`已触发 ${noteDateLabel(target)} 采集：${run.status}`)
+      await load(true)
+    } catch (err) {
+      toastApiError(err, "触发采集失败")
+    } finally {
+      setRetrying(false)
+    }
+  }
+
+  function openBackfill() {
+    let from = coverage?.recent_missing?.[0] ?? ""
+    if (!from) {
+      from = coverage?.latest_date ? shiftISO(coverage.latest_date, 1) : shiftISO(target, -30)
+    }
+    if (from > target) from = target
+    setBackfill({ from, to: target })
+  }
+
+  if (!loadedOnce && loading) {
+    return (
+      <div className="space-y-4">
+        <ListSkeleton rows={6} />
+      </div>
+    )
+  }
+
+  // 未知数据集：契约里没有、也没有覆盖记录，明确告诉用户而不是渲染空页。
+  const known = summary !== undefined || coverage !== undefined
+  if (!known) {
+    return (
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+        <Link
+          to="/datasource"
+          className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" />
+          返回数据健康
+        </Link>
+        <EmptyState
+          icon={Database}
+          title="未知数据集"
+          description={`数据集「${dataset}」不在当前服务端契约中，请返回数据健康页选择已有数据集。`}
+        />
+      </div>
+    )
+  }
+
+  const meta = DATASET_META[dataset]
+  const purpose = datasetPurpose(dataset) || summary?.contract?.purpose || ""
+  const title = meta ? datasetShortLabel(dataset) : dataset
+
+  return (
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <Link
+            to="/datasource"
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="size-3.5" />
+            数据健康
+          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg font-semibold">{title}</h1>
+            <span className="text-sm text-muted-foreground">（{dataset}）</span>
+            <HealthBadge state={state} />
+          </div>
+          <p className="text-sm text-muted-foreground">{purpose || "暂无用途说明"}</p>
+          {!meta ? (
+            <p className="inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="size-3" />
+              服务端契约里有该数据集，但前端暂无中文名与用途翻译，暂以原名显示。
+            </p>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void collectNow()}
+            disabled={retrying || Boolean(activeJob)}
+          >
+            {retrying ? <Loader2 className="animate-spin" /> : <Play />}
+            采集 {noteDateLabel(target)}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={openBackfill}
+            disabled={coverage?.snapshot === true}
+          >
+            <RotateCcw />
+            补齐历史
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setTab("data")}>
+            <TableProperties />
+            浏览数据
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void load()}>
+            <RefreshCw className={loading ? "animate-spin" : ""} />
+            刷新
+          </Button>
+        </div>
+      </div>
+
+      {loadError ? (
+        <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <span>
+            数据源暂不可用，无法刷新覆盖状态；下面是最近一次成功加载的结果。
+            <button
+              type="button"
+              className="ml-2 underline underline-offset-2"
+              onClick={() => void load()}
+            >
+              重试
+            </button>
+          </span>
+        </div>
+      ) : null}
+
+      {activeJob ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-sky-500/10 px-3 py-2 text-xs text-sky-700 dark:text-sky-400">
+          <Loader2 className="size-3.5 animate-spin" />
+          回填作业 #{activeJob.id} 进行中：{activeJob.done_units}/{activeJob.total_units} 单元
+          {activeJob.current_unit ? ` · 当前 ${activeJob.current_unit}` : ""}
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() =>
+              setBackfill({ from: activeJob.from, to: activeJob.to, job: activeJob })
+            }
+          >
+            查看进度
+          </Button>
+        </div>
+      ) : null}
+
+      <div className="flex gap-1 border-b">
+        {(
+          [
+            { key: "overview", label: "概览" },
+            { key: "data", label: "数据" },
+            { key: "advanced", label: "高级" },
+          ] as Array<{ key: Tab; label: string }>
+        ).map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => setTab(t.key)}
+            className={cn(
+              "-mb-px border-b-2 px-3 py-1.5 text-sm",
+              tab === t.key
+                ? "border-primary font-medium text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "overview" ? (
+        <div className="space-y-4">
+          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 xl:grid-cols-4">
+              <InfoRow label="最新日期">
+                {coverage?.snapshot ? (
+                  <span className="text-muted-foreground">快照</span>
+                ) : coverage?.latest_date ? (
+                  <div>
+                    <div className="tabular-nums">{coverage.latest_date}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      共 {coverage.days} 天
+                      {coverage.earliest_date ? ` · 最早 ${coverage.earliest_date}` : ""}
+                    </div>
+                  </div>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
+              </InfoRow>
+              <InfoRow label={`近 ${COVERAGE_DAYS} 个交易日`}>
+                {coverage ? (
+                  <CoverageStrip coverage={coverage} days={days} />
+                ) : (
+                  <span className="text-muted-foreground">暂无覆盖记录</span>
+                )}
+              </InfoRow>
+              <InfoRow label="最近成功">
+                {successAt ? (
+                  <span className="tabular-nums" title={fullTimeLabel(successAt)}>
+                    {timeLabel(successAt)}
+                    {successFromRun ? (
+                      <span className="ml-1 text-[11px] text-muted-foreground">（按采集请求）</span>
+                    ) : null}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">从未成功</span>
+                )}
+              </InfoRow>
+              <InfoRow label="最近尝试">
+                {attemptAt ? (
+                  <span className="tabular-nums" title={fullTimeLabel(attemptAt)}>
+                    {timeLabel(attemptAt)}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
+              </InfoRow>
+              <InfoRow label="上游无数据天数">
+                <span className="tabular-nums">{coverage?.no_data_days ?? 0}</span>
+              </InfoRow>
+              <InfoRow label="最近错误">
+                {errorKind ? (
+                  <div className={toneClass(errorKind.tone)}>
+                    <div>{errorKind.label}</div>
+                    <div className="text-[11px] opacity-90">{errorKind.hint}</div>
+                  </div>
+                ) : (
+                  <span className="text-muted-foreground">无</span>
+                )}
+              </InfoRow>
+              <InfoRow label="数据结构">
+                <span className="text-muted-foreground">
+                  {coverage?.snapshot ? "快照（不按日）" : "按日补齐"}
+                  {coverage?.snapshot ? " · 不参与缺口判断" : ""}
+                </span>
+              </InfoRow>
+            </div>
+            {coverage && coverage.recent_missing.length > 0 ? (
+              <div className="mt-3">
+                <div className="mb-1 text-[11px] text-muted-foreground">
+                  近 {COVERAGE_DAYS} 个交易日缺失
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {coverage.recent_missing.map((d) => (
+                    <span
+                      key={d}
+                      className="rounded bg-amber-500/10 px-1.5 py-0.5 text-xs tabular-nums text-amber-700 dark:text-amber-400"
+                    >
+                      {d}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+            <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+              <History className="size-3.5 text-muted-foreground" />
+              <span className="text-xs font-medium">最近采集请求</span>
+              <span className="text-[11px] text-muted-foreground">
+                最近 {RUN_LIMIT} 次 · 含手动、定时与回填
+              </span>
+              <div className="flex-1" />
+              <Link
+                to={`/datasource/runs?dataset=${encodeURIComponent(dataset)}`}
+                className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              >
+                在采集记录中查看
+              </Link>
+            </div>
+            {runs.length === 0 ? (
+              <p className="px-3 py-4 text-xs text-muted-foreground">暂无采集请求记录。</p>
+            ) : (
+              <div className="divide-y">
+                {runs.map((run) => {
+                  const kind = run.error_code ? describeErrorText(run.error_code) : null
+                  return (
+                    <div
+                      key={run.id}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs"
+                    >
+                      <span className="tabular-nums text-muted-foreground">
+                        {fullTimeLabel(run.started_at)}
+                      </span>
+                      <span className="tabular-nums">#{run.id}</span>
+                      <span
+                        className={
+                          run.status === "success"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-destructive"
+                        }
+                      >
+                        {FETCH_STATUS_LABEL[run.status] ?? run.status}
+                      </span>
+                      <span className="tabular-nums text-muted-foreground">{run.rows_fetched} 行</span>
+                      <span className="text-muted-foreground">
+                        {run.source ? sourceLabel(run.source) : "—"}
+                      </span>
+                      {kind ? <span className={toneClass(kind.tone)}>{kind.label}</span> : null}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {tab === "data" ? (
+        <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10">
+          <DataBrowser
+            dataset={dataset}
+            summary={summary}
+            initialDate={coverage?.latest_date || target}
+          />
+        </div>
+      ) : null}
+
+      {tab === "advanced" ? (
+        <div className="space-y-4">
+          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10">
+            <div className="mb-2 text-xs font-medium">源优先级与能力</div>
+            <p className="mb-3 text-[11px] text-muted-foreground">
+              采集按以下顺序回退；熔断中的源会自动跳过，恢复后回到原顺序。仅调试时才允许临时钉源。
+            </p>
+            {orderedSources.length === 0 ? (
+              <p className="text-xs text-muted-foreground">该数据集暂无可用源。</p>
+            ) : (
+              <div className="space-y-1.5">
+                {orderedSources.map((source, i) => {
+                  const entry = caps?.matrix?.[dataset]?.find((e) => e.source === source)
+                  const breaker = routing?.breakers?.[source]
+                  const open = breaker?.open
+                  return (
+                    <div
+                      key={source}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="w-4 text-muted-foreground tabular-nums">{i + 1}</span>
+                      <span className="font-medium">{sourceLabel(source)}</span>
+                      <span className="text-muted-foreground">（{source}）</span>
+                      <span className={entry?.supported ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}>
+                        {entry?.supported ? "支持" : "未声明支持"}
+                      </span>
+                      {entry?.params?.length ? (
+                        <span className="text-muted-foreground">参数 {entry.params.join(", ")}</span>
+                      ) : null}
+                      {open ? (
+                        <span className="text-amber-600 dark:text-amber-400">
+                          熔断冷却中（连续失败 {breaker?.failures ?? 0} 次）
+                        </span>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+              <span>最小请求间隔 {routing?.min_interval_seconds ?? "—"} 秒</span>
+              <span>抖动 {routing?.jitter_seconds ?? 0} 秒</span>
+              {routing?.rate_limit ? (
+                <span>
+                  限流：
+                  {routing.rate_limit.rate_limited || routing.rate_limit.backing_off
+                    ? `退避中（剩余 ${Math.max(0, Math.round(routing.rate_limit.backoff_remaining_seconds))} 秒）`
+                    : "正常"}
+                </span>
+              ) : null}
+            </div>
+
+            {caps ? (
+              <details className="group mt-4">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                  <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
+                  全部数据集能力矩阵
+                </summary>
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full text-[11px]">
+                    <thead>
+                      <tr className="border-b text-left text-muted-foreground">
+                        <th className="py-1.5 pr-3 font-medium">数据集</th>
+                        {caps.sources.map((s) => (
+                          <th key={s} className="py-1.5 px-2 font-medium" title={s}>
+                            {sourceLabel(s)}
+                          </th>
+                        ))}
+                        <th className="py-1.5 pl-2 font-medium">优先级</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.keys(caps.matrix).map((ds) => {
+                        const entries = caps.matrix[ds] ?? []
+                        const order =
+                          routing?.order?.[ds] ??
+                          entries.filter((e) => e.supported).map((e) => e.source)
+                        return (
+                          <tr key={ds} className="border-b last:border-0">
+                            <td className="py-1.5 pr-3">
+                              {ds === dataset ? (
+                                <span className="font-medium">{datasetShortLabel(ds)}</span>
+                              ) : (
+                                <Link
+                                  to={`/datasource/${encodeURIComponent(ds)}`}
+                                  className="underline-offset-2 hover:underline"
+                                >
+                                  {datasetShortLabel(ds)}
+                                </Link>
+                              )}
+                            </td>
+                            {caps.sources.map((s) => {
+                              const supported = entries.some((e) => e.source === s && e.supported)
+                              return (
+                                <td
+                                  key={s}
+                                  className={
+                                    supported
+                                      ? "px-2 text-emerald-600 dark:text-emerald-400"
+                                      : "px-2 text-muted-foreground"
+                                  }
+                                >
+                                  {supported ? "✓" : "—"}
+                                </td>
+                              )
+                            })}
+                            <td className="py-1.5 pl-2 text-muted-foreground">
+                              {order.map(sourceLabel).join(" › ") || "—"}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            ) : null}
+          </div>
+
+          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10">
+            <div className="mb-2 text-xs font-medium">测试连接（调试）</div>
+            <TestConnectionPanel dataset={dataset} summary={summary} />
+          </div>
+        </div>
+      ) : null}
+
+      {backfill ? (
+        <BackfillJobDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setBackfill(null)
+              void load(true)
+            }
+          }}
+          dataset={dataset}
+          initialFrom={backfill.from}
+          initialTo={backfill.to}
+          job={backfill.job ?? null}
+          onFinished={() => void load(true)}
+        />
+      ) : null}
+    </div>
+  )
+}

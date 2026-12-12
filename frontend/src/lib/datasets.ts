@@ -53,6 +53,12 @@ const FIELD_LABELS: Record<string, string> = {
   free_float_shares: "自由流通股本",
   free_float_mktcap: "自由流通市值",
   effective_date: "股本变更日",
+  suspend_start: "停牌开始日",
+  suspend_end: "停牌结束日",
+  suspend_duration: "停牌时长",
+  reason: "停牌原因",
+  market: "交易市场",
+  resume_date: "预计复牌日",
   schema_version: "数据版本",
   fetched_at: "最后更新时间",
 }

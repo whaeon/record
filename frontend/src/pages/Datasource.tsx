@@ -3,14 +3,12 @@ import { Link } from "react-router-dom"
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   Database,
   History,
   Loader2,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  TableProperties,
 } from "lucide-react"
 import {
   getCoverage,
@@ -28,6 +26,11 @@ import {
   type ScheduleSession,
 } from "@/api/schedule"
 import { BackfillJobDialog } from "@/components/backfill-job-dialog"
+import {
+  CoverageStrip,
+  HealthBadge,
+  type HealthState,
+} from "@/components/dataset-health"
 import { EmptyState } from "@/components/empty-state"
 import { ListSkeleton } from "@/components/skeletons"
 import { Button } from "@/components/ui/button"
@@ -54,7 +57,13 @@ import { cn } from "cn"
 const POLL_MS = 5000
 const COVERAGE_DAYS = 7
 
-type HealthState = "attention" | "missing" | "collecting" | "ok"
+// 列表排序：问题行置顶，其余按后端返回顺序（接口本身按契约顺序）。
+const HEALTH_RANK: Record<HealthState, number> = {
+  attention: 0,
+  missing: 1,
+  collecting: 2,
+  ok: 3,
+}
 
 type HealthRow = {
   coverage: DatasetCoverage
@@ -68,13 +77,6 @@ type BackfillTarget = {
   from: string
   to: string
   job?: BackfillJob | null
-}
-
-const STATE_RANK: Record<HealthState, number> = {
-  attention: 0,
-  missing: 1,
-  collecting: 2,
-  ok: 3,
 }
 
 const ERROR_LABELS: Record<string, string> = {
@@ -154,37 +156,6 @@ function healthState(
   return "ok"
 }
 
-function StateBadge({ state }: { state: HealthState }) {
-  const meta: Record<HealthState, { label: string; className: string }> = {
-    ok: {
-      label: "正常",
-      className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-    },
-    missing: {
-      label: "缺失",
-      className: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-    },
-    collecting: {
-      label: "采集中",
-      className: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
-    },
-    attention: {
-      label: "需关注",
-      className: "bg-destructive/10 text-destructive",
-    },
-  }
-  const { label, className } = meta[state]
-  return (
-    <span className={cn("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium", className)}>
-      {state === "ok" ? <CheckCircle2 className="size-3" /> : null}
-      {state === "missing" ? <AlertTriangle className="size-3" /> : null}
-      {state === "collecting" ? <Loader2 className="size-3 animate-spin" /> : null}
-      {state === "attention" ? <ShieldAlert className="size-3" /> : null}
-      {label}
-    </span>
-  )
-}
-
 function Field({
   label,
   children,
@@ -198,42 +169,6 @@ function Field({
     <div className={cn("min-w-0", className)}>
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <div className="mt-0.5 text-sm">{children}</div>
-    </div>
-  )
-}
-
-function CoverageStrip({
-  coverage,
-  days,
-}: {
-  coverage: DatasetCoverage
-  days: string[]
-}) {
-  if (coverage.snapshot) {
-    return <span className="text-xs text-muted-foreground">快照，不按日</span>
-  }
-  const missing = new Set(coverage.recent_missing)
-  const covered = days.filter((d) => !missing.has(d)).length
-  return (
-    <div className="flex items-center gap-2">
-      <div className="flex gap-0.5">
-        {days.map((d) => {
-          const isMissing = missing.has(d)
-          return (
-            <span
-              key={d}
-              title={`${d} ${isMissing ? "缺失" : "已覆盖"}`}
-              className={cn(
-                "h-3 w-4 rounded-[3px]",
-                isMissing ? "bg-amber-500/70" : "bg-emerald-500/70"
-              )}
-            />
-          )
-        })}
-      </div>
-      <span className="text-xs tabular-nums text-muted-foreground">
-        {covered}/{days.length}
-      </span>
     </div>
   )
 }
@@ -425,7 +360,7 @@ export default function DatasourcePage() {
         }
       })
       .map((row, index) => ({ ...row, order: index }))
-      .sort((a, b) => STATE_RANK[a.state] - STATE_RANK[b.state] || a.order - b.order)
+      .sort((a, b) => HEALTH_RANK[a.state] - HEALTH_RANK[b.state] || a.order - b.order)
   }, [coverage, activeJobByDataset, session])
 
   const counts = useMemo(() => {
@@ -715,13 +650,17 @@ export default function DatasourcePage() {
                 >
                   <div className="min-w-0 xl:w-56 xl:shrink-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium">
+                      <Link
+                        to={`/datasource/${encodeURIComponent(cov.dataset)}`}
+                        className="font-medium underline-offset-2 hover:underline"
+                        title="查看数据集详情：覆盖、最近运行、浏览数据、补齐历史"
+                      >
                         {datasetShortLabel(cov.dataset)}
                         <span className="ml-1 text-xs font-normal text-muted-foreground">
                           （{cov.dataset}）
                         </span>
-                      </span>
-                      <StateBadge state={row.state} />
+                      </Link>
+                      <HealthBadge state={row.state} />
                     </div>
                     <div className="mt-0.5 text-xs text-muted-foreground">
                       {datasetPurpose(cov.dataset) || contract?.purpose || "—"}
@@ -772,16 +711,14 @@ export default function DatasourcePage() {
 
                   <div className="flex shrink-0 flex-wrap items-center gap-2 xl:justify-end">
                     {primaryAction(row)}
-                    {row.state !== "attention" || cov.status !== "no_data" ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setReasonRow(row)}
-                      >
-                        详情
-                      </Button>
-                    ) : null}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => setReasonRow(row)}
+                    >
+                      原因
+                    </Button>
                   </div>
                 </div>
               )
@@ -790,18 +727,12 @@ export default function DatasourcePage() {
         </div>
       </div>
 
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid gap-2">
         <QuickLink
           to="/datasource/runs"
           icon={History}
           title="采集记录"
           description="每轮采集、数据集步骤与上游原因"
-        />
-        <QuickLink
-          to="/datasource/data"
-          icon={TableProperties}
-          title="数据浏览"
-          description="按日期和股票查看已入库的数据"
         />
       </div>
 
@@ -837,7 +768,7 @@ export default function DatasourcePage() {
 
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  <StateBadge state={reasonRow.state} />
+                  <HealthBadge state={reasonRow.state} />
                   {reasonRow.activeJob ? (
                     <span className="text-xs text-sky-600 dark:text-sky-400">
                       作业 #{reasonRow.activeJob.id} · {reasonRow.activeJob.done_units}/
@@ -912,10 +843,21 @@ export default function DatasourcePage() {
 
               <DialogFooter>
                 <Button asChild variant="outline">
-                  <Link to="/datasource/runs">采集记录</Link>
+                  <Link to={`/datasource/runs?dataset=${encodeURIComponent(reasonRow.coverage.dataset)}`}>
+                    采集记录
+                  </Link>
                 </Button>
                 <Button asChild variant="outline">
-                  <Link to="/datasource/data">数据浏览</Link>
+                  <Link
+                    to={`/datasource/${encodeURIComponent(reasonRow.coverage.dataset)}?tab=data`}
+                  >
+                    查看数据
+                  </Link>
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to={`/datasource/${encodeURIComponent(reasonRow.coverage.dataset)}`}>
+                    数据集详情
+                  </Link>
                 </Button>
                 {reasonRow.coverage.status === "failed" ||
                 reasonRow.coverage.status === "missing" ? (
