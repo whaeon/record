@@ -75,13 +75,15 @@ docker compose down -v
 
 ## 定时调度
 
-api 在每个交易日收盘后自动执行「采集全市场数据 + 计算自动选股指标」，结果写入 `datasource` schema 和用户 schema 的策略指标。相关环境变量（compose 已给出缺省值，可在 `.env` 或 `docker compose` 环境中覆盖）：
+api 在每个交易日收盘后自动执行「采集全市场数据 + 计算自动选股指标」，结果写入 `datasource` schema 和用户 schema 的策略指标。相关环境变量可在 `.env` 或 `docker compose` 环境中覆盖；缺省值以 `docs/SPEC.md`「定时调度」为准（compose 留空时由后端内置缺省接管）：
 
 | 变量 | 缺省 | 说明 |
 |---|---|---|
 | `SCHEDULE_ENABLED` | `true` | 关闭后不自动触发，仍可在页面手动执行 |
-| `SCHEDULE_TIME` | `15:10` | 交易日到达该北京时间后触发当日自动执行 |
-| `SCHEDULE_DATASETS` | `securities,daily_bars,limit_pool,free_float` | 执行前按序采集的数据集 |
+| `SCHEDULE_TIME` | `15:30` | 交易日到达该北京时间后开始当日自动会话 |
+| `SCHEDULE_DEADLINE` | `23:00` | 当晚截止时间；到截止仍不齐则标记需人工关注并停止重试 |
+| `SCHEDULE_RETRY_INTERVAL_SECONDS` | `900` | 每轮重试间隔（秒） |
+| `SCHEDULE_DATASETS` | 空（按数据源契约 `default_scheduled`） | 显式覆盖采集集合；被排除的应采集数据集会在启动日志与 `/api/schedule/config` 可见 |
 | `TZ` | `Asia/Shanghai` | 容器时区；排程按北京时间计算，与宿主机时区无关 |
 
 页面「定时调度」可查看每次执行的状态与各步骤结果，失败可一键重试。
@@ -112,7 +114,7 @@ docker compose exec -T db psql -U record -d record < backups/record-2026-12-03.s
 
 ## 数据源服务说明
 
-独立进程，Python + FastAPI + akshare，独占写 PostgreSQL `datasource` schema。对外只暴露「数据集」契约（`securities` / `daily_bars` / `limit_pool` / `free_float`），不暴露上游数据源名称；新增数据源只增加适配器。运行时为 CPython 3.14，依赖锁定在 `services/datasource/requirements.txt`。
+独立进程，Python + FastAPI + akshare，独占写 PostgreSQL `datasource` schema。对外只暴露「数据集」契约（`securities` / `daily_bars` / `limit_pool` / `free_float` / `suspension`），不暴露上游数据源名称；新增数据源只增加适配器。运行时为 CPython 3.14，依赖锁定在 `services/datasource/requirements.txt`。
 
 健康检查：
 

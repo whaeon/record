@@ -1,6 +1,6 @@
 # SPEC · 产品规格
 
-> 最后更新：2026-12-02
+> 最后更新：2026-12-12
 > 本文件是技术栈、数据模型、API 契约的唯一来源。变更必须同步本文件并在 CHANGELOG 记录。
 > 字段标注：［已确认］当前生效 ｜［待实现］已定义、尚未落地
 > 接口标注：［已实现］当前生效 ｜［待实现］已定义、尚未落地
@@ -335,7 +335,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 **suspension 适配（T-62）数据来源与限制**
 - 上游 `stock_tfp_em(date)`（东财停复牌信息）：返回代码/名称/停牌时间/停牌截止时间/停牌期限/停牌原因/所属市场/预计复牌时间。仅保留「当日处于停牌中」的记录（`停牌时间 <= date` 且 `停牌截止时间` 为空或不早于 `date`），丢弃未来开始与已结束记录。
-- 口径：停牌状态直接取上游，不从日线推断。「当日无停牌」是合法状态，空结果按成功处理（区别于 limit_pool 空结果即 `out_of_range`）；`validate_rows` 对 suspension 空结果放行，调度齐全判据对 suspension 恒为真。
+- 口径：停牌状态直接取上游，不从日线推断。「当日无停牌」是合法状态，空结果按成功处理（区别于 limit_pool 空结果即 `out_of_range`）；`validate_rows` 对 suspension 空结果放行。调度齐全判据按契约 `empty_ok=true` 处理，但仍要求当日有成功采集记录，「从未采集」不算齐全（T-66）。
 
 **源优先级与稳定性（T-51）［已实现］**
 选源与回退是服务内部行为（`services/datasource/app/routing.py`），对外仍只按数据集。
@@ -397,12 +397,14 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - `SCHEDULE_TIME`（缺省 `15:30`，`HH:MM`）：交易日到达该时刻后开始当日自动会话（晚于原 15:10 单次触发）
 - `SCHEDULE_DEADLINE`（缺省 `23:00`，`HH:MM`）：当晚截止时间；到截止仍不齐则置会话 `needs_attention` 并停止当晚重试
 - `SCHEDULE_RETRY_INTERVAL_SECONDS`（缺省 900，即 15 分钟）：每轮重试间隔；仅外层节奏，防上游限流靠 T-58 的节流与增量
-- `SCHEDULE_DATASETS`（缺省 `securities,daily_bars,limit_pool,free_float,suspension`）：会话负责采集的数据集；`securities` 为快照（无 date），其余带当日 date
+- `SCHEDULE_DATASETS`（缺省空 = 完全按数据源服务契约的 `default_scheduled`）：显式覆盖采集集合，只能收窄/指定；被排除但契约标记应自动采集的数据集会在启动日志与 `/api/schedule/config` 的 `excluded_datasets` 中可见，未知名称记入 `unknown_override`；`securities` 为快照（无 date），其余带当日 date
+- 数据集契约：采集集合与齐全判据唯一来源为数据源服务 `GET /contract`（见「数据源服务」），主应用不得再内置数据集清单或按名称硬编码齐全阈值；契约不可用时本轮记 `skipped`，不写指标、不误判齐全
 - 执行流程：每轮只采集「当日未齐」的数据集（依赖 T-58 增量，已齐不重复抓）→ 重新判定各数据集是否齐全 → 全部齐全才调选股引擎写 `source='auto'` 指标；数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
-- 齐全判据：`securities` ≥ 500 行、`daily_bars` ≥ max(500, securities 行数 × 0.9)、`limit_pool` ≥ 1 行、`free_float` ≥ 500 行；据此决定是否继续重试
+- 齐全判据：按契约逐数据集计算，`rows >= min_rows`，若声明 `coverage_of` 还要求覆盖被引用数据集行数的 `coverage_ratio`；`empty_ok=true` 的数据集（如 `suspension`）必须有当日成功采集记录，空结果才合法，「从未采集」不算齐全
+- 当前契约值：`securities` min_rows=500（快照）；`daily_bars` min_rows=500 且覆盖 `securities` 的 0.9；`limit_pool` min_rows=1；`free_float` min_rows=500；`suspension` min_rows=0 且 `empty_ok=true`
 - 状态：会话 `pending`（等待下一轮）/ `running` / `success`（全部齐全且选股成功）/ `needs_attention`（截止仍不齐或选股失败，需人工关注，不阻塞其它流程）；单轮 run 仍为 success / failed / skipped / running
 - 互斥与幂等：单进程内互斥，自动/手动/重试不并发；会话按 date 持久化，重启后读回状态，不重复全量重跑；手动与重试强制全量采集，不受「已齐跳过」限制，但仍受互斥保护
-- GET  /api/schedule/config　［已实现］　返回 `{enabled, time, deadline, retry_interval_seconds, datasets}`
+- GET  /api/schedule/config　［已实现］　返回 `{enabled, time, deadline, retry_interval_seconds, datasets, default_datasets, excluded_datasets, unknown_override, explicit_override, contract:{status, error, fetched_at}}`；`datasets` 为当前生效采集集合，`contract.status` 为 `ok` / `unavailable`
 - GET  /api/schedule/session?date=　［已实现］　返回当日（省略取今日）会话进度 `ScheduleSession`：status、round、datasets、complete_datasets、incomplete_datasets、selection_done、next_retry_at、started_at、updated_at、finished_at；无会话返回 200 + `null`；date 非法 400
 - GET  /api/schedule/runs?limit=　［已实现］　返回最近执行记录数组（id 倒序，limit 默认 50 上限 200），每条含 date/trigger/status/started_at/finished_at/steps/error/retry_of/round
 - POST /api/schedule/run　［已实现］　body `{date?}`（省略取今日）；手动触发一轮（强制全量），返回该 `ScheduleRun`；执行中 409 `scheduler_busy`
@@ -430,7 +432,13 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 对外按数据集命名，不暴露上游源名。以下为契约：
 - GET  /healthz　［已实现］　返回服务与数据库连通状态 `{status, database, schema}`
 - GET  /capabilities　［已实现］　诊断用：返回 `{sources, matrix}`，列出源与各数据集支持情况（诊断端点，非正式读取路径）
-- GET  /datasets　［已实现］　返回 `{datasets:[{name, supported, fetch_params, read_params}]}`，覆盖全部规范数据集与当前可采集/可读取参数
+- GET  /datasets　［已实现］　返回 `{datasets:[{name, supported, fetch_params, read_params, contract}]}`，覆盖全部规范数据集与当前可采集/可读取参数；`contract` 为该数据集的机器可读采集契约（见 `GET /contract`）
+- GET  /contract　［已实现］　返回 `{datasets:[{name, purpose, default_scheduled, min_rows, coverage_of, coverage_ratio, empty_ok, supports_range, backfillable, snapshot}]}`；这是数据集清单与调度齐全判据的唯一来源，主应用调度器据此决定采集集合与齐全判定，不得内置副本
+  - `default_scheduled`：是否纳入盘后自动采集；`SCHEDULE_DATASETS` 仅作显式覆盖
+  - `min_rows` / `coverage_of` / `coverage_ratio`：齐全行数下限与相对覆盖要求
+  - `empty_ok`：空结果是否合法（仍须有当日成功采集记录）
+  - `supports_range`：fetch 是否支持 `start/end` 区间；`backfillable`：是否允许历史补齐；`snapshot`：是否无 date 列的全局快照
+  - 契约与 `DATASETS` / `READ_SPECS` / `WRITE_SPECS` 在服务启动时断言一致，缺元数据直接报错
 - GET  /datasets/{name}　［已实现］　读规范数据
   - 查询参数：`date`（精确日）/ `start` / `end`（区间，含端点）；`code`（单码）/ `codes`（逗号分隔多码）；`board`（securities 专用）/ `status`（limit_pool 专用）；`limit`（默认 200，最大 5000）/ `offset`（默认 0）
   - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；其余按 date、code 升序）

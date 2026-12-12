@@ -28,11 +28,25 @@ export type RoutingInfo = {
   rate_limit?: RateLimitStatus
 }
 
+export type DatasetContract = {
+  name: string
+  purpose: string
+  default_scheduled: boolean
+  min_rows: number
+  coverage_of: string | null
+  coverage_ratio: number
+  empty_ok: boolean
+  supports_range: boolean
+  backfillable: boolean
+  snapshot: boolean
+}
+
 export type DatasetSummary = {
   name: string
   supported: boolean
   fetch_params: string[]
   read_params: string[]
+  contract?: DatasetContract
 }
 
 export type FetchRun = {

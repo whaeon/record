@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 
 from .catalog import MAX_LIMIT, READ_SPECS
 from .config import Settings, load_settings
+from .contract import DATASET_CONTRACTS
 from .ingestion import run_fetch
 from .provider import ProviderError, UnsupportedDataset
 from .provider.base import DATASETS, ParamSpec, validate_params
@@ -95,6 +96,7 @@ def list_datasets() -> dict[str, Any]:
                 "read_params": sorted(
                     _describe_read_params(name)
                 ),
+                "contract": DATASET_CONTRACTS[name].as_dict(),
             }
         )
     return {"datasets": datasets}

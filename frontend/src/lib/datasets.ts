@@ -10,7 +10,8 @@ export const DATASET_META: Record<string, DatasetMeta> = {
   securities: { label: "股票名单", purpose: "用于搜股票" },
   daily_bars: { label: "每日行情", purpose: "用于看开高低收" },
   limit_pool: { label: "涨跌停名单", purpose: "用于看当日涨停跌停" },
-  free_float: { label: "流通市值", purpose: "用于判断盘子大小" },
+  free_float: { label: "自由流通", purpose: "用于算真实换手和盘子大小" },
+  suspension: { label: "停复牌", purpose: "用于判断当日是否停牌" },
 }
 
 // 「中文功能名（英文标识）——一句话用途」。未知数据集回退为原始标识。

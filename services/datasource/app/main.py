@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from . import db
 from .api_datasets import router as datasets_router
 from .config import load_settings
+from .contract import contract_payload
 from .ingestion import get_router
 from .providers import registry
 
@@ -32,6 +33,16 @@ def healthz() -> dict:
         "database": "up" if ok else "down",
         "schema": settings.datasource_schema,
     }
+
+
+@app.get("/contract")
+def contract() -> dict:
+    """Machine-readable dataset contract consumed by the Go scheduler.
+
+    Single source of truth for the dataset list, schedule membership and the
+    completeness policy; the scheduler must not duplicate these rules.
+    """
+    return {"datasets": contract_payload()}
 
 
 @app.get("/capabilities")

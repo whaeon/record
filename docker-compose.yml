@@ -30,9 +30,13 @@ services:
       BACKUP_DIR: /backups
       DATASOURCE_URL: http://datasource:8090
       TZ: ${TZ:-Asia/Shanghai}
-      SCHEDULE_ENABLED: ${SCHEDULE_ENABLED:-true}
-      SCHEDULE_TIME: ${SCHEDULE_TIME:-15:10}
-      SCHEDULE_DATASETS: ${SCHEDULE_DATASETS:-securities,daily_bars,limit_pool,free_float}
+      # 缺省值由后端内置（见 docs/SPEC.md「定时调度」）；此处留空即用内置缺省，
+      # 避免 compose 与代码各写一份缺省值造成漂移。
+      SCHEDULE_ENABLED: ${SCHEDULE_ENABLED:-}
+      SCHEDULE_TIME: ${SCHEDULE_TIME:-}
+      SCHEDULE_DATASETS: ${SCHEDULE_DATASETS:-}
+      SCHEDULE_DEADLINE: ${SCHEDULE_DEADLINE:-}
+      SCHEDULE_RETRY_INTERVAL_SECONDS: ${SCHEDULE_RETRY_INTERVAL_SECONDS:-}
     volumes:
       - ./backups:/backups
     depends_on:

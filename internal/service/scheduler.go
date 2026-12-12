@@ -19,20 +19,10 @@ import (
 	"github.com/whaeon/record/internal/repository"
 )
 
-// defaultScheduleDatasets is the ordered set of datasets a scheduled pass
-// collects before computing picks. securities is a snapshot (no date).
-var defaultScheduleDatasets = []string{"securities", "daily_bars", "limit_pool", "free_float", "suspension"}
-
-// Completeness thresholds. A dataset counts as "complete" for the day once it
-// has at least this many canonical rows (daily_bars additionally requires
-// coverage relative to the securities snapshot). These decide whether a session
-// keeps retrying or is flagged for manual attention.
-const (
-	minSecuritiesRows = 500
-	minDailyBarsRows  = 500
-	minFreeFloatRows  = 500
-	dailyBarsCoverage = 0.9
-)
+// contractTTL bounds how often the scheduler re-reads the dataset contract from
+// the datasource service. The contract changes only on deploy, so a few minutes
+// of staleness is harmless and keeps each tick cheap.
+const contractTTL = 5 * time.Minute
 
 // marketLocation is the timezone the schedule is evaluated in. It is fixed so a
 // container defaulting to UTC still fires at the configured Beijing time.
@@ -69,7 +59,18 @@ type SchedulerService struct {
 	atTime        string
 	deadline      string
 	retryInterval time.Duration
-	datasets      []string
+	// explicitDatasets is SCHEDULE_DATASETS when set: an explicit include list
+	// applied over the contract's default schedule. nil means "use the contract".
+	explicitDatasets []string
+
+	contractMu  sync.RWMutex
+	contract    []DatasetContract
+	contractAt  time.Time
+	contractErr error
+	datasets    []string
+	defaults    []string
+	excluded    []string
+	unknown     []string
 
 	busy int32
 	loop sync.Once
@@ -104,7 +105,7 @@ func NewSchedulerService(
 			enabled = v
 		}
 	}
-	datasets := defaultScheduleDatasets
+	var explicit []string
 	if raw := strings.TrimSpace(os.Getenv("SCHEDULE_DATASETS")); raw != "" {
 		parts := []string{}
 		for _, p := range strings.Split(raw, ",") {
@@ -113,21 +114,21 @@ func NewSchedulerService(
 			}
 		}
 		if len(parts) > 0 {
-			datasets = parts
+			explicit = parts
 		}
 	}
 	return &SchedulerService{
-		db:            database,
-		ds:            ds,
-		selection:     selection,
-		runs:          runs,
-		strategies:    strategies,
-		userID:        userID,
-		enabled:       enabled,
-		atTime:        at,
-		deadline:      deadline,
-		retryInterval: interval,
-		datasets:      datasets,
+		db:               database,
+		ds:               ds,
+		selection:        selection,
+		runs:             runs,
+		strategies:       strategies,
+		userID:           userID,
+		enabled:          enabled,
+		atTime:           at,
+		deadline:         deadline,
+		retryInterval:    interval,
+		explicitDatasets: explicit,
 	}
 }
 
@@ -138,19 +139,175 @@ func (s *SchedulerService) Start() {
 			log.Printf("scheduler: disabled via SCHEDULE_ENABLED")
 			return
 		}
+		// Load the contract once at startup so misconfiguration is visible in
+		// the logs even before the first collection round.
+		s.syncContract(context.Background())
 		go s.tickLoop()
 	})
 }
 
 // Config reports the effective config for the status page.
-func (s *SchedulerService) Config() map[string]any {
+func (s *SchedulerService) Config(ctx context.Context) map[string]any {
+	s.syncContract(ctx)
+	datasets, defaults, excluded, unknown, contractErr, fetchedAt := s.contractState()
+	status := "ok"
+	errText := ""
+	if contractErr != nil {
+		status = "unavailable"
+		errText = contractErr.Error()
+	}
+	fetched := ""
+	if !fetchedAt.IsZero() {
+		fetched = fetchedAt.UTC().Format(time.RFC3339)
+	}
+	explicit := append([]string{}, s.explicitDatasets...)
 	return map[string]any{
 		"enabled":                s.enabled,
 		"time":                   s.atTime,
 		"deadline":               s.deadline,
 		"retry_interval_seconds": int(s.retryInterval.Seconds()),
-		"datasets":               s.datasets,
+		"datasets":               datasets,
+		"default_datasets":       defaults,
+		"excluded_datasets":      excluded,
+		"unknown_override":       unknown,
+		"explicit_override":      explicit,
+		"contract": map[string]any{
+			"status":     status,
+			"error":      errText,
+			"fetched_at": fetched,
+		},
 	}
+}
+
+// syncContract refreshes the dataset contract from the datasource service when
+// the cached copy is stale. Failures keep the last good contract so a transient
+// outage does not erase the schedule; the error is surfaced in Config instead.
+func (s *SchedulerService) syncContract(ctx context.Context) {
+	s.contractMu.RLock()
+	fresh := !s.contractAt.IsZero() && time.Since(s.contractAt) < contractTTL
+	s.contractMu.RUnlock()
+	if fresh {
+		return
+	}
+	if !s.ds.Enabled() {
+		s.setContractErr(ErrDatasourceUnavailable)
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	list, err := s.ds.Contract(cctx)
+	if err != nil {
+		s.setContractErr(err)
+		return
+	}
+	s.applyContract(list)
+}
+
+func (s *SchedulerService) setContractErr(err error) {
+	s.contractMu.Lock()
+	changed := s.contractErr == nil || s.contractErr.Error() != err.Error()
+	s.contractErr = err
+	s.contractMu.Unlock()
+	if changed {
+		log.Printf("scheduler: dataset contract unavailable: %v", err)
+	}
+}
+
+func (s *SchedulerService) applyContract(list []DatasetContract) {
+	effective, excluded, unknown := resolveScheduleDatasets(list, s.explicitDatasets)
+	defaults := make([]string, 0, len(list))
+	for _, c := range list {
+		if c.DefaultScheduled {
+			defaults = append(defaults, c.Name)
+		}
+	}
+	s.contractMu.Lock()
+	s.contract = list
+	s.contractAt = time.Now()
+	s.contractErr = nil
+	s.datasets = effective
+	s.defaults = defaults
+	s.excluded = excluded
+	s.unknown = unknown
+	s.contractMu.Unlock()
+	s.logContractWarnings()
+}
+
+// logContractWarnings makes a misconfiguration loud. A dataset the contract
+// marks as auto-collected but that is excluded by SCHEDULE_DATASETS is a
+// deliberate override, but it must never be silent.
+func (s *SchedulerService) logContractWarnings() {
+	s.contractMu.RLock()
+	excluded := append([]string{}, s.excluded...)
+	unknown := append([]string{}, s.unknown...)
+	s.contractMu.RUnlock()
+	if len(excluded) > 0 {
+		log.Printf("scheduler: WARNING SCHEDULE_DATASETS excludes auto-scheduled datasets: %s", strings.Join(excluded, ", "))
+	}
+	if len(unknown) > 0 {
+		log.Printf("scheduler: WARNING SCHEDULE_DATASETS names unknown datasets: %s", strings.Join(unknown, ", "))
+	}
+}
+
+func (s *SchedulerService) contractState() (datasets, defaults, excluded, unknown []string, contractErr error, at time.Time) {
+	s.contractMu.RLock()
+	defer s.contractMu.RUnlock()
+	return append([]string{}, s.datasets...),
+		append([]string{}, s.defaults...),
+		append([]string{}, s.excluded...),
+		append([]string{}, s.unknown...),
+		s.contractErr,
+		s.contractAt
+}
+
+// contractMap returns the current contract keyed by dataset name.
+func (s *SchedulerService) contractMap() map[string]DatasetContract {
+	s.contractMu.RLock()
+	defer s.contractMu.RUnlock()
+	out := make(map[string]DatasetContract, len(s.contract))
+	for _, c := range s.contract {
+		out[c.Name] = c
+	}
+	return out
+}
+
+// scheduleDatasets returns the effective dataset list for a round.
+func (s *SchedulerService) scheduleDatasets() []string {
+	s.contractMu.RLock()
+	defer s.contractMu.RUnlock()
+	return append([]string{}, s.datasets...)
+}
+
+// resolveScheduleDatasets applies SCHEDULE_DATASETS as an explicit include list
+// over the contract's default schedule, preserving contract order.
+func resolveScheduleDatasets(list []DatasetContract, explicit []string) (effective, excluded, unknown []string) {
+	if len(explicit) == 0 {
+		for _, c := range list {
+			if c.DefaultScheduled {
+				effective = append(effective, c.Name)
+			}
+		}
+		return effective, nil, nil
+	}
+	want := make(map[string]struct{}, len(explicit))
+	for _, name := range explicit {
+		want[name] = struct{}{}
+	}
+	known := make(map[string]struct{}, len(list))
+	for _, c := range list {
+		known[c.Name] = struct{}{}
+		if _, ok := want[c.Name]; ok {
+			effective = append(effective, c.Name)
+		} else if c.DefaultScheduled {
+			excluded = append(excluded, c.Name)
+		}
+	}
+	for _, name := range explicit {
+		if _, ok := known[name]; !ok {
+			unknown = append(unknown, name)
+		}
+	}
+	return effective, excluded, unknown
 }
 
 func (s *SchedulerService) tickLoop() {
@@ -175,6 +332,12 @@ func (s *SchedulerService) maybeFire(now time.Time) {
 		return
 	}
 	ctx := context.Background()
+	s.syncContract(ctx)
+	if len(s.scheduleDatasets()) == 0 {
+		// No contract and no override: nothing to collect. Do not create a
+		// session, so a later successful contract load can start the day cleanly.
+		return
+	}
 	sess, err := s.loadSession(ctx, date)
 	if err != nil {
 		log.Printf("scheduler: load session %s: %v", date, err)
@@ -216,6 +379,15 @@ func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, re
 	// run in "running": the pass finalizes and records its outcome regardless.
 	ctx = context.WithoutCancel(ctx)
 
+	// Refresh the contract if needed. Without one we cannot know which datasets
+	// to collect or how to judge completeness, so record a skipped round instead
+	// of silently treating the day as complete.
+	s.syncContract(ctx)
+	datasets := s.scheduleDatasets()
+	if len(datasets) == 0 {
+		return s.skipRun(ctx, date, trigger, retryOf, "dataset contract unavailable; no schedulable datasets")
+	}
+
 	now := time.Now().In(marketLocation)
 	sess, err := s.loadSession(ctx, date)
 	if err != nil {
@@ -226,13 +398,16 @@ func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, re
 			Date:               date,
 			Status:             "pending",
 			Round:              0,
-			Datasets:           append([]string{}, s.datasets...),
+			Datasets:           append([]string{}, datasets...),
 			CompleteDatasets:   []string{},
-			IncompleteDatasets: append([]string{}, s.datasets...),
+			IncompleteDatasets: append([]string{}, datasets...),
 			StartedAt:          nowISO(),
 			UpdatedAt:          nowISO(),
 		}
 	}
+	// The contract is authoritative: pick up newly registered datasets even for
+	// a session that was created earlier in the day.
+	sess.Datasets = append([]string{}, datasets...)
 
 	force := trigger != "auto"
 	toFetch := s.datasetsToFetch(sess, force)
@@ -336,6 +511,36 @@ func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, re
 	return run, nil
 }
 
+// skipRun records a round that could not run (e.g. the dataset contract is
+// unavailable) without touching the day's session state.
+func (s *SchedulerService) skipRun(ctx context.Context, date, trigger string, retryOf *int64, reason string) (*model.ScheduleRun, error) {
+	run := &model.ScheduleRun{
+		Date:      date,
+		Trigger:   trigger,
+		Status:    "skipped",
+		StartedAt: nowISO(),
+		RetryOf:   retryOf,
+		Error:     reason,
+		Steps: []model.ScheduleStep{{
+			Name:   "datasource",
+			Status: "skipped",
+			Detail: reason,
+		}},
+	}
+	if err := s.withUserSchema(ctx, func(ctx context.Context) error {
+		return s.runs.Create(ctx, run)
+	}); err != nil {
+		return nil, err
+	}
+	run.FinishedAt = nowISO()
+	if err := s.withUserSchema(ctx, func(ctx context.Context) error {
+		return s.runs.Update(ctx, run)
+	}); err != nil {
+		return run, err
+	}
+	return run, nil
+}
+
 // datasetsToFetch returns the datasets this round should collect. Auto rounds
 // skip datasets already complete for the day; forced rounds collect them all.
 func (s *SchedulerService) datasetsToFetch(sess *model.ScheduleSession, force bool) []string {
@@ -417,9 +622,20 @@ func (s *SchedulerService) completeness(ctx context.Context, date string, datase
 		}
 		counts[d] = dv.Rows
 	}
-	secRows := counts["securities"]
+	contract := s.contractMap()
 	for _, d := range datasets {
-		if datasetComplete(d, counts[d], secRows) {
+		spec, ok := contract[d]
+		if !ok {
+			// No contract means we cannot prove the day is complete. Treat it as
+			// incomplete so it is surfaced rather than silently accepted.
+			incomplete = append(incomplete, d)
+			continue
+		}
+		done, derr := s.datasetComplete(ctx, date, spec, counts)
+		if derr != nil {
+			return nil, nil, derr
+		}
+		if done {
 			complete = append(complete, d)
 		} else {
 			incomplete = append(incomplete, d)
@@ -428,29 +644,29 @@ func (s *SchedulerService) completeness(ctx context.Context, date string, datase
 	return complete, incomplete, nil
 }
 
-func datasetComplete(dataset string, rows, secRows int) bool {
-	switch dataset {
-	case "securities":
-		return rows >= minSecuritiesRows
-	case "daily_bars":
-		floor := minDailyBarsRows
-		if secRows > 0 {
-			if cov := int(float64(secRows) * dailyBarsCoverage); cov > floor {
-				floor = cov
-			}
+// datasetComplete applies the contract's completeness policy. Row counts alone
+// prove a dated dataset was collected (only validated runs write rows), but an
+// empty_ok dataset needs a successful collection record: "no suspended stocks"
+// and "never fetched suspension" both have zero rows and must not be conflated.
+func (s *SchedulerService) datasetComplete(ctx context.Context, date string, spec DatasetContract, counts map[string]int) (bool, error) {
+	rows := counts[spec.Name]
+	floor := spec.MinRows
+	if spec.CoverageOf != "" {
+		if cov := int(float64(counts[spec.CoverageOf]) * spec.CoverageRatio); cov > floor {
+			floor = cov
 		}
-		return rows >= floor
-	case "limit_pool":
-		return rows >= 1
-	case "free_float":
-		return rows >= minFreeFloatRows
-	case "suspension":
-		// "No suspended stocks" is a valid state; a successful (possibly empty)
-		// snapshot always counts as complete.
-		return true
-	default:
-		return rows > 0
 	}
+	if rows < floor {
+		return false, nil
+	}
+	if spec.EmptyOK {
+		fetched, err := s.ds.DatasetFetched(ctx, spec.Name, date, spec.Snapshot)
+		if err != nil {
+			return false, err
+		}
+		return fetched, nil
+	}
+	return true, nil
 }
 
 func (s *SchedulerService) deadlineTime(date string) time.Time {

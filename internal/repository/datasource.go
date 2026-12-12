@@ -208,6 +208,31 @@ func (r *DatasourceRepository) FreeFloats(ctx context.Context, date string) ([]F
 	return list, rows.Err()
 }
 
+// DatasetFetched reports whether a successful collection record exists for the
+// dataset on the given date. Dated datasets match the run's “date“ parameter;
+// snapshots (e.g. securities) match any successful run because they carry no
+// date. The params column is TEXT, so the JSON cast is guarded.
+func (r *DatasourceRepository) DatasetFetched(ctx context.Context, dataset, date string, snapshot bool) (bool, error) {
+	var exists bool
+	if snapshot {
+		err := r.db.QueryRowContext(ctx,
+			`SELECT EXISTS(
+				SELECT 1 FROM datasource.fetch_runs
+				WHERE dataset = $1 AND status = 'success'
+			)`, dataset).Scan(&exists)
+		return exists, err
+	}
+	err := r.db.QueryRowContext(ctx,
+		`SELECT EXISTS(
+			SELECT 1 FROM datasource.fetch_runs
+			WHERE dataset = $1 AND status = 'success'
+			  AND CASE WHEN params ~ '^\s*\{'
+			           THEN params::jsonb ->> 'date'
+			           ELSE NULL END = $2
+		)`, dataset, date).Scan(&exists)
+	return exists, err
+}
+
 // DatasetVersion summarizes one dataset's rows for a date (max schema_version
 // and fetched_at, plus row count). Returns zero when no rows exist.
 func (r *DatasourceRepository) DatasetVersion(ctx context.Context, dataset, date string) (model.DatasetVersion, error) {

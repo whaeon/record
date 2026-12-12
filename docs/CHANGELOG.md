@@ -1,11 +1,13 @@
 # CHANGELOG · 迭代变更记录
 
-> 最后更新：2026-12-11 ｜ 只增不改，最新记录在最上方。
+> 最后更新：2026-12-12 ｜ 只增不改，最新记录在最上方。
 > 记录格式：`日期 ｜ 任务ID：名称 ｜ 改动文件 ｜ 验收结果 ｜ 已知问题 ｜ 契约变更（如有）`
 > 超过约 300 行时，把更早的记录按年归档到 docs/archive/。
 
 ## 2026-12
 
+- 2026-12-12 ｜ T-66：数据集契约注册表与调度自检 ｜ services/datasource/app/{contract.py,main.py,api_datasets.py}、internal/{service/{datasource.go,scheduler.go},repository/datasource.go,handler/scheduler.go}、frontend/src/{lib/datasets.ts,api/{datasource.ts,schedule.ts}}、docs/{SPEC.md,DATASETS.md}、README.md ｜ 验收通过 ｜ 已用 Docker 验证 `go build ./...`、`go vet ./...`、`go test ./...`、`gofmt`、前端 `tsc -b && vite build` 与 datasource 镜像构建；并起真实 Postgres + datasource + api 验证 `/contract`、`/api/schedule/config`（含 `SCHEDULE_DATASETS` 排除/未知项告警）和 `DatasetFetched` 的日期匹配；未跑真实上游采集 ｜ 新增 datasource `GET /contract` 与 `contract.py`：`default_scheduled/min_rows/coverage_of/coverage_ratio/empty_ok/supports_range/backfillable/snapshot` 唯一来源，并断言与 `DATASETS`/READ/WRITE specs 一致；`GET /datasets` 每项附 `contract`；Go 删除 `defaultScheduleDatasets` 与 `datasetComplete` 硬编码 switch，调度器启动/每 5 分钟读取契约并据其决定采集集合与齐全判据；`SCHEDULE_DATASETS` 降级为对契约的显式包含覆盖，被排除的应采集数据集在启动 WARNING 与 `/api/schedule/config` 的 `excluded_datasets`/`unknown_override` 可见；`empty_ok` 数据集（suspension）改为必须有当日成功采集记录，堵死「从未采集=齐全」；`/api/schedule/config` 增契约状态字段；前端补 `suspension` 元数据与契约类型
+- 2026-12-12 ｜ 修复：调度配置与文档漂移 ｜ docker-compose.yml、README.md、AGENTS.md、docs/{SPEC,WORKFLOW,CHANGELOG}.md ｜ 验收通过 ｜ 未改代码与业务契约；已用 Docker 验证 `docker compose config -q` 通过 ｜ compose 的 `SCHEDULE_*` 改为留空交给后端内置缺省（原 `SCHEDULE_TIME=15:10`、`SCHEDULE_DATASETS` 缺 `suspension`），并补齐 `SCHEDULE_DEADLINE`/`SCHEDULE_RETRY_INTERVAL_SECONDS` 透传；README 定时调度表与数据源数据集清单同步为 15:30、含 `suspension`，并声明缺省值以 SPEC 为准；SPEC/WORKFLOW/AGENTS/CHANGELOG 的「最后更新」日期与各自 git 最后改动对齐
 - 2026-12-11 ｜ 优化：策略管理与指标录入弹窗重排 ｜ frontend/src/{components/{strategy-manage-dialog.tsx,metrics-entry-dialog.tsx},pages/MetricsChart.tsx} ｜ 验收通过 ｜ 纯前端布局重排，未改任何接口、数据结构与后端逻辑；策略增删改查、启停、拖拽排序、改动记录、冲突覆盖、批量/单条录入等原有功能全部保留 ｜ 入口按钮「管理交易策略」改名「策略管理」；策略管理弹窗改为宽屏固定左右双栏（左：搜索+新建+可滚动策略列表，行内操作收进「⋯」下拉菜单含启停/改动记录/删除，状态用文字标签；右：独立滚动的编辑工作区，分组显示名称/内容/选股条件/改动说明，底部固定保存栏），窄屏退化单栏并带「返回策略列表」；指标录入弹窗改固定高度、头部与底部操作栏固定、内容独立滚动，批量表格表头吸顶并高亮已填行、显示「已填 x/y」，单条三数值改一行三列，录入日期控件限宽约 160px 且窄屏可换行避免溢出
 - 2026-12-11 ｜ 修复：大盘搜索下拉被裁剪 + 涨跌分布布局调整 ｜ frontend/src/components/{market-overview.tsx,stock-search-panel.tsx} ｜ 验收通过 ｜ 分布仍为数量柱（不带占比）；下拉宽度跟随输入框，过窄时最小 16rem；数值直接跟随柱顶，不显示整列统一刻度 ｜ 搜索联想改为 Portal 渲染的 Popover，脱离 Card 的 overflow-hidden 裁剪，并在选中结果或点击外部后收起；涨跌分布合并为「涨幅（>10→0-3）｜平｜跌幅（0-3→>10）」单行，左侧六张卡片改 3×2 双排与分布左右并排，各柱顶部动态标注家数；未改接口与数据结构
 - 2026-12-11 ｜ 修复：大盘全景涨跌分布垂直红绿显示 ｜ frontend/src/components/market-overview.tsx ｜ 验收通过 ｜ 分布仍为数量柱（不带占比）；标签过长时限宽截断并保留 title 悬浮全文；两图改为纵向堆叠，不再左右并排 ｜ 涨跌幅分布由横向条改为垂直柱状图，上涨档位用红色、下跌档位用绿色，柱顶显示家数；桶标签置于柱底；未改接口、数据结构与后端逻辑

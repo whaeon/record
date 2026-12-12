@@ -28,6 +28,15 @@ export type ScheduleConfig = {
   deadline?: string
   retry_interval_seconds?: number
   datasets: string[]
+  default_datasets?: string[]
+  excluded_datasets?: string[]
+  unknown_override?: string[]
+  explicit_override?: string[]
+  contract?: {
+    status: "ok" | "unavailable"
+    error: string
+    fetched_at: string
+  }
 }
 
 // ScheduleSession is one trading day's post-close collection progress across

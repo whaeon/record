@@ -19,7 +19,7 @@ func (h *Handler) registerScheduler(api *gin.RouterGroup) {
 }
 
 func (h *Handler) ScheduleConfig(c *gin.Context) {
-	c.JSON(http.StatusOK, h.svc.Scheduler().Config())
+	c.JSON(http.StatusOK, h.svc.Scheduler().Config(c.Request.Context()))
 }
 
 // ScheduleSession returns the day's collection session progress (complete /

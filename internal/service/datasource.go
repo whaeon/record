@@ -120,6 +120,48 @@ func (s *DatasourceService) Datasets(ctx context.Context) (json.RawMessage, erro
 	return s.get(ctx, "/datasets")
 }
 
+// DatasetContract is the collection policy the datasource service publishes for
+// one canonical dataset. The scheduler derives its dataset list and
+// completeness rules from these values instead of hard-coding them.
+type DatasetContract struct {
+	Name             string  `json:"name"`
+	Purpose          string  `json:"purpose"`
+	DefaultScheduled bool    `json:"default_scheduled"`
+	MinRows          int     `json:"min_rows"`
+	CoverageOf       string  `json:"coverage_of"`
+	CoverageRatio    float64 `json:"coverage_ratio"`
+	EmptyOK          bool    `json:"empty_ok"`
+	SupportsRange    bool    `json:"supports_range"`
+	Backfillable     bool    `json:"backfillable"`
+	Snapshot         bool    `json:"snapshot"`
+}
+
+// Contract fetches the machine-readable dataset contract. It returns
+// ErrDatasourceUnavailable when the service is not configured or unreachable.
+func (s *DatasourceService) Contract(ctx context.Context) ([]DatasetContract, error) {
+	raw, err := s.get(ctx, "/contract")
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Datasets []DatasetContract `json:"datasets"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("decode dataset contract: %w", err)
+	}
+	if len(payload.Datasets) == 0 {
+		return nil, fmt.Errorf("dataset contract is empty")
+	}
+	return payload.Datasets, nil
+}
+
+// DatasetFetched reports whether a successful collection record exists for the
+// dataset on the given date. It lets the scheduler treat "collected but empty"
+// (e.g. no suspended stocks) differently from "never collected".
+func (s *DatasourceService) DatasetFetched(ctx context.Context, dataset, date string, snapshot bool) (bool, error) {
+	return s.runs.DatasetFetched(ctx, dataset, date, snapshot)
+}
+
 // TestConnection triggers a fetch for one dataset and reports timing, status,
 // attempt chain and a small sample of rows plus the raw response for expansion.
 // A non-200 datasource response is returned as a structured failure, not an
