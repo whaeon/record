@@ -246,6 +246,12 @@ func (s *DatasourceService) Contract(ctx context.Context) ([]DatasetContract, er
 	return payload.Datasets, nil
 }
 
+// ActiveSecurityCount is the current universe size, used as the reference for
+// coverage-relative completeness floors.
+func (s *DatasourceService) ActiveSecurityCount(ctx context.Context) (int, error) {
+	return s.runs.ActiveSecurityCount(ctx)
+}
+
 // DatasetFetched reports whether a successful collection record exists for the
 // dataset on the given date. It lets the scheduler treat "collected but empty"
 // (e.g. no suspended stocks) differently from "never collected".

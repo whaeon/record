@@ -790,18 +790,26 @@ func (s *SchedulerService) completeness(ctx context.Context, date string, datase
 	return complete, incomplete, nil
 }
 
+// effectiveFloor is the row count that proves a dated dataset is complete: the
+// contract's min_rows raised by its coverage requirement. Both the backfill
+// planner and the post-collection judge use it so they cannot disagree.
+func effectiveFloor(spec DatasetContract, referenceRows int) int {
+	floor := spec.MinRows
+	if spec.CoverageOf != "" && referenceRows > 0 {
+		if cov := int(float64(referenceRows) * spec.CoverageRatio); cov > floor {
+			floor = cov
+		}
+	}
+	return floor
+}
+
 // datasetComplete applies the contract's completeness policy. Row counts alone
 // prove a dated dataset was collected (only validated runs write rows), but an
 // empty_ok dataset needs a successful collection record: "no suspended stocks"
 // and "never fetched suspension" both have zero rows and must not be conflated.
 func (s *SchedulerService) datasetComplete(ctx context.Context, date string, spec DatasetContract, counts map[string]int) (bool, error) {
 	rows := counts[spec.Name]
-	floor := spec.MinRows
-	if spec.CoverageOf != "" {
-		if cov := int(float64(counts[spec.CoverageOf]) * spec.CoverageRatio); cov > floor {
-			floor = cov
-		}
-	}
+	floor := effectiveFloor(spec, counts[spec.CoverageOf])
 	if rows < floor {
 		return false, nil
 	}

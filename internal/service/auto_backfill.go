@@ -249,6 +249,7 @@ func (s *SchedulerService) planAutoBackfill(ctx context.Context, now time.Time, 
 	if remaining <= 0 {
 		return nil, nil
 	}
+	contract := s.contractMap()
 	n := len(s.autoDatasets)
 	for offset := 0; offset < n; offset++ {
 		idx := (s.autoCursor + offset) % n
@@ -256,12 +257,25 @@ func (s *SchedulerService) planAutoBackfill(ctx context.Context, now time.Time, 
 		if dataset == "securities" {
 			continue
 		}
+		// A range unit writes rows for every day it touches, so a day can look
+		// "successful" after one code batch. Judge coverage with the contract's
+		// effective floor, not a hard-coded number: for daily_bars that is
+		// 90% of the active universe, so a day with 1,573 of 5,583 codes is a
+		// gap and gets filled, while a complete day is left alone.
+		spec, hasSpec := contract[dataset]
+		referenceRows := 0
+		if hasSpec && spec.CoverageOf == "securities" {
+			if n, cerr := s.ds.ActiveSecurityCount(ctx); cerr == nil {
+				referenceRows = n
+			}
+		}
+		// Only coverage-relative contracts can use the ledger's per-day row
+		// count this way. free_float's ledger counts change points effective
+		// that day (usually 0-5), so its 500-row contract would mark every day
+		// as a gap; those datasets keep the old "has a success row" rule.
 		minRows := 0
-		if dataset == "daily_bars" {
-			// A range unit writes rows for every day it touches, so a day can
-			// look "successful" after one code batch. Require a plausible row
-			// count before treating the day as covered.
-			minRows = 500
+		if hasSpec && spec.CoverageOf != "" {
+			minRows = effectiveFloor(spec, referenceRows)
 		}
 		covered, err := s.ds.CoveredDates(ctx, dataset, from, to, minRows)
 		if err != nil {

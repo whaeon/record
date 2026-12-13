@@ -97,3 +97,42 @@ func TestNextAutoRunSkipsCollectionWindow(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+func TestEffectiveFloor(t *testing.T) {
+	cases := []struct {
+		name string
+		spec DatasetContract
+		ref  int
+		want int
+	}{
+		{
+			name: "daily_bars uses 90% of the universe",
+			spec: DatasetContract{MinRows: 500, CoverageOf: "securities", CoverageRatio: 0.9},
+			ref:  5583,
+			want: 5024,
+		},
+		{
+			name: "no reference data falls back to min_rows",
+			spec: DatasetContract{MinRows: 500, CoverageOf: "securities", CoverageRatio: 0.9},
+			ref:  0,
+			want: 500,
+		},
+		{
+			name: "small universe keeps min_rows",
+			spec: DatasetContract{MinRows: 500, CoverageOf: "securities", CoverageRatio: 0.9},
+			ref:  100,
+			want: 500,
+		},
+		{
+			name: "no coverage requirement",
+			spec: DatasetContract{MinRows: 1},
+			ref:  5583,
+			want: 1,
+		},
+	}
+	for _, c := range cases {
+		if got := effectiveFloor(c.spec, c.ref); got != c.want {
+			t.Fatalf("%s: got %d want %d", c.name, got, c.want)
+		}
+	}
+}
