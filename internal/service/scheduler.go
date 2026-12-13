@@ -81,6 +81,8 @@ type SchedulerService struct {
 
 	busy int32
 	loop sync.Once
+	// Coverage self-heal runs once at startup and again after every backfill.
+	healOnce sync.Once
 
 	// Backfill jobs: one worker processes one job at a time and shares the
 	// scheduler busy flag so upstream is never pressed concurrently.
@@ -243,6 +245,15 @@ func parseHHMM(raw string) (int, bool) {
 
 // Start begins the background tick loop (no-op if already started).
 func (s *SchedulerService) Start() {
+	// Repair the coverage ledger from the canonical tables before anything
+	// reads it: the health page and the backfill planner both trust the ledger.
+	s.healOnce.Do(func() {
+		go func() {
+			if _, err := s.ds.HealCoverage(context.Background(), true); err != nil {
+				log.Printf("coverage heal: %v", err)
+			}
+		}()
+	})
 	// The backfill worker runs regardless of whether the auto schedule is
 	// enabled: manual backfills must still work on demand.
 	s.backfillOnce.Do(func() {
@@ -475,15 +486,16 @@ func (s *SchedulerService) maybeFire(now time.Time) {
 			}
 		}
 	}
-	if _, err := s.Execute(ctx, date, "auto", nil); err != nil && !errors.Is(err, ErrSchedulerBusy) {
+	if _, err := s.Execute(ctx, date, "auto", nil, false); err != nil && !errors.Is(err, ErrSchedulerBusy) {
 		log.Printf("scheduler: auto run %s: %v", date, err)
 	}
 }
 
 // Execute runs one collection round and records it. trigger is auto / manual /
-// retry. Auto rounds only collect datasets still missing for the day; manual and
-// retry force a full pass. retryOf links a retry to the run it repeats.
-func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, retryOf *int64) (*model.ScheduleRun, error) {
+// retry. Every trigger only collects what the day is missing; “force“ is the
+// explicit "collect everything again and replace it" switch. retryOf links a
+// retry to the run it repeats.
+func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, retryOf *int64, force bool) (*model.ScheduleRun, error) {
 	if _, err := time.Parse("2006-01-02", date); err != nil {
 		return nil, ErrInvalidDate
 	}
@@ -534,7 +546,6 @@ func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, re
 	// a session that was created earlier in the day.
 	sess.Datasets = append([]string{}, datasets...)
 
-	force := trigger != "auto"
 	toFetch := s.datasetsToFetch(sess, force)
 	round := sess.Round + 1
 
@@ -563,7 +574,7 @@ func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, re
 		return nil, err
 	}
 
-	steps := s.collectDatasets(ctx, date, toFetch)
+	steps := s.collectDatasets(ctx, date, toFetch, force)
 	complete, incomplete, cerr := s.completeness(ctx, date, sess.Datasets)
 	if cerr != nil {
 		// A read failure here must not lose the collected rows; record it and
@@ -686,7 +697,7 @@ func (s *SchedulerService) datasetsToFetch(sess *model.ScheduleSession, force bo
 }
 
 // collectDatasets fetches each dataset serially and returns per-dataset steps.
-func (s *SchedulerService) collectDatasets(ctx context.Context, date string, datasets []string) []model.ScheduleStep {
+func (s *SchedulerService) collectDatasets(ctx context.Context, date string, datasets []string, force bool) []model.ScheduleStep {
 	if !s.ds.Enabled() {
 		return []model.ScheduleStep{{
 			Name:   "datasource",
@@ -701,10 +712,20 @@ func (s *SchedulerService) collectDatasets(ctx context.Context, date string, dat
 		if dataset != "securities" {
 			params["date"] = date
 		}
+		if force {
+			// The datasource service treats force as "re-fetch and replace";
+			// without it a complete day is skipped before any upstream call.
+			params["force"] = true
+		}
 		res, err := s.ds.Fetch(ctx, dataset, params)
 		if err != nil {
 			step.Status = "failed"
 			step.Error = err.Error()
+		} else if res.Skipped != "" {
+			// Already complete: no upstream call, no rows. Visible instead of a
+			// misleading "success 0 rows".
+			step.Status = "skipped"
+			step.Detail = "already complete"
 		} else {
 			step.Status = "success"
 			step.Rows = res.RowsWritten
@@ -869,7 +890,7 @@ func (s *SchedulerService) Retry(ctx context.Context, id int64, dateOverride str
 		date = dateOverride
 	}
 	retryOf := original.ID
-	return s.Execute(ctx, date, "retry", &retryOf)
+	return s.Execute(ctx, date, "retry", &retryOf, false)
 }
 
 func anyStatus(steps []model.ScheduleStep, status string) bool {
@@ -1461,6 +1482,11 @@ func (s *SchedulerService) executeBackfill(ctx context.Context, job *model.Backf
 		} else {
 			status = "partial"
 		}
+	}
+	// A backfill writes canonical rows directly through the datasource service,
+	// so refresh the ledger before the health page reads the job's result.
+	if _, herr := s.ds.HealCoverage(context.Background(), true); herr != nil {
+		log.Printf("coverage heal after backfill: %v", herr)
 	}
 	return s.backfill.Finalize(ctx, job.ID, status, job.Error, nowISO(), nowISO())
 }

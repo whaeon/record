@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/whaeon/record/internal/calendar"
@@ -28,19 +30,68 @@ var ErrUnknownDataset = errors.New("unknown dataset")
 // ErrNotSnapshot rejects snapshot-only operations for a dated dataset.
 var ErrNotSnapshot = errors.New("dataset is not a snapshot")
 
-// failureWindowDays is how many trading days a failed ledger day stays
-// actionable. Older unresolved failures are treated as history: they are kept
-// and still listed, but no longer drive coverage status.
-const failureWindowDays = 30
+// failureWindowDays is how many *natural* days a failed ledger day stays
+// actionable (T-92: it used to be 30 trading days, which kept a three-week-old
+// outage on the health page for six weeks).
+const failureWindowDays = 15
 
 // failureCutoff returns the oldest date still counted as an actionable
 // failure. A failed day dated before it is "expired".
 func failureCutoff(now time.Time) string {
-	window := lastTradingDays(now, failureWindowDays+1)
-	if len(window) == 0 {
-		return calendar.MinDate
+	return now.AddDate(0, 0, -failureWindowDays).Format("2006-01-02")
+}
+
+// healWindowDays bounds the ledger self-heal to the recent past: the health
+// page shows at most 30 days, and scanning older canonical data would cost more
+// than it repairs.
+const healWindowDays = 30
+
+// healInterval throttles the read-path self-heal. The health page polls, so
+// healing on every read would scan the same canonical tables every few seconds.
+const healInterval = 5 * time.Minute
+
+// HealCoverage reconciles the coverage ledger with the canonical tables.
+//
+// The ledger is a cache of "what the canonical tables hold"; it drifts whenever
+// a write path forgets to record a day (older backfill code, a crash between
+// write and ledger) or when a failure is later fixed by data. Repairing it from
+// the data itself keeps the health page honest without a nightly job.
+//
+// It is called at startup, after a backfill finishes, and (throttled) before a
+// coverage read. “full“ skips the throttle and also discovers canonical days
+// the ledger is missing entirely (an aggregate over the window); the read path
+// only repairs days the ledger already contradicts.
+func (s *DatasourceService) HealCoverage(ctx context.Context, full bool) (repository.LedgerHeal, error) {
+	var out repository.LedgerHeal
+	if s.runs == nil {
+		return out, nil
 	}
-	return window[0]
+	s.healMu.Lock()
+	defer s.healMu.Unlock()
+	if !full && !s.lastHeal.IsZero() && time.Since(s.lastHeal) < healInterval {
+		return s.lastHealResult, nil
+	}
+	now := time.Now().In(marketLocation)
+	to := now.Format("2006-01-02")
+	from := now.AddDate(0, 0, -healWindowDays).Format("2006-01-02")
+	trading := make([]string, 0, healWindowDays)
+	for d := now.AddDate(0, 0, -healWindowDays); !d.After(now); d = d.AddDate(0, 0, 1) {
+		iso := d.Format("2006-01-02")
+		if calendar.IsTradingDay(iso) {
+			trading = append(trading, iso)
+		}
+	}
+	res, err := s.runs.HealLedger(ctx, from, to, failureCutoff(now), trading, full)
+	if err != nil {
+		return out, err
+	}
+	s.lastHeal = time.Now()
+	s.lastHealResult = res
+	if res.Repaired > 0 || res.NonTradingRemoved > 0 || res.ExpiredRemoved > 0 {
+		log.Printf("coverage heal: repaired=%d non_trading_removed=%d expired_removed=%d",
+			res.Repaired, res.NonTradingRemoved, res.ExpiredRemoved)
+	}
+	return res, nil
 }
 
 // DatasourceUpstreamError carries a non-200 datasource response through so the
@@ -66,6 +117,9 @@ type DatasourceService struct {
 	// run stays well under two minutes; this is only headroom.
 	backfillClient *http.Client
 	runs           *repository.DatasourceRepository
+	healMu         sync.Mutex
+	lastHeal       time.Time
+	lastHealResult repository.LedgerHeal
 }
 
 func NewDatasourceService(baseURL string, runs *repository.DatasourceRepository) *DatasourceService {
@@ -212,6 +266,12 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 	contract, err := s.Contract(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// The ledger mirrors the canonical tables; repair it first so the page never
+	// reports "missing" for a day that already holds rows. Best effort: a heal
+	// failure must not take the page down.
+	if _, herr := s.HealCoverage(ctx, false); herr != nil {
+		log.Printf("coverage heal: %v", herr)
 	}
 	now := time.Now().In(marketLocation)
 	cutoff := failureCutoff(now)
@@ -568,12 +628,35 @@ type FetchResult struct {
 	RunID         int64 `json:"run_id"`
 	RowsWritten   int   `json:"rows_written"`
 	SchemaVersion int   `json:"schema_version"`
+	// Skipped is set when the datasource service found the day already
+	// complete and made no upstream call ("already_complete").
+	Skipped string `json:"skipped,omitempty"`
+	// Diff is present on an explicit force re-fetch: how the new payload
+	// differed from what was stored.
+	Diff *FetchDiff `json:"diff,omitempty"`
+}
+
+// FetchDiff counts how a force re-fetch changed the stored rows.
+type FetchDiff struct {
+	Added   int `json:"added"`
+	Updated int `json:"updated"`
+	Deleted int `json:"deleted"`
 }
 
 // Fetch triggers a dataset collection through the datasource service and parses
 // the run metadata. Non-200 responses are returned as errors so the scheduler
 // can record the failure; unreachable service yields ErrDatasourceUnavailable.
 func (s *DatasourceService) Fetch(ctx context.Context, dataset string, params map[string]any) (FetchResult, error) {
+	return s.fetchWith(ctx, s.client, dataset, params)
+}
+
+// Recollect re-fetches one dataset/day even when it already looks complete and
+// replaces the stored rows, returning the added/updated/deleted diff.
+func (s *DatasourceService) Recollect(ctx context.Context, dataset, date string) (FetchResult, error) {
+	params := map[string]any{"force": true}
+	if date != "" {
+		params["date"] = date
+	}
 	return s.fetchWith(ctx, s.client, dataset, params)
 }
 

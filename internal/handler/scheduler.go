@@ -52,7 +52,8 @@ func (h *Handler) ListScheduleRuns(c *gin.Context) {
 }
 
 type scheduleRunRequest struct {
-	Date string `json:"date"`
+	Date  string `json:"date"`
+	Force bool   `json:"force"`
 }
 
 type scheduleRetryRequest struct {
@@ -72,7 +73,7 @@ func (h *Handler) RunSchedule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "date must be YYYY-MM-DD", "code": "invalid_params"})
 		return
 	}
-	run, err := h.svc.RunSchedule(c.Request.Context(), req.Date, "manual", nil)
+	run, err := h.svc.RunSchedule(c.Request.Context(), req.Date, "manual", nil, req.Force)
 	if err != nil {
 		writeScheduleError(c, err)
 		return

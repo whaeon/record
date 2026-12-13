@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/whaeon/record/internal/model"
 )
@@ -900,4 +901,193 @@ func (r *MetricRepository) UpsertAuto(ctx context.Context, m *model.StrategyMetr
 	m.ID = existingID
 	m.Source = "auto"
 	return "updated", nil
+}
+
+// ledgerSources lists the canonical tables the coverage ledger mirrors. Snapshot
+// datasets (securities) and change-point datasets (free_float) are excluded:
+// their "coverage" is not one row per day.
+var ledgerSources = []struct {
+	Dataset string
+	Table   string
+	DateCol string
+}{
+	{"daily_bars", "daily_bars", "date"},
+	{"minute_bars", "minute_bars", "date"},
+	{"limit_pool", "limit_pool", "date"},
+	{"suspension", "suspension", "date"},
+}
+
+// LedgerHeal reports what a self-heal pass changed.
+type LedgerHeal struct {
+	Repaired          int
+	NonTradingRemoved int
+	ExpiredRemoved    int
+}
+
+// HealLedger makes datasource.dataset_days agree with the canonical tables.
+//
+// The ledger is a cache of "what the canonical tables hold", so it must not be
+// able to disagree with them: a day with rows is never reported missing, and a
+// holiday never shows up as a gap.
+//
+// The cheap repairs always run (they touch nothing when the ledger is healthy):
+//   - ledger rows for non-trading days are deleted;
+//   - a day recorded as failed/no_data that actually holds canonical rows is
+//     rewritten to success with the real count (error and ack fields cleared);
+//   - failures older than cutoff whose day has no canonical rows at all are
+//     deleted, so an old outage cannot haunt the health page forever.
+//
+// “full“ additionally discovers canonical days that are missing from the
+// ledger entirely, which needs an aggregate over the whole window (expensive on
+// minute_bars) and therefore only runs at startup and after a backfill.
+//
+// fetch_runs is never touched: the audit trail of what was attempted survives.
+func (r *DatasourceRepository) HealLedger(ctx context.Context, from, to, cutoff string, trading []string, full bool) (LedgerHeal, error) {
+	var out LedgerHeal
+	if from == "" || to == "" || from > to {
+		return out, nil
+	}
+	conn := q(ctx, r.db)
+	now := time.Now().UTC().Format(time.RFC3339)
+	if len(trading) > 0 {
+		// Only dated datasets: a snapshot's ledger date is the *collection*
+		// day, which is legitimately a weekend ("refresh the universe on
+		// Saturday"). Deleting those would make a fresh snapshot look missing.
+		dated := make([]string, 0, len(ledgerSources))
+		for _, src := range ledgerSources {
+			dated = append(dated, src.Dataset)
+		}
+		res, err := conn.ExecContext(ctx,
+			`DELETE FROM datasource.dataset_days
+			 WHERE date >= $1 AND date <= $2 AND NOT (date = ANY($3))
+			   AND dataset = ANY($4)`,
+			from, to, trading, dated)
+		if err != nil {
+			return out, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			out.NonTradingRemoved = int(n)
+		}
+	}
+
+	for _, src := range ledgerSources {
+		// Which ledger days disagree, before touching the canonical table?
+		// Usually none, which is what makes the read-path heal cheap.
+		rows, err := conn.QueryContext(ctx,
+			`SELECT date FROM datasource.dataset_days
+			 WHERE dataset = $1 AND date >= $2 AND date <= $3 AND status <> 'success'`,
+			src.Dataset, from, to)
+		if err != nil {
+			return out, err
+		}
+		suspects := make([]string, 0, 8)
+		for rows.Next() {
+			var day string
+			if err := rows.Scan(&day); err != nil {
+				rows.Close()
+				return out, err
+			}
+			suspects = append(suspects, day)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return out, err
+		}
+
+		actual := map[string]int{}
+		if len(suspects) > 0 {
+			counts, err := conn.QueryContext(ctx,
+				`SELECT `+src.DateCol+`, count(*) FROM datasource.`+src.Table+`
+				 WHERE `+src.DateCol+` = ANY($1)
+				 GROUP BY `+src.DateCol, suspects)
+			if err != nil {
+				return out, err
+			}
+			for counts.Next() {
+				var day string
+				var n int
+				if err := counts.Scan(&day, &n); err != nil {
+					counts.Close()
+					return out, err
+				}
+				actual[day] = n
+			}
+			counts.Close()
+			if err := counts.Err(); err != nil {
+				return out, err
+			}
+		}
+
+		if full {
+			rows, err := conn.QueryContext(ctx,
+				`SELECT `+src.DateCol+`, count(*) FROM datasource.`+src.Table+`
+				 WHERE `+src.DateCol+` >= $1 AND `+src.DateCol+` <= $2
+				 GROUP BY `+src.DateCol, from, to)
+			if err != nil {
+				return out, err
+			}
+			for rows.Next() {
+				var day string
+				var n int
+				if err := rows.Scan(&day, &n); err != nil {
+					rows.Close()
+					return out, err
+				}
+				if _, ok := actual[day]; !ok && n > 0 {
+					actual[day] = n
+				}
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return out, err
+			}
+		}
+
+		for day, n := range actual {
+			if n <= 0 {
+				continue
+			}
+			res, err := conn.ExecContext(ctx,
+				`INSERT INTO datasource.dataset_days
+				   (dataset, date, status, rows, last_error_code, fetched_at, last_attempt_at)
+				 VALUES ($1, $2, 'success', $3, NULL, $4, $5)
+				 ON CONFLICT (dataset, date) DO UPDATE SET
+				   status = 'success',
+				   rows = EXCLUDED.rows,
+				   last_error_code = NULL,
+				   acknowledged_at = NULL,
+				   ack_note = NULL,
+				   fetched_at = CASE WHEN dataset_days.fetched_at <> ''
+				                     THEN dataset_days.fetched_at ELSE EXCLUDED.fetched_at END,
+				   last_attempt_at = EXCLUDED.last_attempt_at
+				 WHERE dataset_days.status <> 'success' OR dataset_days.rows <> EXCLUDED.rows`,
+				src.Dataset, day, n, now, now)
+			if err != nil {
+				return out, err
+			}
+			if affected, _ := res.RowsAffected(); affected > 0 {
+				out.Repaired++
+			}
+		}
+	}
+
+	if cutoff != "" {
+		for _, src := range ledgerSources {
+			res, err := conn.ExecContext(ctx,
+				`DELETE FROM datasource.dataset_days dd
+				 WHERE dd.dataset = $1 AND dd.status = 'failed' AND dd.date < $2
+				   AND dd.date >= $3
+				   AND NOT EXISTS (
+				     SELECT 1 FROM datasource.`+src.Table+` t WHERE t.`+src.DateCol+` = dd.date
+				   )`,
+				src.Dataset, cutoff, from)
+			if err != nil {
+				return out, err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				out.ExpiredRemoved += int(n)
+			}
+		}
+	}
+	return out, nil
 }

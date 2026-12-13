@@ -28,6 +28,9 @@ from .base import FetchResult, OutOfRange, ParamSpec, ProviderError, Unsupported
 
 BATCH_SIZE = 20
 CALL_TIMEOUT = 15.0
+# Abort a full-market batch walk after this many consecutive failures instead of
+# spending one timeout per remaining batch (an explicit re-fetch would look hung).
+MAX_CONSECUTIVE_BATCH_FAILURES = 3
 BASE_URL = "https://qt.gtimg.cn/q="
 HEADERS = {
     "User-Agent": (
@@ -257,14 +260,29 @@ class TencentBatchProvider:
         errors: list[str] = []
         raw_parts: list[str] = []
         ok_batches = 0
+        failed_streak = 0
         for batch in _chunks(codes, BATCH_SIZE):
             self._throttle()
             try:
                 batch_rows, summary = self._fetch_batch(batch, date)
             except ProviderError as exc:
                 errors.append(f"batch[{batch[0]}..{batch[-1]}]: {exc.code} {exc.message}")
+                failed_streak += 1
+                # The upstream is down or throttling: walking all ~18 batches
+                # would burn minutes of timeouts before the router could fall
+                # back, which makes an explicit re-fetch look hung.
+                if failed_streak >= MAX_CONSECUTIVE_BATCH_FAILURES:
+                    raise ProviderError(
+                        "upstream_error",
+                        f"{failed_streak} consecutive tencent batch failures; "
+                        f"giving up early: {exc.message[:120]}",
+                        dataset="daily_bars",
+                        source=self.name,
+                        raw="\n".join(errors[:20]),
+                    ) from exc
                 continue
             ok_batches += 1
+            failed_streak = 0
             rows.extend(batch_rows)
             if len(raw_parts) < 5:
                 raw_parts.append(summary)

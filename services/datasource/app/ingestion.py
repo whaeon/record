@@ -24,6 +24,7 @@ from psycopg.rows import dict_row
 
 from .catalog import READ_SPECS, SNAPSHOT_DATE, WRITE_SPECS, WriteSpec
 from .config import Settings
+from .contract import DATASET_CONTRACTS
 from .db import connect
 from .provider import ProviderError, UnsupportedDataset
 from .provider.base import FetchResult
@@ -161,6 +162,205 @@ def _dataset_row_count(
         return int(cur.fetchone()[0])
 
 
+def _coverage_count(conn: Any, settings: Settings, dataset: str, day: str) -> int:
+    """How much of a dataset is present for a day, in the unit its contract means.
+
+    Most datasets are counted in rows. ``minute_bars`` is counted in *codes*:
+    a day with 5,000 rows can still be 20 codes of 240 bars, so counting rows
+    would call a barely-started session complete.
+    """
+    if DATASET_CONTRACTS.get(dataset, None) and dataset == "minute_bars":
+        spec = READ_SPECS[dataset]
+        table = sql.Identifier(settings.datasource_schema, spec.table)
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("SELECT count(DISTINCT code) FROM {} WHERE date = %s").format(table),
+                (day,),
+            )
+            return int(cur.fetchone()[0])
+    return _dataset_row_count(conn, settings, dataset, day)
+
+
+def _completeness_floor(
+    conn: Any, settings: Settings, dataset: str, day: str
+) -> int:
+    """Minimum canonical coverage for the day to count as collected."""
+    contract = DATASET_CONTRACTS.get(dataset)
+    if contract is None:
+        return 0
+    floor = int(contract.min_rows)
+    if contract.coverage_of:
+        reference = _coverage_count(conn, settings, contract.coverage_of, day)
+        scaled = int(reference * float(contract.coverage_ratio))
+        if scaled > floor:
+            floor = scaled
+    return floor
+
+
+def _skip_if_complete(
+    settings: Settings, dataset: str, params: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Return a skip result when the day already holds complete canonical data.
+
+    Runs before any upstream call, so a manual retry or a repeated click cannot
+    re-download a complete day. Partial scopes (a code batch, a date range) are
+    left to the run itself: "these five codes" is not "the day is complete".
+    """
+    spec = READ_SPECS.get(dataset)
+    if spec is None:
+        return None
+    if params.get("codes") or params.get("code"):
+        return None
+    if params.get("start") and params.get("end") and not params.get("date"):
+        return None
+    if spec.date_col is None:
+        day = datetime.now().date().isoformat()
+    else:
+        day = params.get("date")
+        if not day:
+            return None
+        day = str(day)
+    with connect(settings) as conn:
+        present = _coverage_count(conn, settings, dataset, day)
+        floor = _completeness_floor(conn, settings, dataset, day)
+    if floor <= 0 or present < floor:
+        return None
+    return {
+        "dataset": dataset,
+        "run_id": 0,
+        "rows_written": 0,
+        "schema_version": 0,
+        "elapsed_ms": 0,
+        "skipped": "already_complete",
+        "existing_rows": present,
+        "meta": {"path": "precheck", "skipped": "already_complete", "rows": present, "floor": floor},
+    }
+
+
+def _scope_where(
+    spec: WriteSpec,
+    params: dict[str, Any],
+    date_col: str | None,
+    *,
+    alias: str = "",
+) -> tuple[Any, list[Any]]:
+    """WHERE fragment selecting the rows a force re-fetch is allowed to replace."""
+    prefix = (alias + ".") if alias else ""
+    clauses = []
+    args: list[Any] = []
+    date = params.get("date")
+    if date and date_col:
+        args.append(str(date))
+        clauses.append(sql.SQL("{} = %s").format(sql.SQL(prefix + date_col)))
+    codes = params.get("codes")
+    if codes:
+        args.append(list(codes))
+        clauses.append(sql.SQL("{} = ANY(%s)").format(sql.SQL(prefix + "code")))
+    elif params.get("code"):
+        args.append(str(params["code"]))
+        clauses.append(sql.SQL("{} = %s").format(sql.SQL(prefix + "code")))
+    if not clauses:
+        return sql.SQL("TRUE"), []
+    return sql.SQL(" AND ").join(clauses), args
+
+
+def _force_replace(
+    settings: Settings,
+    dataset: str,
+    spec: WriteSpec,
+    rows: list[dict[str, Any]],
+    params: dict[str, Any],
+) -> tuple[int, dict[str, int]]:
+    """Replace the scoped rows with ``rows`` and report the diff.
+
+    Only called for an explicit force re-fetch of a dated dataset, after the new
+    payload passed validation. The old rows are deleted only here, in the same
+    transaction that writes the new ones, and only inside the requested scope.
+    """
+    table = sql.Identifier(settings.datasource_schema, spec.table)
+    keys = list(spec.conflict_keys)
+    values = [c for c in spec.columns if c not in keys]
+    date_col = READ_SPECS[dataset].date_col
+    where, where_args = _scope_where(spec, params, date_col, alias="t")
+    key_match = sql.SQL(" AND ").join(
+        sql.SQL("n.{} = t.{}").format(sql.Identifier(k), sql.Identifier(k)) for k in keys
+    )
+    diff_sql = sql.SQL(
+        """
+        SELECT
+          count(*) FILTER (WHERE o.{k1} IS NULL) AS added,
+          count(*) FILTER (WHERE n.{k1} IS NULL) AS deleted,
+          count(*) FILTER (
+            WHERE o.{k1} IS NOT NULL AND n.{k1} IS NOT NULL
+              AND ({o_vals}) IS DISTINCT FROM ({n_vals})
+          ) AS updated
+        FROM _force_new n
+        FULL OUTER JOIN (SELECT * FROM {table} t WHERE {where}) o
+          ON {on}
+        """
+    ).format(
+        o_vals=sql.SQL(", ").join(sql.SQL("o.{}").format(sql.Identifier(c)) for c in values),
+        n_vals=sql.SQL(", ").join(sql.SQL("n.{}").format(sql.Identifier(c)) for c in values),
+        table=table,
+        where=where,
+        on=sql.SQL(" AND ").join(
+            sql.SQL("o.{} = n.{}").format(sql.Identifier(k), sql.Identifier(k)) for k in keys
+        ),
+        k1=sql.Identifier(keys[0]),
+    )
+    insert_sql = sql.SQL("INSERT INTO _force_new ({}) VALUES ({})").format(
+        sql.SQL(", ").join(sql.Identifier(c) for c in spec.columns),
+        sql.SQL(", ").join(sql.Placeholder() for _ in spec.columns),
+    )
+    upsert_cols = list(spec.columns)
+    if spec.has_fetched_at:
+        upsert_cols.append("fetched_at")
+    fetched_at = _now_iso()
+    upsert = sql.SQL("INSERT INTO {table} ({cols}) VALUES ({vals}) ON CONFLICT ({conf}) DO UPDATE SET {sets}").format(
+        table=table,
+        cols=sql.SQL(", ").join(sql.Identifier(c) for c in upsert_cols),
+        vals=sql.SQL(", ").join(sql.Placeholder() for _ in upsert_cols),
+        conf=sql.SQL(", ").join(sql.Identifier(k) for k in keys),
+        sets=sql.SQL(", ").join(
+            sql.SQL("{}=EXCLUDED.{}").format(sql.Identifier(c), sql.Identifier(c))
+            for c in upsert_cols
+            if c not in keys
+        ),
+    )
+    scoped = [tuple(row.get(c) for c in spec.columns) for row in rows]
+    payload = [
+        values + ((fetched_at,) if spec.has_fetched_at else ()) for values in scoped
+    ]
+    with connect(settings) as conn:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                # Copy only the write columns: LIKE would also require the
+                # per-row fetched_at that this service fills at write time.
+                cur.execute(
+                    sql.SQL(
+                        "CREATE TEMP TABLE _force_new ON COMMIT DROP AS "
+                        "SELECT {cols} FROM {table} WITH NO DATA"
+                    ).format(
+                        cols=sql.SQL(", ").join(sql.Identifier(c) for c in spec.columns),
+                        table=table,
+                    )
+                )
+                if scoped:
+                    cur.executemany(insert_sql, scoped)
+                cur.execute(diff_sql, where_args)
+                added, deleted, updated = (int(v or 0) for v in cur.fetchone())
+                if payload:
+                    cur.executemany(upsert, payload)
+                cur.execute(
+                    sql.SQL("DELETE FROM {table} t WHERE {where} AND NOT EXISTS (SELECT 1 FROM _force_new n WHERE {on})").format(
+                        table=table, where=where, on=key_match
+                    ),
+                    where_args,
+                )
+    diff = {"added": added, "updated": updated, "deleted": deleted}
+    return len(scoped), diff
+
+
 def _upsert_dataset_days(
     settings: Settings,
     entries: list[tuple[str, str, str, int, str | None]],
@@ -266,6 +466,15 @@ def _record_dataset_day(
     if not date:
         return
     day_status = status if status in ("success", "no_data") else "failed"
+    # Never open a ledger row for a weekend: Saturday/Sunday are never trading
+    # days, so a failed manual attempt must not leave a permanent "failed" day
+    # on the health page. Holiday weekdays are cleaned up by the main app's
+    # ledger heal, which owns the trading calendar.
+    try:
+        if datetime.strptime(date, "%Y-%m-%d").weekday() >= 5:
+            return
+    except ValueError:
+        pass
     rows = 0
     if day_status == "success":
         with connect(settings) as conn:
@@ -320,15 +529,17 @@ def _finish_run(
     error_detail: str | None = None,
     raw_payload: str | None = None,
     day_status: str | None = None,
+    diff: dict[str, int] | None = None,
 ) -> None:
     attempts_json = json.dumps(attempts or [], ensure_ascii=False, default=str)
+    diff_json = json.dumps(diff, ensure_ascii=False) if diff is not None else None
     with connect(settings) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 sql.SQL(
                     "UPDATE {}.fetch_runs SET finished_at=%s, status=%s, rows_fetched=%s, "
-                    "source=%s, attempts=%s, error_code=%s, error_detail=%s, raw_payload=%s "
-                    "WHERE id=%s"
+                    "source=%s, attempts=%s, error_code=%s, error_detail=%s, raw_payload=%s, "
+                    "diff_json=%s WHERE id=%s"
                 ).format(sql.Identifier(settings.datasource_schema)),
                 (
                     _now_iso(),
@@ -339,6 +550,7 @@ def _finish_run(
                     error_code,
                     (error_detail or "")[:RAW_PAYLOAD_LIMIT] or None,
                     _summary(raw_payload) or None,
+                    diff_json,
                     run_id,
                 ),
             )
@@ -607,13 +819,19 @@ def run_fetch(
     params: dict[str, Any],
     *,
     source: str | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
-    """Public entry point: runs one fetch and marks the upstream as busy."""
+    """Public entry point: runs one fetch and marks the upstream as busy.
+
+    ``force`` re-fetches even when the day already looks complete and replaces
+    the stored rows with the new payload, reporting the diff. Without it, a
+    complete day is skipped before any upstream request.
+    """
     global _active_fetches
     with _active_lock:
         _active_fetches += 1
     try:
-        return _run_fetch(settings, dataset, params, source=source)
+        return _run_fetch(settings, dataset, params, source=source, force=force)
     finally:
         with _active_lock:
             _active_fetches -= 1
@@ -625,6 +843,7 @@ def _run_fetch(
     params: dict[str, Any],
     *,
     source: str | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Execute one collection run with multi-source fallback.
 
@@ -638,6 +857,10 @@ def _run_fetch(
     """
     spec = WRITE_SPECS[dataset]
     day_date = _dataset_day_date(dataset, params)
+    if not force:
+        skipped = _skip_if_complete(settings, dataset, params)
+        if skipped is not None:
+            return skipped
     router = get_router(settings)
     # Incremental daily_bars: only request codes still missing for the day.
     # Pinned-source debug runs and explicit code lists skip this. ``run_params``
@@ -645,7 +868,9 @@ def _run_fetch(
     # carries the restricted code list to the provider.
     fetch_params = params
     incremental = False
-    if dataset == "daily_bars" and source is None:
+    # A forced re-fetch must see the full day: restricting it to the codes that
+    # are still missing would diff (and replace) only a fragment of the day.
+    if dataset == "daily_bars" and source is None and not force:
         fetch_params, all_present = _incremental_daily_bars_params(settings, params)
         incremental = fetch_params is not params
         if all_present:
@@ -794,6 +1019,29 @@ def _run_fetch(
             None if incremental or bounded_ff_range else previous,
             allow_empty=bounded_ff_range,
         )
+        force_whole_day = (
+            force
+            and READ_SPECS[dataset].date_col is not None
+            and not spec.change_only
+            and dataset not in ("minute_bars", "securities")
+            and not fetch_params.get("codes")
+            and not fetch_params.get("code")
+            and bool(fetch_params.get("date"))
+        )
+        if valid and force_whole_day:
+            # A forced re-fetch may only replace old data with a full payload.
+            # A short upstream answer (partial outage, empty tail) must not
+            # delete the rows already stored for the day.
+            with connect(settings) as conn:
+                floor = _completeness_floor(
+                    conn, settings, dataset, str(fetch_params.get("date"))
+                )
+            if len(result.rows) < floor:
+                valid = False
+                reason = (
+                    f"incomplete payload: {len(result.rows)} rows below the "
+                    f"completeness floor {floor}"
+                )
         if not valid:
             if source is None:
                 router.breaker.record_failure(provider.name)
@@ -820,7 +1068,19 @@ def _run_fetch(
         if source is None:
             router.breaker.record_success(provider.name)
             router.rate_limit_guard.record_success()
-        written = _upsert(settings, spec, result.rows)
+        diff: dict[str, int] | None = None
+        if (
+            force
+            and READ_SPECS[dataset].date_col is not None
+            and not spec.change_only
+            and dataset != "securities"
+        ):
+            # Explicit re-fetch: replace the scoped rows and report the change.
+            written, diff = _force_replace(
+                settings, dataset, spec, result.rows, params
+            )
+        else:
+            written = _upsert(settings, spec, result.rows)
         if dataset == "securities":
             # Track the active universe and detect retirements for this day.
             _update_security_universe(
@@ -855,9 +1115,9 @@ def _run_fetch(
         )
         _finish_run(
             settings, run_id, dataset, day_date, status="success", rows_fetched=written,
-            source=provider.name, attempts=attempts, raw_payload=result.raw,
+            source=provider.name, attempts=attempts, raw_payload=result.raw, diff=diff,
         )
-        return {
+        response = {
             "dataset": dataset,
             "run_id": run_id,
             "rows_written": written,
@@ -865,6 +1125,9 @@ def _run_fetch(
             "elapsed_ms": elapsed_ms,
             "meta": {**result.meta, "attempts": attempts},
         }
+        if diff is not None:
+            response["diff"] = diff
+        return response
 
     # Every candidate failed or was invalid.
     real_attempts = [

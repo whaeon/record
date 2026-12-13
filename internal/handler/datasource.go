@@ -20,6 +20,7 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.GET("/datasource/runs", h.DatasourceRuns)
 	api.GET("/datasource/runs/:id", h.DatasourceRun)
 	api.POST("/datasource/test", h.DatasourceTest)
+	api.POST("/datasource/recollect", h.DatasourceRecollect)
 	api.GET("/datasource/data/:dataset", h.DatasourceData)
 	api.GET("/datasource/coverage", h.DatasourceCoverage)
 	api.GET("/datasource/coverage/:dataset/failures", h.DatasourceCoverageFailures)
@@ -62,6 +63,41 @@ func (h *Handler) DatasourceDatasets(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+}
+
+// DatasourceRecollect re-fetches one dataset for one day even when it already
+// looks complete, replacing the stored rows and returning the diff. This is the
+// explicit "强制重采" path; normal collection and retry never replace data.
+func (h *Handler) DatasourceRecollect(c *gin.Context) {
+	var req struct {
+		Dataset string `json:"dataset"`
+		Date    string `json:"date"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		return
+	}
+	if req.Dataset == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "dataset is required", "code": "invalid_params"})
+		return
+	}
+	if req.Date != "" {
+		if _, err := time.Parse("2006-01-02", req.Date); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "date must be YYYY-MM-DD", "code": "invalid_params"})
+			return
+		}
+	}
+	res, err := h.svc.Datasource().Recollect(c.Request.Context(), req.Dataset, req.Date)
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	// The canonical rows changed, so refresh the ledger before the caller reads
+	// coverage again.
+	if _, herr := h.svc.Datasource().HealCoverage(c.Request.Context(), true); herr != nil {
+		_ = herr
+	}
+	c.JSON(http.StatusOK, res)
 }
 
 // DatasourceCoverage returns per-dataset coverage over the last N trading days.

@@ -20,6 +20,15 @@ export type RateLimitStatus = {
   backoff_seconds: number
 }
 
+export type RecollectResult = {
+  dataset: string
+  run_id: number
+  rows_written: number
+  schema_version: number
+  skipped?: string
+  diff?: { added: number; updated: number; deleted: number }
+}
+
 export type RoutingInfo = {
   order: Record<string, string[]>
   breakers: Record<string, { failures: number; open: boolean; half_open: boolean }>
@@ -151,6 +160,15 @@ export async function getDatasets(): Promise<DatasetSummary[]> {
 
 // getCoverage reads the backend-computed coverage ledger for the last N
 // trading days. Missing days, no-data days and status all come from here.
+export async function recollectDataset(dataset: string, date: string): Promise<RecollectResult> {
+  const res = await apiFetch("/api/datasource/recollect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dataset, date }),
+  })
+  return parseJson<RecollectResult>(res)
+}
+
 export async function getCoverage(days = 7): Promise<DatasetCoverage[]> {
   const res = await apiFetch(`/api/datasource/coverage?days=${days}`)
   const body = await parseJson<{ datasets: DatasetCoverage[] }>(res)

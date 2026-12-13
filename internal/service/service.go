@@ -83,12 +83,13 @@ func (s *Service) ListScheduleRuns(ctx context.Context, limit int) ([]model.Sche
 	return s.scheduler.ListRuns(ctx, limit)
 }
 
-// RunSchedule triggers a manual run (trigger="manual").
-func (s *Service) RunSchedule(ctx context.Context, date, trigger string, retryOf *int64) (*model.ScheduleRun, error) {
+// RunSchedule triggers a manual run (trigger="manual"). force re-collects every
+// dataset even when the day already looks complete.
+func (s *Service) RunSchedule(ctx context.Context, date, trigger string, retryOf *int64, force bool) (*model.ScheduleRun, error) {
 	if s.scheduler == nil {
 		return nil, ErrNotFound
 	}
-	return s.scheduler.Execute(ctx, date, trigger, retryOf)
+	return s.scheduler.Execute(ctx, date, trigger, retryOf, force)
 }
 
 // RetryScheduleRun re-runs a previous run's date, linking the retry to it.

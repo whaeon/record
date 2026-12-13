@@ -403,6 +403,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - request_summary TEXT
 - raw_payload TEXT　—— 原始响应（截断）
 - attempts TEXT NOT NULL DEFAULT ''　—— 回退链 JSON（每源 outcome/code/elapsed_ms，含 circuit_open 跳过记录）
+- diff_json TEXT　—— 显式强制重采的 `{added, updated, deleted}` 行数差异（T-92）；普通采集为 NULL
 - 索引：idx_fetch_runs_dataset_started (dataset, started_at)、idx_fetch_runs_status (status)
 
 #### dataset_days（每日覆盖台账）
@@ -421,9 +422,18 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - `no_data`（T-72）：上游对某日确无数据（如 `limit_pool` / `suspension` 超出上游保留窗口，`out_of_range`）时记 `no_data`、`rows=0`，运行记录仍为成功、不判作业失败；失败重试不降级已有 `no_data`，后续成功可升级为 `success`。
 - 语义：区分「采过且为空」「上游确无数据」「从未采集」「有未确认失败」「失败已确认」五种情形，是覆盖度与缺口的权威来源。
 - 变更（T-72）：新增 `no_data` 状态；`no_data` 日视为已覆盖（不计入 `recent_missing`）；`free_float` 区间补齐按区间内每个自然日（截至今天）写一条 `success`，`rows` 为该日生效的变更点数。
-- 变更（T-76）：新增 `acknowledged_at` / `ack_note`；未确认失败超过 30 个交易日仍未成功即视为历史（仍保留、仍列出，但不再计入需关注）。
+- 变更（T-76）：新增 `acknowledged_at` / `ack_note`；未确认失败超过关注窗口仍未成功即视为历史（仍保留、仍列出，但不再计入需关注）。
+- 变更（T-92）：关注窗口改为 **15 个自然日**（不再按交易日折算）；窗口外且该日无任何 canonical 行的 `failed` 台账行直接删除（`fetch_runs` 保留审计），有行的修成 `success` 并清空 `last_error_code` 与确认字段；休市日的台账行不写、并会被自愈删除；台账以 canonical 实际行数自愈（见「台账自愈」）。
 - 变更（T-77）：快照数据集改为按采集日写台账（`rows`=当日活跃票数，失败写 `failed`），不再写哨兵日；快照的「齐全/缺口」不按日判定。
 - 变更（T-78）：区间采集（`start`/`end`，如 `daily_bars` 回填按代码批）成功后，按区间内每个「已有存储行」的日期 upsert `success`，`rows` 取该日实际存储行数（多批累计）；无行日期不写、失败单元不写。
+
+#### 台账自愈（T-92）［已实现］
+`dataset_days` 是 canonical 表的缓存，不能与数据本身长期不一致。服务在**启动、每次回填作业结束、每次读取覆盖之前**运行自愈（`DatasourceRepository.HealLedger`）：
+
+- 轻量部分（每次读取都跑；台账健康时零改动）：删除休市日台账行；把「台账为 `failed`/`no_data` 但该日实际有行」的日子改写为 `success` 并写入实际行数、清空错误码与确认字段；删除超过 15 个自然日且该日无任何 canonical 行的 `failed` 行。实现上先取「台账里非 success 的日期」，通常为空，再只对这些日期统计 canonical 行数，因此常态开销接近零。
+- 完整部分（仅启动与回填后，读路径 5 分钟内不重复）：反向发现「canonical 有行但台账缺失」的日期并补 `success`，窗口为最近 30 天。
+- 常量：`healWindowDays=30`、`healInterval=5m`、`failureWindowDays=15`（自然日）。
+- 覆盖统计仍读台账（自愈后与 canonical 一致），不逐次聚合大表。
 
 ### Provider 端口与能力矩阵［已实现］
 数据源适配统一走 Provider 端口（`services/datasource/app/provider`）。新增/替换源只加一个 adapter 并在注册表注册，不改服务编排与对外契约。
@@ -585,8 +595,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /api/schedule/config　［已实现］　返回 `{enabled, time, deadline, retry_interval_seconds, datasets, default_datasets, excluded_datasets, unknown_override, explicit_override, contract:{status, error, fetched_at}}`；`datasets` 为当前生效采集集合，`contract.status` 为 `ok` / `unavailable`
 - GET  /api/schedule/session?date=　［已实现］　返回当日（省略取今日）会话进度 `ScheduleSession`：status、round、datasets、complete_datasets、incomplete_datasets、selection_done、next_retry_at、started_at、updated_at、finished_at；无会话返回 200 + `null`；date 非法 400
 - GET  /api/schedule/runs?limit=　［已实现］　返回最近执行记录数组（id 倒序，limit 默认 50 上限 200），每条含 date/trigger/status/started_at/finished_at/steps/error/retry_of/round
-- POST /api/schedule/run　［已实现］　body `{date?}`（省略取今日）；手动触发一轮（强制全量），返回该 `ScheduleRun`；执行中 409 `scheduler_busy`
-- POST /api/schedule/runs/:id/retry　［已实现］　body `{date?}`（省略沿用原记录日期）；重跑并写入 `trigger='retry'`、`retry_of=原 id` 的新记录，返回该 `ScheduleRun`；记录不存在 404；执行中 409 `scheduler_busy`
+- POST /api/schedule/run　［已实现］　body `{date?, force?}`（省略取今日）；手动触发一轮，返回该 `ScheduleRun`；执行中 409 `scheduler_busy`。默认只采集当日未齐的数据集（已齐的不请求上游）；`force:true` 时对全部数据集走强制重采（替换并记 diff）
+- POST /api/schedule/runs/:id/retry　［已实现］　body `{date?}`（省略沿用原记录日期）；重跑并写入 `trigger='retry'`、`retry_of=原 id` 的新记录；重试默认只补未齐数据集，不强制全量，返回该 `ScheduleRun`；记录不存在 404；执行中 409 `scheduler_busy`
 
 ### 自动历史补齐（auto-backfill）［已实现·T-85］
 后台规划器在空闲窗口按覆盖缺口渐进回填历史数据，创建的是普通 `backfill_jobs`，复用单 worker、逐单元进度、取消与重试。配置项（后端环境变量）：
@@ -638,6 +648,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；minute_bars 按 date、code、ts；其余按 date、code 升序）
   - 日期参数须为合法 `YYYY-MM-DD`，否则 400
 - POST /datasets/{name}/fetch　［已实现］　触发采集并写库，body 只含数据集参数（不含源名）
+  - 采集前置校验（T-92）：带单日 `date`、无 `codes` 的整日请求先按 canonical 实际数据判断是否已齐（门槛 `max(min_rows, coverage_of 行数 × coverage_ratio)`；`minute_bars` 以「不同代码数」计），已齐直接返回 `{skipped:"already_complete", existing_rows, rows_written:0}`，**不请求上游、不写 `fetch_runs`**
+  - 强制重采（T-92）：body 加 `"force": true` 跳过前置校验，先读旧范围数据、拉新、做完整性校验（整日请求要求达到完整性门槛，否则判 `invalid_data` 且**不删除旧行**），通过后在同一事务内替换该范围并返回 `diff:{added, updated, deleted}`（同时写入 `fetch_runs.diff_json`）；快照与变更点数据集（`securities`/`free_float`）不走替换，只做 upsert
   - `minute_bars` 必须携带 `codes` 批次（建议每批 ≤50 只），服务按 `date` / `start`+`end` 逐股取上游 1 分钟历史并幂等 upsert；缺 `codes` 返回 400 `invalid_params`
   - 编排：串行执行（进程内锁，禁止并发压上游）→ 按源优先级与熔断状态选源回退 → 校验 → 幂等 upsert → 写 `fetch_runs`；返回 `{dataset, run_id, rows_written, schema_version, elapsed_ms, meta}`，不含源名
   - 多源回退：按优先级逐个尝试源，失败或校验不通过则回退下一源；回退链（每个源的 outcome/code）记入 `fetch_runs.attempts`（JSON）与返回的 `meta.attempts`，可追溯最终使用的 `source`
@@ -652,11 +664,12 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 主应用只做只读镜像与代理，不选源、不改写数据集契约。配置项 `DATASOURCE_URL`（后端环境变量，如 `http://datasource:8090`）；为空时相关接口统一返回 503 `datasource_unavailable`，不阻断主应用其余功能。
 - GET  /api/datasource/capabilities　［已实现］　透传服务 `/capabilities`
 - GET  /api/datasource/routing　［已实现］　透传服务 `/routing`
+- POST /api/datasource/recollect　［已实现·T-92］　body `{dataset, date}`；对单数据集单日强制重采（透传服务 `force:true`），返回 `{dataset, run_id, rows_written, schema_version, skipped?, diff?}`；成功后会立即触发一次完整台账自愈；参数非法 400，服务不可达 503
 - GET  /api/datasource/datasets　［已实现］　透传服务 `/datasets`
 - GET  /api/datasource/runs　［已实现］　读 `datasource.fetch_runs`，查询参数 `dataset` / `status` / `from` / `to`（均可选，`from`/`to` 为 `YYYY-MM-DD` 含端点）/ `limit`（默认 50，上限 500）；返回运行记录数组，按 id 倒序（含 `attempts`、`raw_payload`）；`from`/`to` 非法返回 400 `invalid_params`
 - GET  /api/datasource/runs/{id}　［已实现］　读单条运行记录；非法 id 400，不存在 404
 - GET  /api/datasource/data/{dataset}　［已实现］　代理服务 `/datasets/{name}` 只读浏览，透传 `date/start/end/code/codes/board/status/limit/offset`；返回 `{dataset, rows, total, limit, offset}`；上游错误码与状态原样透传（未知数据集 404、参数非法 400）
-- GET  /api/datasource/coverage　［已实现］　读 `datasource.dataset_days` 返回每数据集覆盖摘要，查询参数 `days`（近 N 个交易日，默认 7，范围 1–30）。返回 `{datasets:[{dataset, snapshot, status, latest_date, earliest_date, days, no_data_days, recent_missing, last_success_at, last_attempt_at, last_error_code, last_error_date, unresolved_failed, acknowledged_failed, expired_failed, snapshot_date, snapshot_rows, snapshot_added, snapshot_retired}]}`；`status` 为 `ok` / `missing` / `failed` / `no_data`；`days` 只计有数据的成功日，`no_data_days` 计上游确无数据日（两者都不计入 `recent_missing`）；近 N 天缺口由后端按内置交易日历计算；服务不可达 503 `datasource_unavailable`。T-76：`failed` 仅由「未确认且在 30 个交易日关注窗口内」的失败触发（`unresolved_failed - expired_failed > 0`）；`last_error_code` / `last_error_date` 取窗口内未确认失败中最近一条，不再取任意状态的最近尝试；`acknowledged_failed` 为已人工确认的失败日数。T-77：快照数据集（`snapshot=true`）不参与按日缺口判断，`recent_missing` 恒空，状态只按快照新鲜度判定——无成功快照或最近快照早于最近交易日为 `missing`，有窗口内未确认失败为 `failed`，否则 `ok`；`snapshot_date` / `snapshot_rows` 为最近一次成功快照的日期与活跃票数，`snapshot_added` / `snapshot_retired` 为该次快照的新增与退市票数
+- GET  /api/datasource/coverage　［已实现］　读 `datasource.dataset_days` 返回每数据集覆盖摘要，查询参数 `days`（近 N 个交易日，默认 7，范围 1–30）。返回 `{datasets:[{dataset, snapshot, status, latest_date, earliest_date, days, no_data_days, recent_missing, last_success_at, last_attempt_at, last_error_code, last_error_date, unresolved_failed, acknowledged_failed, expired_failed, snapshot_date, snapshot_rows, snapshot_added, snapshot_retired}]}`；`status` 为 `ok` / `missing` / `failed` / `no_data`；`days` 只计有数据的成功日，`no_data_days` 计上游确无数据日（两者都不计入 `recent_missing`）；近 N 天缺口由后端按内置交易日历计算；服务不可达 503 `datasource_unavailable`。T-76：`failed` 仅由「未确认且在关注窗口内」的失败触发（T-92 起窗口为 15 个自然日）（`unresolved_failed - expired_failed > 0`）；`last_error_code` / `last_error_date` 取窗口内未确认失败中最近一条，不再取任意状态的最近尝试；`acknowledged_failed` 为已人工确认的失败日数。T-77：快照数据集（`snapshot=true`）不参与按日缺口判断，`recent_missing` 恒空，状态只按快照新鲜度判定——无成功快照或最近快照早于最近交易日为 `missing`，有窗口内未确认失败为 `failed`，否则 `ok`；`snapshot_date` / `snapshot_rows` 为最近一次成功快照的日期与活跃票数，`snapshot_added` / `snapshot_retired` 为该次快照的新增与退市票数
 - GET  /api/datasource/coverage/{dataset}/snapshot　［已实现］　返回快照数据集最近一次快照的新增/退市明细：`{dataset, date, added:[{code,name}], retired:[{code,name}]}`；非快照数据集或未知数据集 400 `invalid_params`，从未成功快照时 `date` 为空、两个数组为空，服务不可达 503
 - GET  /api/datasource/coverage/{dataset}/failures　［已实现］　返回该数据集全部失败日，按确认状态分组：`{dataset, cutoff, unresolved:[{date, error_code, last_attempt_at, acknowledged_at, ack_note, expired}], acknowledged:[...]}`；`cutoff` 为关注窗口起点，`date < cutoff` 的未确认失败 `expired=true`（视为历史）；未知数据集 400 `invalid_params`，服务不可达 503
 - POST /api/datasource/coverage/{dataset}/ack　［已实现］　body `{date?, note?}`；带 `date` 时确认该日失败，省略 `date` 时确认该数据集当前全部未解决失败；重复确认幂等。返回更新后的该数据集覆盖摘要（同 coverage 数组元素结构）；未知数据集/非法日期 400 `invalid_params`，该日不是失败台账 404 `not_found`，服务不可达 503

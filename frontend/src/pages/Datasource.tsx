@@ -25,12 +25,9 @@ import {
   type DatasetCoverage,
   type DatasetSummary,
   type RoutingInfo,
+  recollectDataset,
 } from "@/api/datasource"
-import {
-  getScheduleSession,
-  runSchedule,
-  type ScheduleSession,
-} from "@/api/schedule"
+import { getScheduleSession, runSchedule, type ScheduleSession } from "@/api/schedule"
 import { BackfillJobDialog } from "@/components/backfill-job-dialog"
 import {
   CoverageStrip,
@@ -40,6 +37,16 @@ import {
 import { EmptyState } from "@/components/empty-state"
 import { PageHeader } from "@/components/page-header"
 import { ListSkeleton } from "@/components/skeletons"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -327,6 +334,8 @@ export default function DatasourcePage() {
   const [acking, setAcking] = useState(false)
   const [backfill, setBackfill] = useState<BackfillTarget | null>(null)
   const [reasonRow, setReasonRow] = useState<HealthRow | null>(null)
+  const [recollectRow, setRecollectRow] = useState<HealthRow | null>(null)
+  const [recollecting, setRecollecting] = useState(false)
   const [auto, setAuto] = useState<AutoBackfillStatus | null>(null)
   const [autoBusy, setAutoBusy] = useState(false)
 
@@ -485,6 +494,29 @@ export default function DatasourcePage() {
       toastApiError(err, "触发今日采集失败")
     } finally {
       setRetrying(null)
+    }
+  }
+
+  async function forceRecollect(row: HealthRow) {
+    setRecollecting(true)
+    try {
+      const res = await recollectDataset(row.coverage.dataset, target)
+      const diff = res.diff
+      if (!diff) {
+        toast.success(`已重采 ${datasetShortLabel(row.coverage.dataset)}`, {
+          description: `写入 ${res.rows_written} 行`,
+        })
+      } else {
+        toast.success(`已重采 ${datasetShortLabel(row.coverage.dataset)}`, {
+          description: `新增 ${diff.added}、更新 ${diff.updated}、删除 ${diff.deleted} 行`,
+        })
+      }
+      setRecollectRow(null)
+      await load(true)
+    } catch (err) {
+      toastApiError(err, "强制重采失败")
+    } finally {
+      setRecollecting(false)
     }
   }
 
@@ -964,6 +996,16 @@ export default function DatasourcePage() {
 
                   <div className="flex shrink-0 flex-wrap items-center gap-2 xl:justify-end">
                     {primaryAction(row)}
+                    {row.coverage.snapshot || row.state === "collecting" ? null : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setRecollectRow(row)}
+                      >
+                        强制重采
+                      </Button>
+                    )}
                     {reasonIsPrimary(row) ? null : (
                       <Button
                         type="button"
@@ -1007,6 +1049,36 @@ export default function DatasourcePage() {
           onFinished={() => void load(true)}
         />
       ) : null}
+
+      <AlertDialog
+        open={recollectRow !== null}
+        onOpenChange={(open) => !open && setRecollectRow(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              强制重采 {recollectRow ? datasetShortLabel(recollectRow.coverage.dataset) : ""}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              会重新请求上游并<strong>替换</strong> {recollectRow?.coverage.dataset} 在 {noteDateLabel(target)}
+              的已存数据；新数据不完整时保留旧数据并记失败。返回新增 / 更新 / 删除行数。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={recollecting}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={recollecting}
+              onClick={(event) => {
+                event.preventDefault()
+                if (recollectRow) void forceRecollect(recollectRow)
+              }}
+            >
+              {recollecting ? <Loader2 className="animate-spin" /> : null}
+              确认重采
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Dialog open={reasonRow !== null} onOpenChange={(open) => !open && setReasonRow(null)}>
         <DialogContent className="sm:max-w-lg">

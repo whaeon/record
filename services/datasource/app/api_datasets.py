@@ -190,6 +190,11 @@ async def fetch_dataset(name: str, request: Request) -> Any:
 
     params = dict(body)
 
+    # Explicit "re-fetch and replace": bypasses the completeness pre-check and
+    # asks the run to diff and replace the scoped rows. Not a dataset parameter,
+    # so it is taken out before contract validation.
+    force = bool(params.pop("force", False))
+
     # Debug-only explicit source pinning; disabled unless configured.
     settings = _settings(request)
     pinned = None
@@ -214,7 +219,7 @@ async def fetch_dataset(name: str, request: Request) -> Any:
     try:
         async with _fetch_lock:
             result = await asyncio.to_thread(
-                run_fetch, settings, name, params, source=pinned
+                run_fetch, settings, name, params, source=pinned, force=force
             )
     except UnsupportedDataset as exc:
         return _error(503, exc.code, exc.message)
