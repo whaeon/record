@@ -385,6 +385,28 @@ type BackfillJob struct {
 	UpdatedAt      string         `json:"updated_at"`
 }
 
+// ScreeningJob is a strategy-screening pass over a trading-day range. It runs
+// one day at a time so a long history can be filled incrementally and resumed.
+type ScreeningJob struct {
+	ID            int64    `json:"id"`
+	Trigger       string   `json:"trigger"`
+	Status        string   `json:"status"`
+	From          string   `json:"from"`
+	To            string   `json:"to"`
+	StrategyIDs   []int64  `json:"strategy_ids"`
+	TotalDays     int      `json:"total_days"`
+	DoneDays      int      `json:"done_days"`
+	SkippedDays   int      `json:"skipped_days"`
+	FailedDays    int      `json:"failed_days"`
+	CurrentDate   string   `json:"current_date"`
+	SkippedDetail []string `json:"skipped_detail"`
+	Error         string   `json:"error"`
+	CreatedAt     string   `json:"created_at"`
+	StartedAt     string   `json:"started_at"`
+	FinishedAt    string   `json:"finished_at"`
+	UpdatedAt     string   `json:"updated_at"`
+}
+
 type FetchRun struct {
 	ID          int64  `json:"id"`
 	Dataset     string `json:"dataset"`

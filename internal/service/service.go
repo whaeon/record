@@ -92,6 +92,35 @@ func (s *Service) RunSchedule(ctx context.Context, date, trigger string, retryOf
 	return s.scheduler.Execute(ctx, date, trigger, retryOf, force)
 }
 
+// CreateScreeningJob queues a strategy-screening pass over a date range.
+func (s *Service) CreateScreeningJob(ctx context.Context, from, to string, strategyIDs []int64) (*model.ScreeningJob, error) {
+	if s.scheduler == nil {
+		return nil, ErrNotFound
+	}
+	return s.scheduler.CreateScreeningJob(ctx, from, to, strategyIDs, "manual")
+}
+
+func (s *Service) ListScreeningJobs(ctx context.Context, limit int) ([]model.ScreeningJob, error) {
+	if s.scheduler == nil {
+		return nil, ErrNotFound
+	}
+	return s.scheduler.ListScreeningJobs(ctx, limit)
+}
+
+func (s *Service) GetScreeningJob(ctx context.Context, id int64) (*model.ScreeningJob, error) {
+	if s.scheduler == nil {
+		return nil, ErrNotFound
+	}
+	return s.scheduler.GetScreeningJob(ctx, id)
+}
+
+func (s *Service) CancelScreeningJob(ctx context.Context, id int64) (*model.ScreeningJob, error) {
+	if s.scheduler == nil {
+		return nil, ErrNotFound
+	}
+	return s.scheduler.CancelScreeningJob(ctx, id)
+}
+
 // RetryScheduleRun re-runs a previous run's date, linking the retry to it.
 func (s *Service) RetryScheduleRun(ctx context.Context, id int64, dateOverride string) (*model.ScheduleRun, error) {
 	if s.scheduler == nil {

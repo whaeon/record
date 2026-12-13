@@ -60,6 +60,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	h.registerMarket(api)
 	h.registerSelection(api)
 	h.registerScheduler(api)
+	h.registerScreening(api)
 	h.registerBacktest(api)
 }
 

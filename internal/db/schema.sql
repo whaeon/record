@@ -99,6 +99,27 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.backfill_jobs (
 	updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_backfill_jobs_status ON __SCHEMA__.backfill_jobs (status, id DESC);
+-- T-99: strategy screening over a date range (fills selection_picks for history).
+CREATE TABLE IF NOT EXISTS __SCHEMA__.screening_jobs (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	trigger TEXT NOT NULL DEFAULT 'manual',
+	status TEXT NOT NULL DEFAULT 'pending',
+	from_date TEXT NOT NULL,
+	to_date TEXT NOT NULL,
+	strategy_ids TEXT NOT NULL DEFAULT '',
+	total_days INTEGER NOT NULL DEFAULT 0,
+	done_days INTEGER NOT NULL DEFAULT 0,
+	skipped_days INTEGER NOT NULL DEFAULT 0,
+	failed_days INTEGER NOT NULL DEFAULT 0,
+	current_day TEXT NOT NULL DEFAULT '',
+	skipped_detail TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	started_at TEXT NOT NULL DEFAULT '',
+	finished_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_screening_jobs_status ON __SCHEMA__.screening_jobs (status, id DESC);
 -- T-71: persist which units failed so a failed batch can be retried on its own
 -- without re-running the whole job.
 ALTER TABLE __SCHEMA__.backfill_jobs ADD COLUMN IF NOT EXISTS failed_unit_keys TEXT NOT NULL DEFAULT '[]';

@@ -1,0 +1,286 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/whaeon/record/internal/model"
+	"github.com/whaeon/record/internal/repository"
+)
+
+// Screening jobs fill the strategy pick-snapshot history (T-99).
+//
+// Each trading day is screened independently through the existing engine, so a
+// long range can be walked one day at a time, resumed after a restart and
+// cancelled between days. Days whose data is not complete are skipped and
+// recorded — a pick snapshot is never invented for a day without its inputs.
+
+// ErrInvalidScreening wraps screening job request validation failures.
+var ErrInvalidScreening = errors.New("invalid screening request")
+
+// CreateScreeningJob validates the range and queues a job. An active job blocks
+// a second one so the worker never runs two ranges at once.
+func (s *SchedulerService) CreateScreeningJob(
+	ctx context.Context, from, to string, strategyIDs []int64, trigger string,
+) (*model.ScreeningJob, error) {
+	from = strings.TrimSpace(from)
+	to = strings.TrimSpace(to)
+	if from == "" || to == "" {
+		return nil, fmt.Errorf("%w: from and to are required", ErrInvalidScreening)
+	}
+	if _, err := time.Parse("2006-01-02", from); err != nil {
+		return nil, fmt.Errorf("%w: from must be YYYY-MM-DD", ErrInvalidScreening)
+	}
+	if _, err := time.Parse("2006-01-02", to); err != nil {
+		return nil, fmt.Errorf("%w: to must be YYYY-MM-DD", ErrInvalidScreening)
+	}
+	if from > to {
+		return nil, fmt.Errorf("%w: from is after to", ErrInvalidScreening)
+	}
+	days := tradingDaysBetween(from, to)
+	if len(days) == 0 {
+		return nil, fmt.Errorf("%w: no trading days in range", ErrInvalidScreening)
+	}
+	now := nowISO()
+	var job *model.ScreeningJob
+	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+		active, aerr := s.screening.Active(ctx)
+		if aerr != nil {
+			return aerr
+		}
+		if active != nil {
+			return repository.ErrScreeningActive
+		}
+		job = &model.ScreeningJob{
+			Trigger:     trigger,
+			Status:      "pending",
+			From:        days[0],
+			To:          days[len(days)-1],
+			StrategyIDs: strategyIDs,
+			TotalDays:   len(days),
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		}
+		return s.screening.Create(ctx, job)
+	})
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case s.screeningWake <- struct{}{}:
+	default:
+	}
+	return job, nil
+}
+
+// ListScreeningJobs returns recent jobs, newest first.
+func (s *SchedulerService) ListScreeningJobs(ctx context.Context, limit int) ([]model.ScreeningJob, error) {
+	var out []model.ScreeningJob
+	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+		list, err := s.screening.List(ctx, limit)
+		out = list
+		return err
+	})
+	return out, err
+}
+
+// GetScreeningJob returns one job.
+func (s *SchedulerService) GetScreeningJob(ctx context.Context, id int64) (*model.ScreeningJob, error) {
+	var job *model.ScreeningJob
+	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+		got, err := s.screening.Get(ctx, id)
+		job = got
+		return err
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return job, err
+}
+
+// CancelScreeningJob stops a pending/running job at the next day boundary.
+func (s *SchedulerService) CancelScreeningJob(ctx context.Context, id int64) (*model.ScreeningJob, error) {
+	var job *model.ScreeningJob
+	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+		if err := s.screening.Cancel(ctx, id, nowISO()); err != nil {
+			return err
+		}
+		got, err := s.screening.Get(ctx, id)
+		job = got
+		return err
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return job, err
+}
+
+// screeningLoop is the single worker that walks queued jobs one day at a time.
+func (s *SchedulerService) screeningLoop() {
+	// Resume a job interrupted by a restart; progress is per-day and idempotent.
+	if err := s.withUserSchema(context.Background(), func(ctx context.Context) error {
+		n, rerr := s.screening.ResetStaleRunning(ctx, nowISO())
+		if rerr == nil && n > 0 {
+			log.Printf("screening: resumed %d interrupted job(s)", n)
+		}
+		return rerr
+	}); err != nil {
+		log.Printf("screening: reset stale jobs: %v", err)
+	}
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.screeningWake:
+		case <-ticker.C:
+		}
+		s.runNextScreening()
+	}
+}
+
+func (s *SchedulerService) runNextScreening() {
+	err := s.withUserSchema(context.Background(), func(ctx context.Context) error {
+		job, aerr := s.screening.Active(ctx)
+		if aerr != nil || job == nil {
+			return aerr
+		}
+		return s.executeScreeningJob(ctx, job)
+	})
+	if err != nil {
+		log.Printf("screening: %v", err)
+	}
+}
+
+// executeScreeningJob walks the range, one trading day at a time.
+func (s *SchedulerService) executeScreeningJob(ctx context.Context, job *model.ScreeningJob) error {
+	days := tradingDaysBetween(job.From, job.To)
+	if len(days) == 0 {
+		return s.screening.Finalize(ctx, job.ID, "failed", "no trading days in range", nowISO(), nowISO())
+	}
+	if job.Status == "pending" {
+		if err := s.screening.MarkRunning(ctx, job.ID, nowISO()); err != nil {
+			return err
+		}
+		job.Status = "running"
+	}
+	// The contract decides what "data complete" means for a day.
+	s.syncContract(ctx)
+	datasets := s.scheduleDatasets()
+
+	done := job.DoneDays
+	skipped := job.SkippedDays
+	failed := job.FailedDays
+	skippedDetail := append([]string{}, job.SkippedDetail...)
+	lastError := job.Error
+	start := done
+	if start > len(days) {
+		start = len(days)
+	}
+	for i := start; i < len(days); i++ {
+		// Cancellation is checked at day boundaries so a finished day stays.
+		cur, gerr := s.screening.Get(ctx, job.ID)
+		if gerr != nil {
+			return gerr
+		}
+		if cur.Status == "cancelled" {
+			return nil
+		}
+		day := days[i]
+
+		_, incomplete, cerr := s.completeness(ctx, day, datasets)
+		if cerr != nil {
+			failed++
+			lastError = truncateError(cerr.Error())
+			skippedDetail = append(skippedDetail, fmt.Sprintf("%s: completeness check failed", day))
+		} else if len(incomplete) > 0 {
+			skipped++
+			skippedDetail = append(skippedDetail,
+				fmt.Sprintf("%s: data incomplete (%s)", day, strings.Join(incomplete, ",")))
+		} else if serr := s.screenOneDay(ctx, day, job.StrategyIDs); serr != nil {
+			if errors.Is(serr, ErrNoActiveStrategies) {
+				skipped++
+				skippedDetail = append(skippedDetail, fmt.Sprintf("%s: no active strategies", day))
+			} else {
+				failed++
+				lastError = truncateError(serr.Error())
+				skippedDetail = append(skippedDetail, fmt.Sprintf("%s: %v", day, serr))
+			}
+		}
+		done = i + 1
+		if len(skippedDetail) > 40 {
+			skippedDetail = skippedDetail[len(skippedDetail)-40:]
+		}
+		if perr := s.screening.UpdateProgress(ctx, job.ID, day, done, skipped, failed,
+			skippedDetail, lastError, nowISO()); perr != nil {
+			return perr
+		}
+	}
+	status := "success"
+	switch {
+	case failed > 0 && done >= len(days) && failed >= skipped+failed && failed == len(days):
+		status = "failed"
+	case failed > 0 || skipped > 0:
+		status = "partial"
+	}
+	return s.screening.Finalize(ctx, job.ID, status, lastError, nowISO(), nowISO())
+}
+
+// screenOneDay runs the existing engine for one date (all active strategies, or
+// the requested subset), under the user's schema.
+func (s *SchedulerService) screenOneDay(ctx context.Context, date string, strategyIDs []int64) error {
+	if !s.acquire() {
+		return ErrSchedulerBusy
+	}
+	defer s.release()
+	return s.withUserSchema(ctx, func(ctx context.Context) error {
+		_, err := s.selection.RunAutoMetrics(ctx, AutoMetricsRequest{
+			Date:        date,
+			StrategyIDs: strategyIDs,
+		}, s.strategies.List)
+		return err
+	})
+}
+
+// EnsureRecentScreening fills snapshots for the most recent trading days that
+// have complete data but no picks yet. It runs at startup and after a session,
+// so a missed evening heals itself instead of leaving a hole in the history.
+func (s *SchedulerService) EnsureRecentScreening(ctx context.Context, days int) {
+	if days <= 0 {
+		return
+	}
+	if !s.enabled {
+		return
+	}
+	s.syncContract(ctx)
+	datasets := s.scheduleDatasets()
+	if len(datasets) == 0 {
+		return
+	}
+	now := time.Now().In(marketLocation)
+	recent := lastTradingDays(now, days)
+	for _, day := range recent {
+		var exists bool
+		err := s.withUserSchema(ctx, func(ctx context.Context) error {
+			ok, herr := s.selection.metrics.HasPicksForDate(ctx, day)
+			exists = ok
+			return herr
+		})
+		if err != nil || exists {
+			continue
+		}
+		_, incomplete, cerr := s.completeness(ctx, day, datasets)
+		if cerr != nil || len(incomplete) > 0 {
+			continue
+		}
+		if serr := s.screenOneDay(ctx, day, nil); serr != nil {
+			log.Printf("screening: catch-up %s: %v", day, serr)
+			continue
+		}
+		log.Printf("screening: catch-up computed %s", day)
+	}
+}

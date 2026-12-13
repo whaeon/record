@@ -90,6 +90,11 @@ type SchedulerService struct {
 	backfillOnce sync.Once
 	backfillWake chan struct{}
 
+	// Strategy-screening jobs (T-99): one worker, one day at a time.
+	screening     *repository.ScreeningRepository
+	screeningOnce sync.Once
+	screeningWake chan struct{}
+
 	// Automatic historical backfill planner (T-85).
 	autoEnabled      bool
 	autoWindow       string
@@ -193,6 +198,8 @@ func NewSchedulerService(
 		explicitDatasets: explicit,
 		backfill:         repository.NewBackfillRepository(database),
 		backfillWake:     make(chan struct{}, 1),
+		screening:        repository.NewScreeningRepository(database),
+		screeningWake:    make(chan struct{}, 1),
 		autoEnabled:      autoEnabled,
 		autoWindow:       autoWindow,
 		autoStartMin:     autoStartMin,
@@ -258,6 +265,12 @@ func (s *SchedulerService) Start() {
 	// enabled: manual backfills must still work on demand.
 	s.backfillOnce.Do(func() {
 		go s.backfillLoop()
+	})
+	s.screeningOnce.Do(func() {
+		go s.screeningLoop()
+		// Fill snapshots missed while the process was down (bounded, complete
+		// days only).
+		go s.EnsureRecentScreening(context.Background(), 3)
 	})
 	s.autoOnce.Do(func() {
 		go s.autoBackfillLoop()

@@ -710,6 +710,16 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 
 // PickDays lists dates that have picks for a strategy, newest first, with
 // per-day counts for the history navigator.
+// HasPicksForDate reports whether any strategy already has a pick snapshot for
+// the date. The screening catch-up uses it to avoid recomputing days that are
+// already recorded.
+func (r *MetricRepository) HasPicksForDate(ctx context.Context, date string) (bool, error) {
+	var exists bool
+	err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM selection_picks WHERE date = $1)`, date).Scan(&exists)
+	return exists, err
+}
+
 func (r *MetricRepository) PickDays(ctx context.Context, strategyID int64, from, to string) ([]model.SelectionPickDay, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT date, COUNT(*), COUNT(*) FILTER (WHERE is_limit_up)

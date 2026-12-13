@@ -604,6 +604,13 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/backtests/:id/cancel　［已实现·T-88］　取消 pending/running；保留部分结果；已结束返回 400。
 - DELETE /api/backtests/:id　［已实现·T-88］　删除 run 及其 orders/daily；不存在 404。
 
+### 策略筛选历史回填（screening jobs，T-99）［已实现］
+按交易日区间逐日运行现有筛选引擎（`RunAutoMetrics`），把 `selection_picks` 快照历史补齐；单 worker 串行、可续跑、可在日期边界取消。
+- `screening_jobs`（用户 schema）：`id / trigger / status(pending|running|success|partial|failed|cancelled) / from_date / to_date / strategy_ids(JSON) / total_days / done_days / skipped_days / failed_days / current_day / skipped_detail(JSON) / error / created_at / started_at / finished_at / updated_at`
+- 规则：只处理「数据齐全」的交易日（按契约判定），不齐的日子跳过并记 `skipped_detail`（如 `2026-12-08: data incomplete (daily_bars)`）；不伪造快照。同一策略同一天重跑覆盖该日快照，幂等。同一时刻只允许一个 pending/running 作业；重启把遗留 running 复位为 pending 并从 `done_days` 继续。
+- 自愈：进程启动时检查最近 3 个交易日，缺失快照且数据齐全则补算一次；每日会话成功后的当日筛选保持原有逻辑。
+- API：`POST /api/screening/jobs {from,to,strategy_ids?}`（202；区间无交易日/非法 400，已有作业 409 `screening_in_progress`）、`GET /api/screening/jobs?limit=`、`GET /api/screening/jobs/:id`、`POST /api/screening/jobs/:id/cancel`
+
 ### 定时调度（schedule）［已实现］
 盘后对交易日执行「采集 + 选股」全流程，并记录每次执行。每个交易日是一个采集会话（`schedule_sessions`），在时间窗内按轮次重试直到当日数据齐全或到截止。配置项（后端环境变量）：
 - `SCHEDULE_ENABLED`（缺省 true）：关闭后不启动后台循环，仍可手动触发
