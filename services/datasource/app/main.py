@@ -9,6 +9,7 @@ from .api_datasets import router as datasets_router
 from .config import load_settings
 from .contract import contract_payload
 from .ingestion import get_router
+from .minute_collector import get_collector
 from .providers import registry
 
 settings = load_settings()
@@ -17,7 +18,14 @@ settings = load_settings()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.ensure_schema(settings)
-    yield
+    collector = get_collector(settings)
+    if collector is not None:
+        collector.start()
+    try:
+        yield
+    finally:
+        if collector is not None:
+            collector.stop()
 
 
 app = FastAPI(title="Datasource Service", version="0.1.0", lifespan=lifespan)
@@ -53,20 +61,32 @@ def capabilities() -> dict:
     }
 
 
+@app.get("/intraday")
+def intraday() -> dict:
+    """Intraday collector diagnostics: interval, last poll, source, spool."""
+    collector = get_collector(settings)
+    if collector is None:
+        return {"enabled": False, "running": False}
+    return collector.status()
+
+
 @app.get("/routing")
 def routing() -> dict:
     """Diagnostics: source order per dataset, circuit-breaker state, throttle
-    parameters and the current upstream rate-limit / backoff status."""
+    parameters, the current upstream rate-limit / backoff status, and the
+    intraday collector state."""
     router = get_router(settings)
     order = {
         name: [p.name for p in router.ordered_sources(name)] for name in registry_dataset_names()
     }
+    collector = get_collector(settings)
     return {
         "order": order,
         "breakers": router.breaker.snapshot(),
         "min_interval_seconds": router.rate_limiter.min_interval,
         "jitter_seconds": router.rate_limiter.jitter,
         "rate_limit": router.rate_limit_guard.snapshot(),
+        "intraday": collector.status() if collector is not None else {"enabled": False},
     }
 
 

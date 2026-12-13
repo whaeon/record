@@ -12,6 +12,7 @@
 - 独立进程，Python + FastAPI，与 Go 主应用分离部署；缺省端口 `8090`。不并入主应用进程。
 - 连接同一 PostgreSQL，独占写入 `datasource` schema（全市场公共数据，不按用户分）；主应用只读该 schema。服务不可用不影响主应用查图与录入。
 - 对外契约按「数据集」命名（`securities` / `daily_bars` / `limit_pool` / `free_float` 等），不暴露上游源名。上游源差异封装在 Provider 适配层。
+- 分钟线采集形态（T-91）：服务内独立后台线程在交易时段（09:15–11:32、12:58–15:02，含开盘/收盘集合竞价）轮询全市场快照，写入本地 spool 后聚合成 `minute_bars`；非交易时段不发起任何上游请求。收盘后（`15:05` 起）对当日按 `date+code` 对账，用上游分钟 K 线补缺，补不到的缺口如实留空。详见 SPEC「分钟线采集」。
 - 详细架构约定见 QUEUE「数据源服务架构约定」；字段字典与上游映射见 `docs/DATASETS.md`。
 
 ## 技术栈登记
@@ -330,10 +331,24 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PRIMARY KEY (code, ts)；索引：idx_minute_bars_date (date)、idx_minute_bars_code_date (code, date)
 - TimescaleDB hypertable：按 `ts` 分块，chunk 1 天；按 `code` 分段、`ts DESC` 排序开启压缩，压缩策略为 7 天前的块
 - 不存复权价：分钟线只保留上游原始价；复权因子独立维护，回测时按需复权
-- 采集形态：盘中由数据源服务后台循环拉全市场快照聚合成 1 分钟 bar（T-91）；上游分钟 K 线只用于抢救其保留窗口内的历史（T-90）。缺失分钟如实留空，不插值、不伪造
+- 采集形态：盘中由数据源服务后台循环拉全市场快照聚合成 1 分钟 bar（T-91）；上游分钟 K 线只用于抢救其保留窗口内的历史（T-90）与盘后对账。缺失分钟如实留空，不插值、不伪造
 - 幂等：按 `(code, ts)` upsert；重复采集/聚合不产生重复行
 - 抢救入口：`python -m app.rescue_minute --days 3 --batch-size 30 --interval 0.2`（容器内运行；按 `daily_bars` 当日实际交易代码找缺口，可重跑，已齐代码自动跳过；北交所默认跳过，`--bse` 走东财兜底）
 - 读取：`GET /datasets/minute_bars` 固定排序 `date, code, ts`；`date` / `start` / `end` / `code` / `codes` 过滤；`limit` 上限沿用 5000
+
+#### 分钟线采集（T-91）
+- 线程：`services/datasource/app/minute_collector.py` 的后台线程随服务启动，`DATASOURCE_INTRADAY_ENABLED`（缺省 true）可关闭；服务关闭时先落盘当前分钟再退出。
+- 交易时段：`09:15–11:32` 与 `12:58–15:02`（`Asia/Shanghai`），覆盖开盘集合竞价（09:15–09:25）与收盘集合竞价（14:57–15:00）；午休与盘后不轮询、不发任何上游请求。交易日取自新浪 `calendar_trade_date_hist_sina`（按进程每日缓存），取不到时退化为工作日判断。
+- 采样间隔：起步 `15s`；连续 3 次成功且无限流降到 `10s`；出现限流或失败立即退避到 `30s`，并优先换下一个快照源。实际等待还不得小于共享的 `rate_limit.backoff_remaining_seconds`。
+- 快照源：东财 `stock_zh_a_spot_em`（1 个请求）→ 新浪 `stock_zh_a_spot_sina` → 腾讯 `qt.gtimg.cn`（按 `securities` 活跃票分 800 一批）。三者共用 `SourceRouter` 的熔断器与限流/退避状态；与回填/一次性采集共用同一上游预算，`run_fetch` 进行中时本轮轮询让路（`last_error=skipped_busy`）。
+- 成交量单位：东财/腾讯为「手」（科创板腾讯已是股，用 `tencent_batch.volume_to_shares`），新浪为股；统一折算为股后进入聚合。
+- spool：每次轮询写一个 gzip JSONL 到 `DATASOURCE_INTRADAY_SPOOL_DIR/minute/YYYY-MM-DD/HHMMSS-<source>.jsonl.gz`，每行 `[code, price, cum_volume, cum_amount]`；保留 `DATASOURCE_INTRADAY_SPOOL_RETAIN_DAYS`（缺省 30）天；不进 PostgreSQL，可离线重算。
+- 聚合：以分钟开始时间标记；`open`/`close` 取分钟内首/末样本最新价，`high`/`low` 取样本极值；`volume`/`amount` 为上游累计值相对上一分钟末样本的差分（当日首分钟以 0 起算，含集合竞价量）；无成交量的分钟跳过；跨分钟缺口后的一根以自身首样本为基线，避免把缺口量重复计入。
+- 台账：每 20 次轮询与收盘后按当日实际行数刷新 `dataset_days`，保证健康页行数与库内一致。
+- 盘后对账（`15:05` 起，每日一次）：按当日 `daily_bars` 交易代码比较实际 bar 数，期望值取当日 95 分位 bar 数（至少 `200`，容忍 2 根边界）；缺口按批用上游分钟 K 线补，单次最多 `DATASOURCE_INTRADAY_RECONCILE_MAX_BATCHES`（缺省 20）批，剩余缺口保留并可在状态里看到。北交所默认不补（东财 push2 限流）。
+- 诊断：`GET /intraday` 与 `GET /routing` 的 `intraday` 字段返回运行状态（`running`/`phase`/`in_session`/`interval_seconds`/`polls`/`bars`/`last_poll_at`/`last_success_at`/`last_source`/`last_error`/`rate_limit`/`breakers`/`spool`/`reconcile`）。
+- 运维工具：`python -m app.minute_tools status|replay|reconcile|simulate`（离线重算、对账、合成样本自检）。
+- 配置（环境变量）：`DATASOURCE_INTRADAY_{ENABLED,POLL_SECONDS,FAST_SECONDS,BACKOFF_SECONDS,SPOOL_DIR,SPOOL_RETAIN_DAYS,RECONCILE_MIN_BARS,RECONCILE_AFTER,RECONCILE_BATCH_SIZE,RECONCILE_MAX_BATCHES,FORCE_SESSION}`
 
 #### limit_pool（涨停 / 炸板 / 跌停池）
 - date TEXT NOT NULL
@@ -473,7 +488,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 熔断：单源连续失败达 `DATASOURCE_BREAKER_THRESHOLD`（默认 3）后打开，冷却 `DATASOURCE_BREAKER_COOLDOWN_SECONDS`（默认 60s）内跳过；冷却结束进入半开，允许一次探测，失败立即重开、成功归零。冷却期内被跳过的源记 `circuit_open`。`out_of_range`（上游确无该日数据）不计入连续失败，避免历史补齐跨过超出上游窗口的日期时误熔断（T-72）。
 - 限速：相邻上游调用最小间隔 `DATASOURCE_MIN_INTERVAL_SECONDS`（默认 1.0s）；并发上限 `DATASOURCE_MAX_CONCURRENT`（默认 1）。钉源调试调用不经过限速/熔断。
 - 全失败：所有候选源均失败或全部熔断打开时，写 `failed` 运行记录（`error_code=all_sources_failed`），不写任何数据集行，接口返回 502；`limit_pool` / `suspension` 按日采集时全部 `out_of_range` 的例外见「上游『无数据』语义」。
-- 诊断：`GET /routing` 返回各数据集源顺序、熔断状态、限速间隔与抖动、限流/退避状态（见下）。
+- 诊断：`GET /routing` 返回各数据集源顺序、熔断状态、限速间隔与抖动、限流/退避状态，以及分钟线采集线程状态 `intraday`（见「分钟线采集」）
 
 **采集限频与全市场日线增量采集（T-58）［已实现］**
 - 逐支请求节流：走逐支接口（历史区间/补齐）时，相邻请求之间强制最小间隔 `DATASOURCE_MIN_INTERVAL_SECONDS`（默认 1.0s）并叠加随机抖动 `DATASOURCE_JITTER_SECONDS`（默认 0.5s）。默认值保证全市场一轮不触发常见上游限流（明显大于旧 0.5s 量级）。整次 fetch 之间的限速（`RateLimiter.wait`）与逐支请求之间的限速（`AkshareProvider._throttle`）分别生效。
@@ -610,6 +625,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 对外按数据集命名，不暴露上游源名。以下为契约：
 - GET  /healthz　［已实现］　返回服务与数据库连通状态 `{status, database, schema}`
 - GET  /capabilities　［已实现］　诊断用：返回 `{sources, matrix}`，列出源与各数据集支持情况（诊断端点，非正式读取路径）
+- GET  /intraday　［已实现·T-91］　分钟线采集线程诊断：`{enabled, running, phase, in_session, trading_day, interval_seconds, poll_seconds, fast_seconds, backoff_seconds, consecutive_success, polls, bars, codes_last, last_poll_at, last_success_at, last_source, last_minute, last_error, rate_limited_at, rate_limit, breakers, spool, ledger_at, reconcile}`；采集关闭时返回 `{enabled:false}`。`phase` 为 `morning`/`lunch`/`afternoon`/`closed`
 - GET  /datasets　［已实现］　返回 `{datasets:[{name, supported, fetch_params, read_params, contract}]}`，覆盖全部规范数据集与当前可采集/可读取参数；`contract` 为该数据集的机器可读采集契约（见 `GET /contract`）
 - GET  /contract　［已实现］　返回 `{datasets:[{name, purpose, default_scheduled, min_rows, coverage_of, coverage_ratio, empty_ok, supports_range, backfillable, snapshot}]}`；这是数据集清单与调度齐全判据的唯一来源，主应用调度器据此决定采集集合与齐全判定，不得内置副本
   - `default_scheduled`：是否纳入盘后自动采集；`SCHEDULE_DATASETS` 仅作显式覆盖

@@ -22,6 +22,9 @@ WORKDIR /app
 
 COPY --from=build /install /usr/local
 COPY app ./app
+# Unit tests ship with the image so `python -m unittest discover -s tests -t .`
+# works in the deployed container without extra tooling.
+COPY tests ./tests
 
 EXPOSE 8090
 

@@ -14,6 +14,7 @@ validated data.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -571,7 +572,54 @@ def _upsert(settings: Settings, spec: WriteSpec, rows: list[dict[str, Any]]) -> 
     return len(values)
 
 
+def write_rows(settings: Settings, dataset: str, rows: list[dict[str, Any]]) -> int:
+    """Idempotent upsert of canonical rows (used by the intraday collector).
+
+    Same statement as a fetch run, without the run bookkeeping: a minute bar
+    produced by aggregation is not an upstream fetch and must not create a
+    ``fetch_runs`` row.
+    """
+    spec = WRITE_SPECS.get(dataset)
+    if spec is None:
+        raise KeyError(f"unknown dataset {dataset!r}")
+    return _upsert(settings, spec, rows)
+
+
+def record_day_rows(settings: Settings, dataset: str, day: str) -> None:
+    """Refresh the ``dataset_days`` row count for one day from stored rows."""
+    _record_dated_range(settings, dataset, day, day)
+
+
+# Number of fetch runs currently holding the upstream. The intraday loop yields
+# while this is non-zero so the two never drive the same source at once.
+_active_fetches = 0
+_active_lock = threading.Lock()
+
+
+def fetch_active() -> bool:
+    with _active_lock:
+        return _active_fetches > 0
+
+
 def run_fetch(
+    settings: Settings,
+    dataset: str,
+    params: dict[str, Any],
+    *,
+    source: str | None = None,
+) -> dict[str, Any]:
+    """Public entry point: runs one fetch and marks the upstream as busy."""
+    global _active_fetches
+    with _active_lock:
+        _active_fetches += 1
+    try:
+        return _run_fetch(settings, dataset, params, source=source)
+    finally:
+        with _active_lock:
+            _active_fetches -= 1
+
+
+def _run_fetch(
     settings: Settings,
     dataset: str,
     params: dict[str, Any],

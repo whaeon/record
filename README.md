@@ -151,6 +151,9 @@ docker compose up -d
 | `TZ` | api / datasource | `Asia/Shanghai` | 容器时区 |
 | `DATASOURCE_SCHEMA` | datasource | `datasource` | 写入 schema |
 | `FREE_FLOAT_CSV_DIR` | datasource | `/app/data/free_float` | 免费流通 CSV 目录 |
+| `DATASOURCE_INTRADAY_ENABLED` | datasource | `true` | 是否启用盘中分钟线采集线程 |
+| `DATASOURCE_INTRADAY_SPOOL_DIR` | datasource | `spool`（compose 为 `/app/spool`） | 原始快照 spool 目录（30 天保留，不进数据库） |
+| `DATASOURCE_INTRADAY_POLL_SECONDS` / `_FAST_SECONDS` / `_BACKOFF_SECONDS` | datasource | `15` / `10` / `30` | 采样间隔：起步 / 连续成功后 / 限流退避 |
 
 ## 数据源服务
 

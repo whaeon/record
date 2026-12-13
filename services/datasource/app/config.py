@@ -59,6 +59,25 @@ class Settings:
     rate_limit_backoff_max_seconds: float = 600.0
     # Optional JSON string: {"dataset": ["sourceA", "sourceB"]} priority override.
     source_priority_override: str = ""
+    # Intraday 1-minute collection (T-91). The loop samples a whole-market
+    # snapshot during the session and aggregates it into minute_bars.
+    intraday_enabled: bool = True
+    intraday_poll_seconds: float = 15.0
+    intraday_fast_seconds: float = 10.0
+    intraday_backoff_seconds: float = 30.0
+    intraday_spool_dir: str = "spool"
+    intraday_spool_retain_days: int = 30
+    # A code/day below this many bars is treated as a gap by the post-close
+    # reconciliation (a full session has ~240).
+    intraday_reconcile_min_bars: int = 200
+    # Reconciliation runs after the closing call auction has settled.
+    intraday_reconcile_after: str = "15:05"
+    intraday_reconcile_batch_size: int = 30
+    # Bound one reconciliation pass so a bad day cannot occupy the service for
+    # hours; leftovers stay visible in the status endpoint.
+    intraday_reconcile_max_batches: int = 20
+    # Test hook: treat "now" as inside the session even on a non-trading day.
+    intraday_force_session: bool = False
 
 
 def load_settings() -> Settings:
@@ -87,4 +106,31 @@ def load_settings() -> Settings:
             0.0, _env_float("DATASOURCE_RATE_LIMIT_BACKOFF_MAX_SECONDS", 600.0)
         ),
         source_priority_override=os.getenv("DATASOURCE_SOURCE_PRIORITY", ""),
+        intraday_enabled=_env_bool("DATASOURCE_INTRADAY_ENABLED", True),
+        intraday_poll_seconds=max(
+            1.0, _env_float("DATASOURCE_INTRADAY_POLL_SECONDS", 15.0)
+        ),
+        intraday_fast_seconds=max(
+            1.0, _env_float("DATASOURCE_INTRADAY_FAST_SECONDS", 10.0)
+        ),
+        intraday_backoff_seconds=max(
+            1.0, _env_float("DATASOURCE_INTRADAY_BACKOFF_SECONDS", 30.0)
+        ),
+        intraday_spool_dir=os.getenv("DATASOURCE_INTRADAY_SPOOL_DIR", "spool"),
+        intraday_spool_retain_days=max(
+            1, _env_int("DATASOURCE_INTRADAY_SPOOL_RETAIN_DAYS", 30)
+        ),
+        intraday_reconcile_min_bars=max(
+            1, _env_int("DATASOURCE_INTRADAY_RECONCILE_MIN_BARS", 200)
+        ),
+        intraday_reconcile_after=os.getenv(
+            "DATASOURCE_INTRADAY_RECONCILE_AFTER", "15:05"
+        ),
+        intraday_reconcile_batch_size=max(
+            1, _env_int("DATASOURCE_INTRADAY_RECONCILE_BATCH_SIZE", 30)
+        ),
+        intraday_reconcile_max_batches=max(
+            0, _env_int("DATASOURCE_INTRADAY_RECONCILE_MAX_BATCHES", 20)
+        ),
+        intraday_force_session=_env_bool("DATASOURCE_INTRADAY_FORCE_SESSION", False),
     )

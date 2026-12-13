@@ -109,9 +109,13 @@ services:
       DATASOURCE_PORT: "8090"
       DATASOURCE_SCHEMA: datasource
       FREE_FLOAT_CSV_DIR: /app/data/free_float
+      DATASOURCE_INTRADAY_SPOOL_DIR: /app/spool
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
       - ./services/datasource/data:/app/data
+      # Raw snapshot spool: derived data with a 30-day retention, kept off the
+      # database (see SPEC「分钟线采集」).
+      - spool:/app/spool
     depends_on:
       db:
         condition: service_healthy
@@ -123,3 +127,5 @@ volumes:
   # volume is kept as `record_pgdata` for rollback and can be dropped once
   # the new cluster has been verified.
   pgdata_ts:
+  # Intraday raw snapshot spool (gzipped JSONL, 30-day retention).
+  spool:
