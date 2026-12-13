@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const retain = 14
+// retain keeps the newest daily dumps. Full dumps now carry the intraday
+// minute_bars hypertable (~270 MB/day), so a long window costs real disk for
+// little value; three days still covers "I broke something today or yesterday".
+const retain = 3
 
 func Dir() string {
 	d := os.Getenv("BACKUP_DIR")

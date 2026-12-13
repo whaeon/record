@@ -9,6 +9,7 @@ export type DatasetMeta = {
 export const DATASET_META: Record<string, DatasetMeta> = {
   securities: { label: "股票名单", purpose: "用于搜股票" },
   daily_bars: { label: "每日行情", purpose: "用于看开高低收" },
+  minute_bars: { label: "分钟行情", purpose: "用于分钟级回看与回测" },
   limit_pool: { label: "涨跌停名单", purpose: "用于看当日涨停跌停" },
   free_float: { label: "自由流通", purpose: "用于算真实换手和盘子大小" },
   suspension: { label: "停复牌", purpose: "用于判断当日是否停牌" },
@@ -37,6 +38,7 @@ const FIELD_LABELS: Record<string, string> = {
   board: "板块",
   list_date: "上市日期",
   is_st: "是否ST",
+  ts: "分钟时间",
   open: "开盘价",
   high: "最高价",
   low: "最低价",

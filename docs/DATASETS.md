@@ -1,15 +1,15 @@
 # DATASETS · 数据字典与上游映射
 
-> 最后更新：2026-12-12
+> 最后更新：2026-12-13
 > 本文件是数据源规范数据集「字段语义、上游来源、转换规则、范围限制、schema_version」的唯一来源；表结构以 `docs/SPEC.md` 为准。
 > 变更留痕规则见 `docs/WORKFLOW.md`「数据字典与映射变更约定」。变更记录只增不改。
 > 上游具体字段以各适配任务的实测响应为准：T-46 akshare 证券/日线（已完成，见 `docs/archive/datasets/`），T-47 涨停池（已完成），T-48 自由流通（T-69 改为股本变更点），T-62 停复牌。
 
 ## 约定
 
-- 数据集名：`securities` / `daily_bars` / `limit_pool` / `free_float` / `suspension`。
+- 数据集名：`securities` / `daily_bars` / `minute_bars` / `limit_pool` / `free_float` / `suspension`。
 - 每个数据集 `schema_version` 独立编号，从 1 起整数递增。
-- 时间一律 ISO8601 TEXT：日期 `YYYY-MM-DD`，时间戳带时区。
+- 时间一律 ISO8601 TEXT：日期 `YYYY-MM-DD`，时间戳带时区。唯一例外是 `minute_bars.ts`：`TIMESTAMPTZ`（分钟开始时间，`Asia/Shanghai`），用于 TimescaleDB 分块与压缩；见 SPEC「SQL 方言」。
 - 金额单位：元；比率单位：百分数（如涨跌幅 5.23 表示 5.23%）。
 - 上游源名不得进入表结构；上游字段只在「上游来源」列出现。
 - 变更类型枚举：新增字段 / 字段改名 / 语义变更 / 类型或单位变更 / 上游字段变更 / 范围限制变更 / 废弃字段 / 文档澄清。
@@ -93,6 +93,37 @@
 | 2026-12-10 | 3 | 上游字段变更 | 全部 | 新增当日全市场快照源 `stock_zh_a_spot_em`（一次请求覆盖全市场，字段语义不变）；历史/补齐仍走新浪（主）/东财（备） | akshare 实测（`stock_zh_a_spot_em` 返回 今开/最高/最低/最新价/昨收/涨跌幅/成交量/成交额/换手率） | T-58 |
 | 2026-12-02 | 2 | 上游字段变更 | 全部 | 上游来源由「待定稿」→ 新浪日线（主）/ 东财（备）；pre_close/pct_chg 派生规则明确；volume/turnover 单位换算明确 | akshare 实测（`docs/archive/datasets/daily_bars-2026-12-02.json`） | T-46 |
 | 2026-12-02 | 1 | 初始定义 | 全部 | —— | 依据 T-44 定稿 | T-44 |
+
+---
+
+## minute_bars · 全市场 1 分钟 K 线（T-90）
+
+**用途**：分钟级回看与回测；后续 5/15/30/60 分钟周期由 1 分钟聚合派生。日线仍以上游日线为权威，不用分钟反推。
+**更新频率**：当前只做一次性历史抢救（上游分钟 K 线仅保留数个交易日）。盘中全市场快照轮询与聚合由 T-91 接入。
+**范围限制**：腾讯 `ifzq.gtimg.cn/appstock/app/kline/mkline?param=sh600000,m1,,800` 实测每股返回最近约 800 个分钟点（约 3 个交易日），有真实 OHLCV 但**没有逐分钟成交额**；不覆盖北交所。东财 `stock_zh_a_hist_min_em(period="1")` 实测只返回最近约 5 个交易日（每股约 1200 点），有成交额但分钟 `开盘` 恒为 0。两源都只覆盖数日，窗口外日期无数据 → `out_of_range`，不伪造。东财 push2 限流严重，因此腾讯优先、东财兜底。本服务要求调用方显式提供 `codes` 批次，禁止无代码的全市场单次请求；一次 `fetch` 覆盖一个日期区间 × 一批代码，已入库的 `(code, ts)` 幂等覆盖。
+**存储**：TimescaleDB hypertable，按 `ts` 每天分块，按 `code` 分段压缩；行内不存 `fetched_at`（采集时间记在 `fetch_runs` 与原始快照 spool）。
+**抢救入口**：数据源容器内运行 `python -m app.rescue_minute --days 3 --batch-size 30 --interval 0.2`。脚本按 `daily_bars` 当日实际交易代码找缺口（`minute_bars` 该日不足 200 根视为缺口），腾讯按批补 SH/SZ，可重跑、已齐代码自动跳过；北交所默认跳过，`--bse` 才走东财兜底；`--codes` 可只补指定代码，`--min-bars 1000` 可强制重写已有代码。窗口外更早的交易日（本次为 2026-12-03/04/07/08）上游已无数据，永久缺席，健康页如实显示缺失，不做补造；12-08 上游也只剩 13:44 之后的部分，按整日口径不采用。
+**复权**：只存不复权原始价；复权因子独立维护，回测时按需复权。
+
+| 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
+|---|---|---|---|---|---|
+| date | TEXT | 交易日 | —— | 东财 `时间` 前 10 位 / 腾讯 `time` 前 8 位 | 归一 YYYY-MM-DD；与 `ts` 的上海日期一致 |
+| ts | TIMESTAMPTZ | 分钟开始时间 | —— | 东财 `时间`（`YYYY-MM-DD HH:MM:SS`）/ 腾讯 `YYYYMMDDHHMM` | 原样保留分钟边界，标记 `Asia/Shanghai`；不向前/向后平移 |
+| code | TEXT | 证券代码 | —— | 请求参数 `codes` | 6 位去前缀 |
+| open | DOUBLE | 该分钟开盘价 | 元 | 腾讯 `open`（第 2 列）；东财 `开盘` | 腾讯原样；东财无真实分钟开盘，缺失/为 0 时取前一分钟 `收盘`，首分钟取当分钟 `收盘` |
+| high | DOUBLE | 该分钟最高价 | 元 | 东财 `最高` / 腾讯 `high`（第 4 列） | 原样；缺失/为 0 时退化为 `close` |
+| low | DOUBLE | 该分钟最低价 | 元 | 东财 `最低` / 腾讯 `low`（第 5 列） | 原样；缺失/为 0 时退化为 `close` |
+| close | DOUBLE | 该分钟收盘价 | 元 | 东财 `收盘` / 腾讯 `close`（第 3 列） | 原样；非正数行丢弃 |
+| volume | DOUBLE | 该分钟成交量 | 股 | 东财 `成交量`（手）/ 腾讯 mkline `volume`（沪深/创业板手，科创板股） | 东财、腾讯沪深/创业板 ×100 转为股；腾讯科创板（68xxxx）本身为股，原样 |
+| amount | DOUBLE，可空 | 该分钟成交额 | 元 | 东财 `成交额`；腾讯 mkline 无此列 | 东财原样；腾讯源为 NULL，不估算、不插值 |
+| schema_version | INTEGER | 字典版本 | —— | 派生 | 当前版本 |
+
+**变更记录**
+
+| 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
+|---|---|---|---|---|---|---|
+| 2026-12-13 | 1 | 初始定义 | 全部 | 新增数据集：`date/ts/code/open/high/low/close/volume/amount/schema_version`；PK `(code, ts)`；`ts` 为 TIMESTAMPTZ 显式例外；行内无 `fetched_at`；`amount` 可空（腾讯分钟线无成交额） | 东财实测 `stock_zh_a_hist_min_em(symbol='000001', period='1', adjust='')` 约 1205 点、覆盖 2026-12-07~2026-12-11，列 `时间/开盘/收盘/最高/最低/成交量/成交额/均价`；腾讯实测 `ifzq.gtimg.cn/appstock/app/kline/mkline?param=sz000001,m1,,800` 返回 800 点（2026-12-08 13:44~2026-12-11 15:00），列 `time/open/close/high/low/volume/{}/turnover`，无 amount；样本 `docs/archive/datasets/minute_bars-2026-12-11.json` | T-90 |
+| 2026-12-13 | 1 | 文档澄清 | volume | 明确腾讯 `volume` 单位随板块不同：科创部（68xxxx）已是股，沪深/创业板为手；规范化时沪深/创业板 ×100、科创部原样 | 腾讯 mkline 实测 2026-12-11：`688981` 原始合计 64,200,428 = 日线成交量（股）；`600000` 原始合计 666,009 ×100 = 日线成交量；与日线 `volume` 对照确定 | T-90 |
 
 ---
 

@@ -536,11 +536,15 @@ def _upsert(settings: Settings, spec: WriteSpec, rows: list[dict[str, Any]]) -> 
         if not rows:
             return 0
     fetched_at = _now_iso()
-    columns = list(spec.columns) + ["fetched_at"]
+    columns = list(spec.columns)
+    if spec.has_fetched_at:
+        columns.append("fetched_at")
     col_sql = sql.SQL(", ").join(sql.Identifier(c) for c in columns)
     placeholders = sql.SQL(", ").join(sql.Placeholder() for _ in columns)
     conflict = sql.SQL(", ").join(sql.Identifier(k) for k in spec.conflict_keys)
-    update_cols = [c for c in spec.columns if c not in spec.conflict_keys] + ["fetched_at"]
+    update_cols = [c for c in spec.columns if c not in spec.conflict_keys]
+    if spec.has_fetched_at:
+        update_cols.append("fetched_at")
     set_sql = sql.SQL(", ").join(
         sql.SQL("{}=EXCLUDED.{}").format(sql.Identifier(c), sql.Identifier(c))
         for c in update_cols
@@ -557,7 +561,8 @@ def _upsert(settings: Settings, spec: WriteSpec, rows: list[dict[str, Any]]) -> 
     )
 
     values = [
-        tuple(row.get(c) for c in spec.columns) + (fetched_at,)
+        tuple(row.get(c) for c in spec.columns)
+        + ((fetched_at,) if spec.has_fetched_at else ())
         for row in rows
     ]
     with connect(settings) as conn:

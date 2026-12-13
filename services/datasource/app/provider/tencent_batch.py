@@ -93,9 +93,12 @@ def _parse_line(line: str) -> tuple[str, list[str]] | None:
     return symbol, body.split("~")
 
 
-def _volume_to_shares(code: str, raw: float) -> float:
+def volume_to_shares(code: str, raw: float) -> float:
     """Tencent reports volume in lots (手) for SH/SZ/GEM but already in shares
-    for STAR (科创板, 68xxxx). Normalize everything to shares."""
+    for STAR (科创板, 68xxxx). Normalize everything to shares.
+
+    Shared with the minute adapter: ``ifzq.gtimg.cn`` mkline has the same
+    per-board unit quirk, so the rule lives here once."""
     if code.startswith("68"):
         return raw
     return raw * 100
@@ -144,7 +147,7 @@ def _row_from_fields(code: str, fields: list[str], date: str) -> dict[str, Any] 
         "close": close,
         "pre_close": pre_close,
         "pct_chg": pct,
-        "volume": _volume_to_shares(code, volume_lots),
+        "volume": volume_to_shares(code, volume_lots),
         "amount": amount,
         "turnover": turnover,
         "schema_version": DAILY_BARS_SCHEMA_VERSION,

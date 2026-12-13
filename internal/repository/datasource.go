@@ -562,6 +562,14 @@ func (r *DatasourceRepository) DatasetVersion(ctx context.Context, dataset, date
 		).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
 		return dv, err
 	}
+	if dataset == "minute_bars" {
+		// High-volume intraday rows deliberately omit per-row fetched_at.
+		err = r.db.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(schema_version),0), COUNT(*)
+			 FROM datasource.minute_bars WHERE date = $1`, date,
+		).Scan(&dv.SchemaVersion, &dv.Rows)
+		return dv, err
+	}
 	table, hasDate := datasetTable(dataset)
 	var query string
 	switch {

@@ -60,6 +60,24 @@ READ_SPECS: dict[str, ReadSpec] = {
         has_code=True,
         sort=("date", "code"),
     ),
+    "minute_bars": ReadSpec(
+        table="minute_bars",
+        columns=(
+            "date",
+            "ts",
+            "code",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "amount",
+            "schema_version",
+        ),
+        date_col="date",
+        has_code=True,
+        sort=("date", "code", "ts"),
+    ),
     "limit_pool": ReadSpec(
         table="limit_pool",
         columns=(
@@ -135,6 +153,9 @@ class WriteSpec:
     # rows so "no upstream change" is a successful 0-row run instead of
     # rewriting identical history every day.
     change_only: bool = False
+    # High-volume datasets (minute_bars) omit the per-row fetched_at to keep the
+    # row narrow; collection time lives in fetch_runs/spool instead.
+    has_fetched_at: bool = True
 
 
 # Columns must match schema.sql column order minus fetched_at (set at write time).
@@ -168,6 +189,23 @@ WRITE_SPECS: dict[str, WriteSpec] = {
             "schema_version",
         ),
         conflict_keys=("date", "code"),
+    ),
+    "minute_bars": WriteSpec(
+        table="minute_bars",
+        columns=(
+            "date",
+            "ts",
+            "code",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "amount",
+            "schema_version",
+        ),
+        conflict_keys=("code", "ts"),
+        has_fetched_at=False,
     ),
     "limit_pool": WriteSpec(
         table="limit_pool",

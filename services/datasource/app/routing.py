@@ -35,6 +35,9 @@ from .provider.registry import ProviderRegistry
 # and ``DATASOURCE_SOURCE_PRIORITY`` still overrides these defaults.
 DEFAULT_PRIORITY: dict[str, list[str]] = {
     "daily_bars": ["tencent_batch", "sina_batch", "akshare"],
+    # Tencent mkline is not push2-limited and carries true OHLCV; Eastmoney is
+    # the fallback (and the only source with per-minute amount).
+    "minute_bars": ["tencent_minute", "akshare"],
 }
 
 

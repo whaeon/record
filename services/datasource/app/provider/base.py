@@ -13,6 +13,7 @@ from typing import Any, Protocol, runtime_checkable
 DATASETS: tuple[str, ...] = (
     "securities",
     "daily_bars",
+    "minute_bars",
     "limit_pool",
     "free_float",
     "suspension",

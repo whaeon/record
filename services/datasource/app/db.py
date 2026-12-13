@@ -22,6 +22,10 @@ def _safe_schema(name: str) -> str:
 @contextmanager
 def connect(settings: Settings) -> Iterator[psycopg.Connection]:
     with psycopg.connect(settings.database_url, autocommit=True) as conn:
+        # Intraday timestamps are Shanghai wall-clock. Pin the session zone so
+        # TIMESTAMPTZ values round-trip as +08:00 instead of UTC and date_trunc
+        # / display stay consistent regardless of the server default.
+        conn.execute("SET TIME ZONE 'Asia/Shanghai'")
         yield conn
 
 

@@ -1,6 +1,10 @@
 -- datasource schema DDL. __SCHEMA__ is replaced by a validated schema name.
 -- All statements are idempotent; safe to run on every startup.
 
+-- TimescaleDB powers the intraday dataset (minute_bars). It is a PostgreSQL
+-- extension, so the rest of the schema stays plain PostgreSQL.
+CREATE EXTENSION IF NOT EXISTS timescaledb;
+
 CREATE TABLE IF NOT EXISTS __SCHEMA__.securities (
 	code TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
@@ -29,6 +33,37 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.daily_bars (
 	PRIMARY KEY (date, code)
 );
 CREATE INDEX IF NOT EXISTS idx_daily_bars_code_date ON __SCHEMA__.daily_bars (code, date);
+
+-- T-90: 全市场 1 分钟 K 线。TimescaleDB hypertable：按 ts 每天分块，历史块可压缩，
+-- 时间区间扫描成本可预期。ts 是分钟时间点（Asia/Shanghai，存 timestamptz）；
+-- 行内不存 fetched_at，采集时间记在 fetch_runs 与本地 spool，避免每行重复元数据。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.minute_bars (
+	date TEXT NOT NULL,
+	ts TIMESTAMPTZ NOT NULL,
+	code TEXT NOT NULL,
+	open DOUBLE PRECISION NOT NULL,
+	high DOUBLE PRECISION NOT NULL,
+	low DOUBLE PRECISION NOT NULL,
+	close DOUBLE PRECISION NOT NULL,
+	volume DOUBLE PRECISION NOT NULL,
+	amount DOUBLE PRECISION,
+	schema_version INTEGER NOT NULL,
+	PRIMARY KEY (code, ts)
+);
+CREATE INDEX IF NOT EXISTS idx_minute_bars_date ON __SCHEMA__.minute_bars (date);
+CREATE INDEX IF NOT EXISTS idx_minute_bars_code_date ON __SCHEMA__.minute_bars (code, date);
+-- Tencent's minute history has OHLCV but no per-minute amount; allow NULL so a
+-- rescue source can stay honest instead of estimating. Idempotent for tables
+-- created before this rule.
+ALTER TABLE __SCHEMA__.minute_bars ALTER COLUMN amount DROP NOT NULL;
+SELECT create_hypertable('__SCHEMA__.minute_bars', 'ts',
+	chunk_time_interval => INTERVAL '1 day', if_not_exists => TRUE, migrate_data => TRUE);
+ALTER TABLE __SCHEMA__.minute_bars SET (
+	timescaledb.compress,
+	timescaledb.compress_segmentby = 'code',
+	timescaledb.compress_orderby = 'ts DESC'
+);
+SELECT add_compression_policy('__SCHEMA__.minute_bars', INTERVAL '7 days', if_not_exists => TRUE);
 
 CREATE TABLE IF NOT EXISTS __SCHEMA__.limit_pool (
 	date TEXT NOT NULL,

@@ -20,7 +20,9 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import date as _date
+from datetime import datetime, timedelta
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 from .base import (
     FetchResult,
@@ -34,9 +36,12 @@ SECURITIES_SCHEMA_VERSION = 3
 # Shared by every daily_bars source (akshare snapshot/history, tencent_batch,
 # sina_batch) so mixed-source days never write inconsistent versions.
 DAILY_BARS_SCHEMA_VERSION = 4
+MINUTE_BARS_SCHEMA_VERSION = 1
 LIMIT_POOL_SCHEMA_VERSION = 4
 SUSPENSION_SCHEMA_VERSION = 2
 CALL_TIMEOUT = 30.0
+# Canonical intraday timestamps are Shanghai local time.
+MARKET_TZ = ZoneInfo("Asia/Shanghai")
 
 # When most of the market is missing for the current day, one whole-market
 # snapshot request beats hundreds of per-code calls. Below this many missing
@@ -170,6 +175,22 @@ def _to_int(value: Any) -> int | None:
     return int(f)
 
 
+def _parse_minute_ts(raw: str) -> datetime:
+    """Parse an upstream minute label into a Shanghai-aware timestamp.
+
+    The intraday series labels each point at its minute boundary; we keep the
+    label as the canonical minute timestamp (no shifting).
+    """
+    text = str(raw).strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=MARKET_TZ)
+        except ValueError:
+            continue
+    # Last resort: pandas Timestamp string with fractional seconds.
+    return datetime.fromisoformat(text).replace(tzinfo=MARKET_TZ)
+
+
 class AkshareProvider:
     name = "akshare"
 
@@ -218,6 +239,16 @@ class AkshareProvider:
                 ParamSpec("start", required=False, description="区间起始日 YYYY-MM-DD"),
                 ParamSpec("end", required=False, description="区间结束日 YYYY-MM-DD"),
                 ParamSpec("codes", required=False, description="限定代码列表；缺省为全市场"),
+            ],
+            "minute_bars": [
+                ParamSpec("date", required=False, description="单个交易日 YYYY-MM-DD"),
+                ParamSpec("start", required=False, description="区间起始日 YYYY-MM-DD"),
+                ParamSpec("end", required=False, description="区间结束日 YYYY-MM-DD"),
+                ParamSpec(
+                    "codes",
+                    required=True,
+                    description="必填代码批次；不支持无 codes 的全市场逐股请求",
+                ),
             ],
             "limit_pool": [
                 ParamSpec("date", required=True, description="交易日 YYYY-MM-DD（上游仅覆盖近期）"),
@@ -870,12 +901,155 @@ class AkshareProvider:
         y, m, d = (int(p) for p in date.split("-"))
         return (_date(y, m, d) + timedelta(days=days)).isoformat()
 
+    # ---- minute_bars -----------------------------------------------------
+    def _fetch_minute_bars(self, params: dict[str, Any]) -> FetchResult:
+        """1-minute bars for an explicit code batch.
+
+        The upstream 1-minute series only retains a few trading days, so this is
+        the rescue path: it walks a caller-provided code batch (never the whole
+        market in one request) and is throttled like the daily history loop.
+        Each response carries one point per minute with the minute's close,
+        high/low, volume (lots) and amount (yuan); the canonical ``open`` is
+        derived from the previous point's close because the upstream intraday
+        series does not expose a per-minute open.
+        """
+        import akshare as ak
+
+        start = params.get("start") or params.get("date")
+        end = params.get("end") or params.get("date")
+        raw_codes = params.get("codes")
+        if not start or not end:
+            raise ProviderError(
+                "invalid_params",
+                "minute_bars requires date or start/end",
+                dataset="minute_bars",
+                source=self.name,
+            )
+        if not raw_codes:
+            raise ProviderError(
+                "invalid_params",
+                "minute_bars requires an explicit codes batch",
+                dataset="minute_bars",
+                source=self.name,
+            )
+        start = self._norm_date(start)
+        end = self._norm_date(end)
+        if not start or not end:
+            raise ProviderError(
+                "invalid_params", "invalid date format", dataset="minute_bars"
+            )
+        codes = [normalize_code(c) for c in raw_codes if normalize_code(c)]
+
+        rows: list[dict[str, Any]] = []
+        raw_parts: list[str] = []
+        errors: list[str] = []
+        for code in codes:
+            self._throttle()
+            try:
+                df = _run_with_timeout(
+                    lambda c=code: ak.stock_zh_a_hist_min_em(
+                        symbol=c,
+                        start_date=f"{start} 09:30:00",
+                        end_date=f"{end} 15:00:00",
+                        period="1",
+                        adjust="",
+                    ),
+                    timeout=CALL_TIMEOUT,
+                )
+            except Exception as exc:  # noqa: BLE001
+                err = _classify_exception(exc)
+                if err.code == "rate_limited":
+                    raise ProviderError(
+                        "rate_limited",
+                        err.message,
+                        dataset="minute_bars",
+                        source=self.name,
+                        raw="\n".join(raw_parts),
+                        partial_rows=rows,
+                    )
+                errors.append(f"{code}: {err.code} {err.message}")
+                continue
+            code_rows = self._rows_from_minute_df(code, df, start, end)
+            if code_rows:
+                rows.extend(code_rows)
+                if len(raw_parts) < 20:
+                    raw_parts.append(f"{code}: {len(code_rows)} pts")
+
+        if not rows:
+            raise OutOfRange(
+                "minute_bars",
+                source=self.name,
+                detail=(
+                    f"no minute bars for {start}..{end}; upstream 1-minute window "
+                    "is short or the batch is outside it"
+                ),
+            )
+        return FetchResult(
+            dataset="minute_bars",
+            source=self.name,
+            rows=rows,
+            raw="\n".join(raw_parts),
+            schema_version=MINUTE_BARS_SCHEMA_VERSION,
+            meta={
+                "path": "per_code",
+                "codes_requested": len(codes),
+                "partial_errors": errors[:50],
+            },
+        )
+
+    def _rows_from_minute_df(
+        self, code: str, df: Any, start: str, end: str
+    ) -> list[dict[str, Any]]:
+        if df is None or getattr(df, "empty", True):
+            return []
+        out: list[dict[str, Any]] = []
+        prev_close: float | None = None
+        for _, r in df.iterrows():
+            raw_ts = str(r.get("时间"))
+            if len(raw_ts) < 16:
+                continue
+            date = raw_ts[:10]
+            if date < start or date > end:
+                continue
+            close = _to_float(r.get("收盘"))
+            if close is None or close <= 0:
+                continue
+            open_ = _to_float(r.get("开盘"))
+            if open_ is None or open_ <= 0:
+                open_ = prev_close if prev_close is not None else close
+            high = _to_float(r.get("最高"))
+            low = _to_float(r.get("最低"))
+            volume_lots = _to_float(r.get("成交量")) or 0.0
+            amount = _to_float(r.get("成交额")) or 0.0
+            if high is None or high <= 0:
+                high = close
+            if low is None or low <= 0:
+                low = close
+            out.append(
+                {
+                    "date": date,
+                    "ts": _parse_minute_ts(raw_ts),
+                    "code": code,
+                    "open": open_,
+                    "high": high,
+                    "low": low,
+                    "close": close,
+                    "volume": volume_lots * 100,  # 手 -> 股
+                    "amount": amount,
+                    "schema_version": MINUTE_BARS_SCHEMA_VERSION,
+                }
+            )
+            prev_close = close
+        return out
+
     # ---- dispatch ---------------------------------------------------------
     def fetch(self, dataset: str, params: dict[str, Any]) -> FetchResult:
         if dataset == "securities":
             return self._fetch_securities()
         if dataset == "daily_bars":
             return self._fetch_daily_bars(params)
+        if dataset == "minute_bars":
+            return self._fetch_minute_bars(params)
         if dataset == "limit_pool":
             return self._fetch_limit_pool(params)
         if dataset == "suspension":

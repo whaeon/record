@@ -72,6 +72,18 @@ DATASET_CONTRACTS: dict[str, DatasetContract] = {
         supports_range=True,
         backfillable=True,
     ),
+    "minute_bars": DatasetContract(
+        name="minute_bars",
+        purpose="全市场 1 分钟 K 线",
+        # Collected by the datasource service's intraday loop, not the
+        # post-close scheduler; coverage is still tracked in dataset_days.
+        default_scheduled=False,
+        min_rows=500,
+        coverage_of="securities",
+        coverage_ratio=0.9,
+        supports_range=True,
+        backfillable=True,
+    ),
     "limit_pool": DatasetContract(
         name="limit_pool",
         purpose="涨停 / 炸板 / 跌停名单",

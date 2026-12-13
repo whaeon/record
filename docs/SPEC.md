@@ -20,13 +20,16 @@
 
 ### 活跃
 - 后端：Go 1.25 + Gin
-- 数据库：PostgreSQL 16；驱动 `github.com/jackc/pgx/v5/stdlib`（database/sql，禁止 ORM）
+- 数据库：PostgreSQL 16 + TimescaleDB 扩展（`timescale/timescaledb-ha:pg16`，启动以 `shared_preload_libraries=timescaledb` 预载）；驱动 `github.com/jackc/pgx/v5/stdlib`（database/sql，禁止 ORM）
 - 连接：环境变量 `DATABASE_URL`；缺省 `postgres://record:record@127.0.0.1:5432/record?sslmode=disable`
 - 默认用户 id：环境变量 `DEFAULT_USER_ID`；缺省 `1`。仅用于首次创建 `public.users` 行与 `user_<id>` schema
 - 初始账号：`INITIAL_USERNAME`（缺省 `admin`）、`INITIAL_PASSWORD`（必填）。仅当该用户 `password_hash` 仍为空时写入，已有密码则忽略环境变量
 - 会话：Cookie 名 `sid`，HttpOnly、SameSite=Lax、Path=/；签名密钥 `SESSION_SECRET`（缺省每次启动随机，重启后需重新登录）
 - 密码哈希：bcrypt（`golang.org/x/crypto/bcrypt`）
-- 备份：启动时与每小时检查；当日尚无文件则 `pg_dump` 到 `BACKUP_DIR`（缺省 `backups/`），文件名 `record-YYYY-MM-DD.sql`，保留最近 14 份；失败只记日志，不阻塞启动。`pg_dump` 主版本须与服务器一致（Compose api 镜像安装 `postgresql-client-16`）
+- 备份：启动时与每小时检查；当日尚无文件则 `pg_dump` 到 `BACKUP_DIR`（缺省 `backups/`），文件名 `record-YYYY-MM-DD.sql`，保留最近 3 份；失败只记日志，不阻塞启动。`pg_dump` 主版本须与服务器一致（Compose api 镜像安装 `postgresql-client-16`）
+- TimescaleDB 恢复（T-90 已演练）：备份为整库 `pg_dump`（含 `CREATE EXTENSION timescaledb` 与 `_timescaledb_catalog`）。恢复到新库顺序：① `CREATE EXTENSION IF NOT EXISTS timescaledb`；② `SELECT timescaledb_pre_restore()`；③ 导入备份（`psql -f` 或 `pg_restore`）；④ `SELECT timescaledb_post_restore()`。完成后核对 `timescaledb_information.hypertables` 含 `minute_bars`、压缩策略仍在、各表行数一致
+- 镜像与排序规则：必须用 glibc 构建的 `timescale/timescaledb-ha:pg16`；Alpine 版（`timescale/timescaledb:latest-pg16`）无法报告 collation 版本，会导致 `CREATE DATABASE`（从 `template1`）与 `ALTER DATABASE ... REFRESH COLLATION VERSION` 失败。集群统一 `LANG/LC_ALL=C.UTF-8`：`C.UTF-8` 在 glibc 各版本间排序稳定，基础镜像升级不会让文本索引失效；HA 镜像 `PGDATA=/home/postgres/pgdata/data`，卷挂在 `/home/postgres/pgdata`
+- 备份体积：`minute_bars` 入库后整库 `pg_dump` 显著变大（约 270 MB/日，随分钟行数线性增长），因此只保留最近 3 份；更长期的历史保障靠归档（T-94）而非备份文件堆积
 - 编排：Docker Compose（db healthcheck `pg_isready`；api `depends_on: condition: service_healthy`；api 连库 5 次退避重试后退出，不得 panic）
 - 前端：React 19 + TypeScript + Vite
 - 样式：Tailwind CSS（dark mode 使用 class 策略）
@@ -41,7 +44,7 @@
 - 运行环境：CPython 3.14（经 `uv` 管理，版本锁定在 `services/datasource/.python-version`）
 - 框架：FastAPI + uvicorn（`services/datasource`）
 - 数据访问：psycopg 3（参数化 SQL，禁止 ORM）
-- 行情数据源：akshare
+- 行情数据源：akshare（证券名单、日线历史、涨停池、停复牌、东财分钟）+ 腾讯/新浪 HTTP 适配（当日批量日线、腾讯分钟 mkline）
 - 依赖锁定：`services/datasource/requirements.txt`（实时版本：fastapi 0.165.0 / uvicorn 0.55.0 / pydantic 2.14.4 / psycopg 3.3.9 / akshare 1.20.73）
 - 端口：环境变量 `DATASOURCE_PORT`；缺省 `8090`
 - schema：环境变量 `DATASOURCE_SCHEMA`；缺省 `datasource`
@@ -74,11 +77,14 @@ src/pages, src/components, src/api
 - 日期体系走内置 A 股交易日历（周末 + 法定节假日对应休市），录入默认日期仍为当天自然日。
 - 导航栏右侧为工具区，未来扩展通知铃铛与任务状态，业务菜单不占右侧。
 - 策略的「人类可读说明」与「可执行策略参数」在概念上分离：说明存 current_detail，结构化参数存 strategies.params（JSON），互不混入。
+- 分钟级与实时行情：1 分钟 bar 永久保留；5/15/30/60 分钟由 1 分钟聚合派生，不单独向上游抓取；日线仍以上游日线为权威，不用分钟反推。实时数据是约 3 秒快照（非逐笔），原始快照短期落本地 spool 供离线重算，长期只保留聚合后的分钟线。
+- 日线热/冷分层：近期日线保留在 PostgreSQL 热存，更早分区导出 Parquet 冷归档并可随时取回（T-94）。
 
 ## SQL 方言（PostgreSQL）
 - 主键：`INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY`
 - 占位符：`$1` / `$2` / …
 - 时间与日期字段仍为 TEXT，语义不变（ISO8601 / YYYY-MM-DD）
+- 显式例外：`datasource.minute_bars.ts` 用 `TIMESTAMPTZ`（分钟开始时间，`Asia/Shanghai`）。这是 TimescaleDB 按时间分块/压缩的硬要求，也避免字符串时间参与分区裁剪；该表 `date TEXT` 仍作交易日台账键
 - 外键、UNIQUE、索引定义与字段语义见各表
 
 ## 多用户架构［已确认］
@@ -281,7 +287,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 详见 QUEUE.md 想法池。
 
 ### datasource schema（数据源服务，全局共享，非用户 schema）［已实现］
-独立于 `user_<id>`，由数据源服务独占写入，主应用只读。规范数据集按「数据集」命名，上游源差异不下沉到表结构。建表 SQL 在 `services/datasource/app/schema.sql`，幂等执行；字段语义与上游映射见 `docs/DATASETS.md`。规范数据集表带 `schema_version`（INTEGER）与 `fetched_at`（ISO8601 TEXT）；`fetch_runs` 与 `dataset_days` 是服务内部运行/覆盖台账，不参与数据集契约。
+独立于 `user_<id>`，由数据源服务独占写入，主应用只读。规范数据集按「数据集」命名，上游源差异不下沉到表结构。建表 SQL 在 `services/datasource/app/schema.sql`，幂等执行；字段语义与上游映射见 `docs/DATASETS.md`。规范数据集表带 `schema_version`（INTEGER）与 `fetched_at`（ISO8601 TEXT）；唯一例外是 `minute_bars`：高基数分钟行不存逐行 `fetched_at`（采集时间记在 `fetch_runs` 与原始快照 spool），避免每年数亿行重复元数据。`fetch_runs` 与 `dataset_days` 是服务内部运行/覆盖台账，不参与数据集契约。
+
+数据库使用 TimescaleDB（`timescale/timescaledb-ha:pg16`，glibc 构建，集群排序规则 `C.UTF-8`）；`minute_bars` 是 hypertable。扩展由服务启动时 `CREATE EXTENSION IF NOT EXISTS timescaledb` 安装；服务器须以 `shared_preload_libraries=timescaledb` 启动（见 `docker-compose.yml`）。备份/恢复（`pg_dump`/`pg_restore`）到新库时须先创建扩展。镜像与排序规则理由见「技术栈登记」。
 
 #### securities（证券基础）
 - code TEXT PRIMARY KEY　—— 证券代码（6 位）
@@ -309,6 +317,22 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - schema_version INTEGER NOT NULL
 - fetched_at TEXT NOT NULL
 - PRIMARY KEY (date, code)；索引：idx_daily_bars_code_date (code, date)
+
+#### minute_bars（全市场 1 分钟 K 线，T-90）
+- date TEXT NOT NULL　—— 交易日（YYYY-MM-DD，台账键；与 `ts` 的 `Asia/Shanghai` 日期一致）
+- ts TIMESTAMPTZ NOT NULL　—— 分钟开始时间（`Asia/Shanghai`）；SPEC 时间字段 TEXT 的显式例外
+- code TEXT NOT NULL
+- open / high / low / close DOUBLE PRECISION NOT NULL　—— 不复权原始价
+- volume DOUBLE PRECISION NOT NULL　—— 成交量（股）
+- amount DOUBLE PRECISION　—— 成交额（元），可空：腾讯分钟 K 线无逐分钟成交额；东财源有值。缺失不估算、不插值
+- schema_version INTEGER NOT NULL
+- PRIMARY KEY (code, ts)；索引：idx_minute_bars_date (date)、idx_minute_bars_code_date (code, date)
+- TimescaleDB hypertable：按 `ts` 分块，chunk 1 天；按 `code` 分段、`ts DESC` 排序开启压缩，压缩策略为 7 天前的块
+- 不存复权价：分钟线只保留上游原始价；复权因子独立维护，回测时按需复权
+- 采集形态：盘中由数据源服务后台循环拉全市场快照聚合成 1 分钟 bar（T-91）；上游分钟 K 线只用于抢救其保留窗口内的历史（T-90）。缺失分钟如实留空，不插值、不伪造
+- 幂等：按 `(code, ts)` upsert；重复采集/聚合不产生重复行
+- 抢救入口：`python -m app.rescue_minute --days 3 --batch-size 30 --interval 0.2`（容器内运行；按 `daily_bars` 当日实际交易代码找缺口，可重跑，已齐代码自动跳过；北交所默认跳过，`--bse` 走东财兜底）
+- 读取：`GET /datasets/minute_bars` 固定排序 `date, code, ts`；`date` / `start` / `end` / `code` / `codes` 过滤；`limit` 上限沿用 5000
 
 #### limit_pool（涨停 / 炸板 / 跌停池）
 - date TEXT NOT NULL
@@ -388,7 +412,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 ### Provider 端口与能力矩阵［已实现］
 数据源适配统一走 Provider 端口（`services/datasource/app/provider`）。新增/替换源只加一个 adapter 并在注册表注册，不改服务编排与对外契约。
 
-- 规范数据集常量：`securities` / `daily_bars` / `limit_pool` / `free_float` / `suspension`。
+- 规范数据集常量：`securities` / `daily_bars` / `minute_bars` / `limit_pool` / `free_float` / `suspension`。
 - 端口协议 `Provider`：
   - `name: str`　—— 内部源标识（如 `akshare`），用于路由与运行记录；不得出现在对外数据集 API。
   - `capabilities() -> dict[dataset, list[ParamSpec]]`　—— 该源实际支持的数据集及各数据集接受的参数；未列出的数据集视为不支持。
@@ -403,11 +427,12 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 各源对规范数据集的支持情况（随适配任务落地更新）：
 
-| 源 | securities | daily_bars | limit_pool | free_float | suspension | 备注 |
-|---|---|---|---|---|---|---|
-| akshare | 已实现 | 已实现 | 已实现 | — | 已实现 | securities 走交易所列表接口；daily_bars 新浪主/东财备；limit_pool 东财涨停池/炸板池/跌停池；suspension 东财停复牌；自由流通市值不由 akshare 提供 |
-| eastmoney_ff（HTTP） | — | — | — | 已实现 | — | 东财 F10 自由流通股本变更点；按变更生效日存储，不拉收盘价 |
-| csv_free_float（兜底） | — | — | — | 已实现 | — | 目录 CSV（`effective_date,code,free_float_shares`）变更点导入；只产股本，不产市值 |
+| 源 | securities | daily_bars | minute_bars | limit_pool | free_float | suspension | 备注 |
+|---|---|---|---|---|---|---|---|
+| akshare | 已实现 | 已实现 | 已实现（东财 1 分钟，仅抢救窗口内历史） | 已实现 | — | 已实现 | securities 走交易所列表接口；daily_bars 新浪主/东财备；minute_bars 东财 1 分钟历史（上游仅保留数日）；limit_pool 东财涨停池/炸板池/跌停池；suspension 东财停复牌；自由流通市值不由 akshare 提供 |
+| tencent_minute（腾讯） | — | — | 已实现（主源，仅抢救窗口内历史） | — | — | — | `ifzq.gtimg.cn` mkline m1，最近约 800 点（约 3 个交易日），真实 OHLCV、无逐分钟成交额、不覆盖北交所；不受东财 push2 限流影响 |
+| eastmoney_ff（HTTP） | — | — | — | — | 已实现 | — | 东财 F10 自由流通股本变更点；按变更生效日存储，不拉收盘价 |
+| csv_free_float（兜底） | — | — | — | — | 已实现 | — | 目录 CSV（`effective_date,code,free_float_shares`）变更点导入；只产股本，不产市值 |
 
 实时能力以服务 `GET /capabilities` 返回为准；调用方不应假设上表固定。
 
@@ -415,6 +440,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - securities：上交所 `stock_info_sh_name_code`（主板A股/科创板）、深交所 `stock_info_sz_name_code`（A股列表，带「板块」）、北交所 `stock_info_bj_name_code`。板块与上市日直接取交易所接口，ST 由名称判定。实测覆盖约 5583 支。
 - daily_bars：单日/补齐优先新浪 `stock_zh_a_hist_sina`（历史深、较少限流）；**历史区间优先东财 `stock_zh_a_hist_em` 的区间接口**，避免新浪每次返回全量历史造成长请求，东财限流/失败再回退新浪。request 带 30s 超时并重试一次。新浪无昨收列，pre_close 由区间前一日 close 链式推导，pct_chg 据此计算；东财 volume（手）换算为股，turnover（%）直取；新浪 volume 为股、turnover 为小数需×100。
 - 限制：东财 push2 行情接口存在 IP 限流（`rate_limited`），故默认走新浪；请求范围无数据抛 `out_of_range`，不返回空数据；上游异常统一结构化错误并附原始摘要。
+- minute_bars（T-90）：腾讯 `ifzq.gtimg.cn` mkline m1 为主源，东财 `stock_zh_a_hist_min_em(period="1")` 为备源。腾讯每股返回最近约 800 点（约 3 个交易日），真实 OHLCV，无逐分钟 `amount`（规范行 `amount=NULL`），不覆盖北交所（`bj` 代码跳过，回退东财）。腾讯 `volume` 单位随板块不同：科创部（68xxxx）已是股，沪深/创业板是手——规范化时统一乘 100（科创部除外），规则与日线腾讯适配共用一处（`tencent_batch.volume_to_shares`）。东财每股返回最近约 5 个交易日，有 `成交额`，但其分钟 `开盘` 恒为 0，规范 `open` 取前一分钟收盘（首分钟取当分钟收盘）。两源都必须逐股小批 + 限速 + 熔断，禁止无 `codes` 的全市场单次请求；上游保留窗口外的日期返回空 → `out_of_range`，不伪造。
 - 上游响应样本存档：`docs/archive/datasets/`。
 
 **akshare 适配（T-47 / T-68）limit_pool 字段来源与限制**
@@ -592,12 +618,13 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   - 契约与 `DATASETS` / `READ_SPECS` / `WRITE_SPECS` 在服务启动时断言一致，缺元数据直接报错
 - GET  /datasets/{name}　［已实现］　读规范数据
   - 查询参数：`date`（精确日）/ `start` / `end`（区间，含端点）；`code`（单码）/ `codes`（逗号分隔多码）；`board`（securities 专用）/ `status`（limit_pool 专用）；`limit`（默认 200，最大 5000）/ `offset`（默认 0）
-  - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；其余按 date、code 升序）
+  - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；minute_bars 按 date、code、ts；其余按 date、code 升序）
   - 日期参数须为合法 `YYYY-MM-DD`，否则 400
 - POST /datasets/{name}/fetch　［已实现］　触发采集并写库，body 只含数据集参数（不含源名）
+  - `minute_bars` 必须携带 `codes` 批次（建议每批 ≤50 只），服务按 `date` / `start`+`end` 逐股取上游 1 分钟历史并幂等 upsert；缺 `codes` 返回 400 `invalid_params`
   - 编排：串行执行（进程内锁，禁止并发压上游）→ 按源优先级与熔断状态选源回退 → 校验 → 幂等 upsert → 写 `fetch_runs`；返回 `{dataset, run_id, rows_written, schema_version, elapsed_ms, meta}`，不含源名
   - 多源回退：按优先级逐个尝试源，失败或校验不通过则回退下一源；回退链（每个源的 outcome/code）记入 `fetch_runs.attempts`（JSON）与返回的 `meta.attempts`，可追溯最终使用的 `source`
-  - 幂等：按各表主键 upsert（securities 按 code；其余按 date+code），重复触发不产生重复行，行内容与 `fetched_at` 更新
+  - 幂等：按各表主键 upsert（securities 按 code；minute_bars 按 `(code, ts)`；其余按 date+code），重复触发不产生重复行，行内容与 `fetched_at` 更新（`minute_bars` 无逐行 `fetched_at`）
   - 校验兜底：空结果、数值全零、条数相对同数据集同参数上一次 success 骤降（< 50%）判 invalid，只写运行记录、不写数据；所有源均失败/无效时接口返回 502 `all_sources_failed`
   - 失败：上游/参数错误写 `failed` 运行记录并返回结构化错误；成功写 `success` 并记录 `rows_fetched`、`source`、原始响应截断（≤4000 字符）
   - 缺必选参数或未知参数返回 400；数据集无可用源返回 503
