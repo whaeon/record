@@ -28,8 +28,6 @@ from .provider.akshare_provider import exchange_prefix
 DEFAULT_MIN_BARS = 200
 DEFAULT_BATCH_SIZE = 30
 DEFAULT_INTERVAL = 0.2
-# Codes per upstream request; the tencent minute adapter walks them serially.
-BSE_SOURCE = "akshare"
 
 
 def _table(schema: str, name: str) -> str:
@@ -144,19 +142,23 @@ def reconcile_day(
         "barred": False,
     }
     main: list[str] = report["main"]
-    if not main and not (include_bse and report["bse"]):
+    bse: list[str] = list(report["bse"]) if include_bse else []
+    if report["missing_bse"] and not include_bse:
+        say(
+            f"{day}: {report['missing_bse']} BSE codes skipped "
+            "(use --bse to include them; Sina covers them)"
+        )
+    targets = main + bse
+    if not targets:
         say(f"{day}: nothing to reconcile ({report['targets']} codes)")
         return summary
-
-    if report["missing_bse"] and not include_bse:
-        say(f"{day}: {report['missing_bse']} BSE codes skipped (eastmoney fallback disabled)")
     say(
-        f"{day}: {len(main)}/{report['targets']} codes below {report['threshold']} bars"
-        f" (expected {report['expected']}) in {len(split_batches(main, batch_size))} batches"
+        f"{day}: {len(targets)}/{report['targets']} codes below {report['threshold']} bars"
+        f" (expected {report['expected']}) in {len(split_batches(targets, batch_size))} batches"
     )
 
     sent = 0
-    for batch in split_batches(main, batch_size):
+    for batch in split_batches(targets, batch_size):
         if max_batches and sent >= max_batches:
             summary["barred"] = True
             say(f"{day}: batch cap {max_batches} reached; remaining gaps stay visible")
@@ -164,34 +166,14 @@ def reconcile_day(
         sent += 1
         summary["batches"] += 1
         try:
-            result = run_fetch(
-                settings, "minute_bars", {"date": day, "codes": batch}
-            )
+            # No pinned source: the router prefers Sina (covers BSE, has amount),
+            # then Tencent, then Eastmoney.
+            result = run_fetch(settings, "minute_bars", {"date": day, "codes": batch})
             summary["rows"] += int(result.get("rows_written", 0))
         except ProviderError as exc:
             summary["failed"] += 1
             say(f"{day}: batch failed {exc.code}: {exc.message}")
         _time.sleep(max(0.0, interval))
-
-    if include_bse and report["bse"]:
-        for batch in split_batches(report["bse"], batch_size):
-            if max_batches and sent >= max_batches:
-                summary["barred"] = True
-                break
-            sent += 1
-            summary["batches"] += 1
-            try:
-                result = run_fetch(
-                    settings,
-                    "minute_bars",
-                    {"date": day, "codes": batch},
-                    source=BSE_SOURCE,
-                )
-                summary["rows"] += int(result.get("rows_written", 0))
-            except ProviderError as exc:
-                summary["failed"] += 1
-                say(f"{day}: BSE batch failed {exc.code}: {exc.message}")
-            _time.sleep(max(0.0, interval))
 
     after = gap_report(settings, day, min_bars=min_bars, codes=codes)
     summary["remaining"] = after["missing"]

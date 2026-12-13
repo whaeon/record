@@ -359,7 +359,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 不存复权价：分钟线只保留上游原始价；复权因子独立维护，回测时按需复权
 - 采集形态：盘中由数据源服务后台循环拉全市场快照聚合成 1 分钟 bar（T-91）；上游分钟 K 线只用于抢救其保留窗口内的历史（T-90）与盘后对账。缺失分钟如实留空，不插值、不伪造
 - 幂等：按 `(code, ts)` upsert；重复采集/聚合不产生重复行
-- 抢救入口：`python -m app.rescue_minute --days 3 --batch-size 30 --interval 0.2`（容器内运行；按 `daily_bars` 当日实际交易代码找缺口，可重跑，已齐代码自动跳过；北交所默认跳过，`--bse` 走东财兜底）
+- 抢救入口：`python -m app.rescue_minute --days 3 --batch-size 30 --interval 0.2 [--bse]`（容器内运行；按 `daily_bars` 当日实际交易代码找缺口，可重跑，已齐代码自动跳过；北交所默认跳过，`--bse` 时与新三板一起走正常选源链——新浪覆盖 `bj`，不再依赖东财）
 - 读取：`GET /datasets/minute_bars` 固定排序 `date, code, ts`；`date` / `start` / `end` / `code` / `codes` 过滤；`limit` 上限沿用 5000
 
 #### 分钟线采集（T-91）
@@ -482,7 +482,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 | 源 | securities | daily_bars | minute_bars | limit_pool | free_float | suspension | 备注 |
 |---|---|---|---|---|---|---|---|
 | akshare | 已实现 | 已实现 | 已实现（东财 1 分钟，仅抢救窗口内历史） | 已实现 | — | 已实现 | securities 走交易所列表接口；daily_bars 新浪主/东财备；minute_bars 东财 1 分钟历史（上游仅保留数日）；limit_pool 东财涨停池/炸板池/跌停池；suspension 东财停复牌；自由流通市值不由 akshare 提供 |
-| tencent_minute（腾讯） | — | — | 已实现（主源，仅抢救窗口内历史） | — | — | — | `ifzq.gtimg.cn` mkline m1，最近约 800 点（约 3 个交易日），真实 OHLCV、无逐分钟成交额、不覆盖北交所；不受东财 push2 限流影响 |
+| sina_minute（新浪） | — | — | 已实现（抢救主源，仅窗口内历史） | — | — | — | `quotes.sina.cn` 1 分钟 K 线，最近 1023 点（约 4 个交易日），真实 OHLCV **且带逐分钟成交额**，**覆盖北交所**；不受东财 push2 限流影响 |
+| tencent_minute（腾讯） | — | — | 已实现（抢救备源，仅窗口内历史） | — | — | — | `ifzq.gtimg.cn` mkline m1，最近约 800 点（约 3 个交易日），真实 OHLCV、无逐分钟成交额、不覆盖北交所；不受东财 push2 限流影响 |
 | eastmoney_ff（HTTP） | — | — | — | — | 已实现 | — | 东财 F10 自由流通股本变更点；按变更生效日存储，不拉收盘价 |
 | csv_free_float（兜底） | — | — | — | — | 已实现 | — | 目录 CSV（`effective_date,code,free_float_shares`）变更点导入；只产股本，不产市值 |
 
@@ -492,7 +493,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - securities：上交所 `stock_info_sh_name_code`（主板A股/科创板）、深交所 `stock_info_sz_name_code`（A股列表，带「板块」）、北交所 `stock_info_bj_name_code`。板块与上市日直接取交易所接口，ST 由名称判定。实测覆盖约 5583 支。
 - daily_bars：单日/补齐优先新浪 `stock_zh_a_hist_sina`（历史深、较少限流）；**历史区间优先东财 `stock_zh_a_hist_em` 的区间接口**，避免新浪每次返回全量历史造成长请求，东财限流/失败再回退新浪。request 带 30s 超时并重试一次。新浪无昨收列，pre_close 由区间前一日 close 链式推导，pct_chg 据此计算；东财 volume（手）换算为股，turnover（%）直取；新浪 volume 为股、turnover 为小数需×100。
 - 限制：东财 push2 行情接口存在 IP 限流（`rate_limited`），故默认走新浪；请求范围无数据抛 `out_of_range`，不返回空数据；上游异常统一结构化错误并附原始摘要。
-- minute_bars（T-90）：腾讯 `ifzq.gtimg.cn` mkline m1 为主源，东财 `stock_zh_a_hist_min_em(period="1")` 为备源。腾讯每股返回最近约 800 点（约 3 个交易日），真实 OHLCV，无逐分钟 `amount`（规范行 `amount=NULL`），不覆盖北交所（`bj` 代码跳过，回退东财）。腾讯 `volume` 单位随板块不同：科创部（68xxxx）已是股，沪深/创业板是手——规范化时统一乘 100（科创部除外），规则与日线腾讯适配共用一处（`tencent_batch.volume_to_shares`）。东财每股返回最近约 5 个交易日，有 `成交额`，但其分钟 `开盘` 恒为 0，规范 `open` 取前一分钟收盘（首分钟取当分钟收盘）。两源都必须逐股小批 + 限速 + 熔断，禁止无 `codes` 的全市场单次请求；上游保留窗口外的日期返回空 → `out_of_range`，不伪造。
+- minute_bars（T-90 / T-96）：抢救顺序为新浪 `quotes.sina.cn` 1 分钟 K 线（1023 点、带成交额、覆盖北交所）→ 腾讯 `ifzq.gtimg.cn` mkline m1（约 800 点、无成交额、不覆盖北交所）→ 东财 `stock_zh_a_hist_min_em(period="1")`（push2 限流，兜底）。腾讯每股返回最近约 800 点（约 3 个交易日），真实 OHLCV，无逐分钟 `amount`（规范行 `amount=NULL`），不覆盖北交所（`bj` 代码跳过，回退东财）。腾讯 `volume` 单位随板块不同：科创部（68xxxx）已是股，沪深/创业板是手——规范化时统一乘 100（科创部除外），规则与日线腾讯适配共用一处（`tencent_batch.volume_to_shares`）。东财每股返回最近约 5 个交易日，有 `成交额`，但其分钟 `开盘` 恒为 0，规范 `open` 取前一分钟收盘（首分钟取当分钟收盘）。两源都必须逐股小批 + 限速 + 熔断，禁止无 `codes` 的全市场单次请求；上游保留窗口外的日期返回空 → `out_of_range`，不伪造。
 - 上游响应样本存档：`docs/archive/datasets/`。
 
 **akshare 适配（T-47 / T-68）limit_pool 字段来源与限制**

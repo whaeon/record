@@ -35,9 +35,10 @@ from .provider.registry import ProviderRegistry
 # and ``DATASOURCE_SOURCE_PRIORITY`` still overrides these defaults.
 DEFAULT_PRIORITY: dict[str, list[str]] = {
     "daily_bars": ["tencent_batch", "sina_batch", "akshare"],
-    # Tencent mkline is not push2-limited and carries true OHLCV; Eastmoney is
-    # the fallback (and the only source with per-minute amount).
-    "minute_bars": ["tencent_minute", "akshare"],
+    # Sina's kline endpoint is not push2-limited, carries per-minute amount and
+    # covers the Beijing exchange, so it leads the rescue path; Tencent is the
+    # faster fallback (no amount, no BSE); Eastmoney is last (push2 limits).
+    "minute_bars": ["sina_minute", "tencent_minute", "akshare"],
 }
 
 

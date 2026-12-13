@@ -13,12 +13,14 @@ from .provider.csv_freefloat import CsvFreeFloatProvider
 from .provider.eastmoney_freefloat import EastmoneyFreeFloatProvider
 from .provider.sina_batch import SinaBatchProvider
 from .provider.tencent_batch import TencentBatchProvider
+from .provider.sina_minute import SinaMinuteProvider
 from .provider.tencent_minute import TencentMinuteProvider
 
 registry = ProviderRegistry()
 registry.register(TencentBatchProvider())
 registry.register(SinaBatchProvider())
 registry.register(TencentMinuteProvider())
+registry.register(SinaMinuteProvider())
 # akshare stays registered (and last) for daily_bars via routing priority.
 registry.register(AkshareProvider())
 registry.register(EastmoneyFreeFloatProvider())
