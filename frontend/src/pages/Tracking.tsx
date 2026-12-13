@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { CalendarDays, Loader2, Play, RefreshCw, Target } from "lucide-react"
+import { CalendarDays, History, Loader2, Play, RefreshCw, Target } from "lucide-react"
 import {
   getStrategyPickDays,
   getStrategyPicks,
@@ -10,13 +10,30 @@ import {
   type Strategy,
   type StrategyParams,
 } from "@/api/strategies"
+import {
+  createScreeningJob,
+  getScreeningJob,
+  type ScreeningJob,
+} from "@/api/screening"
 import { DatePicker } from "@/components/date-picker"
 import { EmptyState } from "@/components/empty-state"
 import { ListSkeleton } from "@/components/skeletons"
 import { PageHeader } from "@/components/page-header"
 import { StockDetailDialog } from "@/components/stock-detail-dialog"
 import { Button } from "@/components/ui/button"
-import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
+  isTradingDay,
+  lastTradingDayOnOrBefore,
+  previousTradingDay,
+  todayISO,
+} from "@/lib/date"
 import { toastApiError } from "@/lib/notify"
 import { toast } from "sonner"
 import { conditionText, explainIR } from "@/lib/strategy-ir"
@@ -27,6 +44,33 @@ const BOARD_LABEL: Record<string, string> = {
   gem: "创业板",
   star: "科创板",
   bse: "北交所",
+}
+
+const HISTORY_DAYS = 30
+
+function addDaysISO(iso: string, days: number): string {
+  const [y, m, d] = iso.split("-").map(Number)
+  const dt = new Date(y, m - 1, d + days)
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(
+    dt.getDate()
+  ).padStart(2, "0")}`
+}
+
+// 命中日之后的第一个交易日，作为「对比日」默认值。
+function nextTradingDayAfter(iso: string): string {
+  for (let i = 1; i <= 15; i += 1) {
+    const day = addDaysISO(iso, i)
+    if (isTradingDay(day)) return day
+  }
+  return ""
+}
+
+function tradingDaysIn(from: string, to: string): string[] {
+  const out: string[] = []
+  for (let day = from; day <= to; day = addDaysISO(day, 1)) {
+    if (isTradingDay(day)) out.push(day)
+  }
+  return out
 }
 
 // criteria renders the snapshot's structured params as readable conditions so
@@ -83,6 +127,12 @@ export default function TrackingPage() {
   const [loadingPicks, setLoadingPicks] = useState(false)
   const [running, setRunning] = useState(false)
   const [stock, setStock] = useState<{ code: string; date: string } | null>(null)
+  const [compare, setCompare] = useState("")
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyFrom, setHistoryFrom] = useState("")
+  const [historyTo, setHistoryTo] = useState("")
+  const [job, setJob] = useState<ScreeningJob | null>(null)
+  const [startingJob, setStartingJob] = useState(false)
 
   useEffect(() => {
     listStrategies()
@@ -96,9 +146,9 @@ export default function TrackingPage() {
       .finally(() => setLoading(false))
   }, [])
 
-  const loadDays = useCallback(async (id: number) => {
+  const loadDays = useCallback(async (id: number, from?: string, to?: string) => {
     try {
-      const list = await getStrategyPickDays(id)
+      const list = await getStrategyPickDays(id, { from, to })
       setDays(list)
       return list
     } catch (err) {
@@ -110,7 +160,7 @@ export default function TrackingPage() {
   const loadPicks = useCallback(async (id: number, d: string) => {
     setLoadingPicks(true)
     try {
-      const res = await getStrategyPicks(id, d)
+      const res = await getStrategyPicks(id, d, compare || undefined)
       setData(res)
     } catch (err) {
       toastApiError(err, "加载命中票快照失败")
@@ -139,12 +189,75 @@ export default function TrackingPage() {
   useEffect(() => {
     if (strategyID == null || !date) return
     void loadPicks(strategyID, date)
-  }, [strategyID, date, loadPicks])
+  }, [strategyID, date, compare, loadPicks])
 
   const strategy = useMemo(
     () => strategies.find((s) => s.id === strategyID),
     [strategies, strategyID]
   )
+
+  // The comparison date follows the pick date unless the user picks another one.
+  useEffect(() => {
+    if (!date) return
+    setCompare(nextTradingDayAfter(date))
+  }, [date])
+
+  const historyDays = useMemo(
+    () => (historyFrom && historyTo ? tradingDaysIn(historyFrom, historyTo) : []),
+    [historyFrom, historyTo]
+  )
+  const dayTotals = useMemo(() => {
+    const map = new Map<string, { total: number; limitUp: number }>()
+    for (const d of days) map.set(d.date, { total: d.total, limitUp: d.limit_up })
+    return map
+  }, [days])
+
+  function openHistory() {
+    const to = lastTradingDayOnOrBefore(todayISO())
+    let from = to
+    for (let i = 1; i < HISTORY_DAYS; i += 1) {
+      from = previousTradingDay(from)
+    }
+    setHistoryFrom(from)
+    setHistoryTo(to)
+    setHistoryOpen(true)
+    if (strategyID != null) void loadDays(strategyID, from, to)
+  }
+
+  async function startBackfill() {
+    if (strategyID == null || !historyFrom || !historyTo) return
+    setStartingJob(true)
+    try {
+      const created = await createScreeningJob(historyFrom, historyTo, [strategyID])
+      setJob(created)
+      toast.success(`已开始补齐 ${historyFrom} ~ ${historyTo} 的筛选结果`)
+      void pollJob(created.id)
+    } catch (err) {
+      toastApiError(err, "启动补齐失败")
+    } finally {
+      setStartingJob(false)
+    }
+  }
+
+  async function pollJob(id: number) {
+    for (let i = 0; i < 900; i += 1) {
+      await new Promise((r) => setTimeout(r, 2000))
+      try {
+        const cur = await getScreeningJob(id)
+        setJob(cur)
+        if (!["pending", "running"].includes(cur.status)) {
+          if (strategyID != null) {
+            await loadDays(strategyID, historyFrom, historyTo)
+            await loadPicks(strategyID, date)
+          }
+          toast.success(`补齐结束：${cur.status}（完成 ${cur.done_days}/${cur.total_days} 天）`)
+          return
+        }
+      } catch {
+        return
+      }
+    }
+  }
 
   async function reload() {
     if (strategyID == null) return
@@ -284,6 +397,18 @@ export default function TrackingPage() {
               ))}
             </select>
             <DatePicker value={date} onChange={setDate} mode="entry" tradingOnly={false} compact />
+            <span className="text-[11px] text-muted-foreground">对比</span>
+            <DatePicker
+              value={compare}
+              onChange={setCompare}
+              mode="entry"
+              tradingOnly={false}
+              compact
+            />
+            <Button type="button" variant="outline" size="sm" onClick={openHistory}>
+              <History />
+              历史
+            </Button>
             <Button
               type="button"
               variant="outline"
@@ -370,6 +495,11 @@ export default function TrackingPage() {
                   <th className="px-3 py-2 font-medium whitespace-nowrap">板块</th>
                   <th className="px-3 py-2 font-medium text-right whitespace-nowrap">收盘</th>
                   <th className="px-3 py-2 font-medium text-right whitespace-nowrap">涨幅</th>
+                  {data.compare_date ? (
+                    <th className="px-3 py-2 font-medium text-right whitespace-nowrap">
+                      {data.compare_date.slice(5)} 涨幅
+                    </th>
+                  ) : null}
                   <th className="px-3 py-2 font-medium text-right whitespace-nowrap">振幅</th>
                   <th className="px-3 py-2 font-medium text-right whitespace-nowrap">自由流通市值</th>
                   <th className="px-3 py-2 font-medium text-right whitespace-nowrap">连板</th>
@@ -401,6 +531,16 @@ export default function TrackingPage() {
                     <td className={cn("px-3 py-2 text-right tabular-nums", pctTone(p.pct_chg))}>
                       {fmtPct(p.pct_chg)}
                     </td>
+                    {data.compare_date ? (
+                      <td
+                        className={cn(
+                          "px-3 py-2 text-right tabular-nums",
+                          p.compare ? pctTone(p.compare.pct_chg) : "text-muted-foreground"
+                        )}
+                      >
+                        {p.compare ? fmtPct(p.compare.pct_chg) : "—"}
+                      </td>
+                    ) : null}
                     <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
                       {p.amplitude ? `${p.amplitude.toFixed(2)}%` : "—"}
                     </td>
@@ -436,6 +576,99 @@ export default function TrackingPage() {
           </div>
         )}
       </div>
+
+      <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>历史命中</DialogTitle>
+            <DialogDescription>
+              选区间看每天命中多少票；没有快照的日子可以一次补齐（只补数据齐全的交易日）。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <DatePicker
+              value={historyFrom}
+              onChange={setHistoryFrom}
+              mode="entry"
+              tradingOnly={false}
+              compact
+            />
+            <span className="text-muted-foreground">~</span>
+            <DatePicker
+              value={historyTo}
+              onChange={setHistoryTo}
+              mode="entry"
+              tradingOnly={false}
+              compact
+            />
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void startBackfill()}
+              disabled={startingJob || (job != null && ["pending", "running"].includes(job.status))}
+            >
+              {startingJob || (job != null && ["pending", "running"].includes(job.status)) ? (
+                <Loader2 className="animate-spin" />
+              ) : (
+                <Play />
+              )}
+              补齐历史
+            </Button>
+            {job ? (
+              <span className="text-xs text-muted-foreground">
+                {job.done_days}/{job.total_days} 天
+                {job.skipped_days > 0 ? ` · 跳过 ${job.skipped_days}` : ""} · {job.status}
+              </span>
+            ) : null}
+          </div>
+          <div className="max-h-80 overflow-auto rounded-lg border border-border/60">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-muted text-[11px] text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-1.5 text-left font-medium">日期</th>
+                  <th className="px-3 py-1.5 text-right font-medium">命中</th>
+                  <th className="px-3 py-1.5 text-right font-medium">涨停</th>
+                  <th className="px-3 py-1.5 text-right font-medium" />
+                </tr>
+              </thead>
+              <tbody>
+                {historyDays.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-3 py-6 text-center text-xs text-muted-foreground">
+                      选择区间后显示交易日
+                    </td>
+                  </tr>
+                ) : (
+                  historyDays.map((day) => {
+                    const stat = dayTotals.get(day)
+                    return (
+                      <tr
+                        key={day}
+                        className="cursor-pointer border-t border-border/40 hover:bg-muted/40"
+                        onClick={() => {
+                          setDate(day)
+                          setHistoryOpen(false)
+                        }}
+                      >
+                        <td className="px-3 py-1.5 tabular-nums">{day}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums">
+                          {stat ? stat.total : "—"}
+                        </td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-red-600 dark:text-red-400">
+                          {stat ? stat.limitUp : "—"}
+                        </td>
+                        <td className="px-3 py-1.5 text-right text-[11px] text-muted-foreground">
+                          {stat ? "已有快照" : "未计算"}
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <StockDetailDialog
         code={stock?.code ?? null}

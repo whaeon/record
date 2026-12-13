@@ -132,6 +132,14 @@ type StrategyRevision struct {
 
 // SelectionPick is one stock in a strategy's daily snapshot. The values are
 // frozen at screening time so historical views never drift with later data.
+// PickCompare is a pick's quote on a later (or arbitrary) date, used by the
+// "指定日期涨跌幅" view. Only that day's own change is reported.
+type PickCompare struct {
+	Date   string  `json:"date"`
+	Close  float64 `json:"close"`
+	PctChg float64 `json:"pct_chg"`
+}
+
 type SelectionPick struct {
 	Date               string            `json:"date"`
 	StrategyID         int64             `json:"strategy_id"`
@@ -148,6 +156,7 @@ type SelectionPick struct {
 	StrategyRevisionID int64             `json:"strategy_revision_id"`
 	CreatedAt          string            `json:"created_at"`
 	Evidence           []ConditionResult `json:"evidence"`
+	Compare            *PickCompare      `json:"compare,omitempty"`
 }
 
 // SelectionPickList is one strategy/date's snapshot of screened stocks.
@@ -164,6 +173,7 @@ type SelectionPickList struct {
 	Detail       string          `json:"detail"`        // 快照时点的策略说明（来自修订）
 	Params       StrategyParams  `json:"params"`        // 旧版结构化参数（兼容）
 	IR           StrategyIR      `json:"ir"`            // 快照时点的执行条件树
+	CompareDate  string          `json:"compare_date,omitempty"`
 	Picks        []SelectionPick `json:"picks"`
 }
 

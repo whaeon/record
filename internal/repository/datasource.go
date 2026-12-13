@@ -180,6 +180,37 @@ func (r *DatasourceRepository) SecuritiesAsOf(ctx context.Context, date string) 
 	return list, rows.Err()
 }
 
+// BarPoint is one code's quote on one date.
+type BarPoint struct {
+	Close  float64
+	PctChg float64
+}
+
+// BarsForCodes returns close/pct_chg for a set of codes on one date. Used to
+// show a pick's performance on an arbitrary comparison date.
+func (r *DatasourceRepository) BarsForCodes(ctx context.Context, date string, codes []string) (map[string]BarPoint, error) {
+	out := map[string]BarPoint{}
+	if len(codes) == 0 {
+		return out, nil
+	}
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT code, close, pct_chg FROM datasource.daily_bars
+		 WHERE date = $1 AND code = ANY($2)`, date, codes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		var p BarPoint
+		if err := rows.Scan(&code, &p.Close, &p.PctChg); err != nil {
+			return nil, err
+		}
+		out[code] = p
+	}
+	return out, rows.Err()
+}
+
 // BarsByCode returns one code's daily bars in ascending date order, optionally
 // bounded by from/to (empty means unbounded). limit caps the newest N bars so a
 // long history cannot flood the chart.

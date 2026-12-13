@@ -789,7 +789,9 @@ func (s *SelectionService) RunAutoMetrics(ctx context.Context, req AutoMetricsRe
 }
 
 // Picks returns one strategy/date pick snapshot.
-func (s *SelectionService) Picks(ctx context.Context, strategyID int64, date string) (model.SelectionPickList, error) {
+func (s *SelectionService) Picks(
+	ctx context.Context, strategyID int64, date, compare string,
+) (model.SelectionPickList, error) {
 	if _, err := parseSelectionDate(date); err != nil {
 		return model.SelectionPickList{}, err
 	}
@@ -797,7 +799,50 @@ func (s *SelectionService) Picks(ctx context.Context, strategyID int64, date str
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.SelectionPickList{}, ErrNotFound
 	}
-	return list, err
+	if err != nil {
+		return list, err
+	}
+	// "指定日期表现": attach each pick's own quote on the comparison date. The
+	// default is the next trading day, but any date is allowed (earlier too).
+	if compare == "" {
+		compare = nextTradingDay(date)
+	}
+	if compare == "" || len(list.Picks) == 0 {
+		return list, nil
+	}
+	codes := make([]string, 0, len(list.Picks))
+	for _, p := range list.Picks {
+		codes = append(codes, p.Code)
+	}
+	points, perr := s.repo.BarsForCodes(ctx, compare, codes)
+	if perr != nil {
+		return list, nil // comparison is a view, not a reason to fail the page
+	}
+	list.CompareDate = compare
+	for i := range list.Picks {
+		if p, ok := points[list.Picks[i].Code]; ok {
+			list.Picks[i].Compare = &model.PickCompare{
+				Date: compare, Close: p.Close, PctChg: p.PctChg,
+			}
+		}
+	}
+	return list, nil
+}
+
+// nextTradingDay returns the first trading day after date, or "" when the
+// calendar runs out.
+func nextTradingDay(date string) string {
+	t, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return ""
+	}
+	for i := 1; i <= 15; i++ {
+		iso := t.AddDate(0, 0, i).Format("2006-01-02")
+		if calendar.IsTradingDay(iso) {
+			return iso
+		}
+	}
+	return ""
 }
 
 // Preview screens a date against an IR without writing anything.

@@ -204,8 +204,8 @@ func (s *Service) PreviewSelection(ctx context.Context, date string, ir model.St
 }
 
 // StrategyPicks returns one strategy/date pick snapshot.
-func (s *Service) StrategyPicks(ctx context.Context, strategyID int64, date string) (model.SelectionPickList, error) {
-	return s.selection.Picks(ctx, strategyID, date)
+func (s *Service) StrategyPicks(ctx context.Context, strategyID int64, date, compare string) (model.SelectionPickList, error) {
+	return s.selection.Picks(ctx, strategyID, date, compare)
 }
 
 // StrategyPickDays lists dates that have pick snapshots for a strategy.
