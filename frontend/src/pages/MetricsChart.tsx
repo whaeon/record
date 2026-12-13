@@ -659,16 +659,6 @@ export default function MetricsChart() {
             <span className="text-xs text-muted-foreground">%</span>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={visibleGroups.length === 0}
-              onClick={() => setOverviewOpen(true)}
-            >
-              <Expand className="size-4" />
-              全览
-            </Button>
             <div className="inline-flex h-7 items-center rounded-lg border border-border bg-background p-0.5">
               <Button
                 type="button"
@@ -689,6 +679,16 @@ export default function MetricsChart() {
                 自动
               </Button>
             </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={visibleGroups.length === 0}
+              onClick={() => setOverviewOpen(true)}
+            >
+              <Expand className="size-4" />
+              全览
+            </Button>
             <Button type="button" size="sm" onClick={() => openEntry()}>
               录入
             </Button>
