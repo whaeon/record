@@ -9,7 +9,6 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-93 | 股票池区间/事件存储与历史属性 | 数据源 | 中 | — |
 | T-94 | 日线分区与近 2 年热存 + Parquet 冷归档 | 数据源 | 中 | — |
 
 ## 数据源服务架构约定（长期遵守）
@@ -25,27 +24,6 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-### T-93 股票池区间/事件存储与历史属性
-
-- **目标**：把股票池从「当前一行」升级为「有效期区间 + 历史属性」，支持任意历史日期的股票池与名称/板块/ST/上市日回溯；`securities` 保留为最新维度。先做本地库诊断，再迁移。同步改 SPEC 与 DATASETS。
-- **范围边界**：
-  - 允许修改：`services/datasource/app/{schema.sql,ingestion.py,catalog.py,contract.py}`；`internal/repository/datasource.go`；`internal/service/{selection.go,backtest.go}`（仅在需要 as-of 股票池时读取区间表）；`internal/db/schema.sql`；`docs/{SPEC.md,DATASETS.md}`。
-  - 禁止修改：既有 `daily_bars` 字段语义；前端页面（本任务不做区间浏览 UI）。
-  - 禁止操作：直接删除 `securities` 或旧数据；未备份就迁移。
-- **关键约束**：
-  1. 新增 `securities_memberships(code, valid_from, valid_to, name, board, list_date, is_st, schema_version, fetched_at)`，PK `(code, valid_from)`；`valid_to` 为 NULL 表示仍有效；查询 `valid_from <= d AND (valid_to IS NULL OR valid_to > d)`。
-  2. 每日快照做 diff：新增开区间、退出关区间、属性变化关旧开新、无变化不写；同一代码多次进出产生多个区间。
-  3. 迁移：先用现有 `first_seen_date` / `last_seen_date` / `retired_date` 生成初始区间；诊断重复 code / 旧按日副本并输出报告；迁移脚本幂等，迁移前备份。
-  4. `securities` 仍维护当前维度；搜索/选股默认用活跃票，历史 as-of 查询用区间表。
-  5. 不改变 `securities` 现有字段与活跃口径。
-- **验收标准**：
-  - 迁移后 `securities_memberships` 行数、区间边界与 `securities` 生命周期一致（抽样核对）。
-  - 任意历史日期查询股票池，结果与按 `first_seen/last_seen/retired` 推导一致。
-  - 构造新增/退出/改名/ST 变化，次日快照后正确开/关区间；无变化不新增行。
-  - 重复执行迁移幂等，不产生重复区间。
-  - 迁移前备份存在；诊断报告列出重复 code / 旧副本（若有）。
-  - `go test ./...`、`gofmt`、datasource 镜像构建通过。
 
 ### T-94 日线分区与近 2 年热存 + Parquet 冷归档
 
@@ -72,6 +50,7 @@
 优先级：P0 最近就要 ｜ P1 中期 ｜ P2 长期 ｜ P3 视情况。确认要做时移入上方概览并从本池删除。
 
 ### 数据与自动化
+- [P3] 股票池区间浏览 UI：按日期查看当时名单与属性（T-93 只做了存储与回测消费）
 - [P2] 历史强制重采优化：历史日无全市场快照，逐股重采很慢（实测 6 分钟），评估限制范围或改用区间 K 线
 - [P2] 快照节奏验证：东财恢复后确认盘中 10 秒节奏与全市场覆盖率，评估新浪慢快照下的降级体验
 - [P1] 北交所分钟线补采：东财 push2 限流缓解后用 `python -m app.rescue_minute --bse` 补 8xx/4xx/92x 代码
