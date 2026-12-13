@@ -173,7 +173,7 @@ export type ConditionResult = {
   missing?: boolean
 }
 
-export type PickCompare = {
+export type PickForward = {
   date: string
   close: number
   pct_chg: number
@@ -195,7 +195,7 @@ export type SelectionPick = {
   strategy_revision_id: number
   created_at: string
   evidence: ConditionResult[]
-  compare?: PickCompare
+  forward?: PickForward[]
 }
 
 export type FunnelStep = {
@@ -219,7 +219,7 @@ export type SelectionPickList = {
   funnel: FunnelStep[]
   params: StrategyParams
   ir: StrategyIR
-  compare_date?: string
+  forward_dates?: string[]
   picks: SelectionPick[]
 }
 
@@ -232,10 +232,10 @@ export type SelectionPickDay = {
 export async function getStrategyPicks(
   id: number,
   date: string,
-  compare?: string
+  forwardTo?: string
 ): Promise<SelectionPickList> {
   const params = new URLSearchParams({ date })
-  if (compare) params.set("compare", compare)
+  if (forwardTo) params.set("forward_to", forwardTo)
   const res = await apiFetch(`/api/strategies/${id}/picks?${params.toString()}`)
   return parseJson<SelectionPickList>(res)
 }

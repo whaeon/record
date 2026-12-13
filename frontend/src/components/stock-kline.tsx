@@ -53,8 +53,9 @@ function sma(bars: StockBar[], period: number): Array<{ time: Time; value: numbe
 }
 
 // StockKline renders a daily candlestick chart with volume and MA5/10/20.
-// `to` anchors the range (normally the selected trading day) so historical
-// views do not drift when new data arrives.
+// `to` anchors the range window (normally the selected trading day) but the
+// data is loaded through the latest available bar, so historical picks can be
+// followed forward.
 export function StockKline({ code, to }: { code: string; to: string }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -139,7 +140,8 @@ export function StockKline({ code, to }: { code: string; to: string }) {
 
   useEffect(() => {
     let cancelled = false
-    getStockBars(code, { from: from || undefined, to: anchor, limit: 1000 })
+    // No upper bound: a historical pick must still show the days after it.
+    getStockBars(code, { from: from || undefined, limit: 1000 })
       .then((res) => {
         if (cancelled) return
         setBars(res.bars)

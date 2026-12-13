@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { CalendarDays, History, Loader2, Play, RefreshCw, Target } from "lucide-react"
+import { History, Loader2, Play, RefreshCw, Target } from "lucide-react"
 import {
   getStrategyPickDays,
   getStrategyPicks,
@@ -127,7 +127,7 @@ export default function TrackingPage() {
   const [loadingPicks, setLoadingPicks] = useState(false)
   const [running, setRunning] = useState(false)
   const [stock, setStock] = useState<{ code: string; date: string } | null>(null)
-  const [compare, setCompare] = useState("")
+  const [forwardTo, setForwardTo] = useState("")
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyFrom, setHistoryFrom] = useState("")
   const [historyTo, setHistoryTo] = useState("")
@@ -160,7 +160,7 @@ export default function TrackingPage() {
   const loadPicks = useCallback(async (id: number, d: string) => {
     setLoadingPicks(true)
     try {
-      const res = await getStrategyPicks(id, d, compare || undefined)
+      const res = await getStrategyPicks(id, d, forwardTo || undefined)
       setData(res)
     } catch (err) {
       toastApiError(err, "加载命中票快照失败")
@@ -189,17 +189,19 @@ export default function TrackingPage() {
   useEffect(() => {
     if (strategyID == null || !date) return
     void loadPicks(strategyID, date)
-  }, [strategyID, date, compare, loadPicks])
+  }, [strategyID, date, forwardTo, loadPicks])
 
   const strategy = useMemo(
     () => strategies.find((s) => s.id === strategyID),
     [strategies, strategyID]
   )
 
-  // The comparison date follows the pick date unless the user picks another one.
+  // Default "后续到" window: three trading days after the pick date.
   useEffect(() => {
     if (!date) return
-    setCompare(nextTradingDayAfter(date))
+    let end = date
+    for (let i = 0; i < 3; i += 1) end = nextTradingDayAfter(end)
+    setForwardTo(end)
   }, [date])
 
   const historyDays = useMemo(
@@ -397,10 +399,10 @@ export default function TrackingPage() {
               ))}
             </select>
             <DatePicker value={date} onChange={setDate} mode="entry" tradingOnly={false} compact />
-            <span className="text-[11px] text-muted-foreground">对比</span>
+            <span className="text-[11px] text-muted-foreground">后续到</span>
             <DatePicker
-              value={compare}
-              onChange={setCompare}
+              value={forwardTo}
+              onChange={setForwardTo}
               mode="entry"
               tradingOnly={false}
               compact
@@ -446,38 +448,6 @@ export default function TrackingPage() {
           </span>
         </div>
 
-        <div className="mt-2 flex items-center gap-2 overflow-x-auto border-t border-border/50 pt-2">
-          <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="shrink-0 text-[11px] text-muted-foreground">快照日</span>
-          {days.length === 0 ? (
-            <span className="text-[11px] text-muted-foreground">
-              暂无快照；数据齐全后由定时调度生成，或点「重算当日」。
-            </span>
-          ) : (
-            <>
-              <div className="flex flex-wrap gap-1">
-                {days.slice(0, 30).map((d) => (
-                  <button
-                    key={d.date}
-                    type="button"
-                    onClick={() => setDate(d.date)}
-                    className={cn(
-                      "rounded-md border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors",
-                      d.date === date
-                        ? "border-primary bg-primary/10 font-medium text-foreground"
-                        : "border-border text-muted-foreground hover:bg-muted"
-                    )}
-                    title={`${d.date} · 命中 ${d.total} 只`}
-                  >
-                    {d.date.slice(5)}
-                    <span className="ml-1 opacity-70">{d.total}</span>
-                  </button>
-                ))}
-              </div>
-              <span className="shrink-0 text-[11px] text-muted-foreground">共 {days.length} 天</span>
-            </>
-          )}
-        </div>
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/60 bg-card text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
@@ -495,11 +465,11 @@ export default function TrackingPage() {
                   <th className="px-3 py-2 font-medium whitespace-nowrap">板块</th>
                   <th className="px-3 py-2 font-medium text-right whitespace-nowrap">收盘</th>
                   <th className="px-3 py-2 font-medium text-right whitespace-nowrap">涨幅</th>
-                  {data.compare_date ? (
-                    <th className="px-3 py-2 font-medium text-right whitespace-nowrap">
-                      {data.compare_date.slice(5)} 涨幅
+                  {(data.forward_dates ?? []).map((d) => (
+                    <th key={d} className="px-3 py-2 font-medium text-right whitespace-nowrap">
+                      {d.slice(5)} 涨幅
                     </th>
-                  ) : null}
+                  ))}
                   <th className="px-3 py-2 font-medium text-right whitespace-nowrap">振幅</th>
                   <th className="px-3 py-2 font-medium text-right whitespace-nowrap">自由流通市值</th>
                   <th className="px-3 py-2 font-medium text-right whitespace-nowrap">连板</th>
@@ -531,16 +501,20 @@ export default function TrackingPage() {
                     <td className={cn("px-3 py-2 text-right tabular-nums", pctTone(p.pct_chg))}>
                       {fmtPct(p.pct_chg)}
                     </td>
-                    {data.compare_date ? (
-                      <td
-                        className={cn(
-                          "px-3 py-2 text-right tabular-nums",
-                          p.compare ? pctTone(p.compare.pct_chg) : "text-muted-foreground"
-                        )}
-                      >
-                        {p.compare ? fmtPct(p.compare.pct_chg) : "—"}
-                      </td>
-                    ) : null}
+                    {(data.forward_dates ?? []).map((d) => {
+                      const hit = p.forward?.find((f) => f.date === d)
+                      return (
+                        <td
+                          key={d}
+                          className={cn(
+                            "px-3 py-2 text-right tabular-nums",
+                            hit && hit.close > 0 ? pctTone(hit.pct_chg) : "text-muted-foreground"
+                          )}
+                        >
+                          {hit && hit.close > 0 ? fmtPct(hit.pct_chg) : "—"}
+                        </td>
+                      )
+                    })}
                     <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
                       {p.amplitude ? `${p.amplitude.toFixed(2)}%` : "—"}
                     </td>

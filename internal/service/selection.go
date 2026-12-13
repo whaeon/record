@@ -790,7 +790,7 @@ func (s *SelectionService) RunAutoMetrics(ctx context.Context, req AutoMetricsRe
 
 // Picks returns one strategy/date pick snapshot.
 func (s *SelectionService) Picks(
-	ctx context.Context, strategyID int64, date, compare string,
+	ctx context.Context, strategyID int64, date, forwardTo string,
 ) (model.SelectionPickList, error) {
 	if _, err := parseSelectionDate(date); err != nil {
 		return model.SelectionPickList{}, err
@@ -802,31 +802,80 @@ func (s *SelectionService) Picks(
 	if err != nil {
 		return list, err
 	}
-	// "指定日期表现": attach each pick's own quote on the comparison date. The
-	// default is the next trading day, but any date is allowed (earlier too).
-	if compare == "" {
-		compare = nextTradingDay(date)
+	if len(list.Picks) == 0 {
+		return list, nil
 	}
-	if compare == "" || len(list.Picks) == 0 {
+	// "后续表现": one column per trading day after the pick date, up to the
+	// requested end date (default three trading days, capped at five).
+	if forwardTo != "" {
+		if _, perr := parseSelectionDate(forwardTo); perr != nil {
+			return model.SelectionPickList{}, perr
+		}
+		if forwardTo <= date {
+			return list, nil
+		}
+	}
+	dates := forwardTradingDays(date, forwardTo, 5)
+	if len(dates) == 0 {
 		return list, nil
 	}
 	codes := make([]string, 0, len(list.Picks))
 	for _, p := range list.Picks {
 		codes = append(codes, p.Code)
 	}
-	points, perr := s.repo.BarsForCodes(ctx, compare, codes)
-	if perr != nil {
-		return list, nil // comparison is a view, not a reason to fail the page
+	byDate := make(map[string]map[string]repository.BarPoint, len(dates))
+	for _, d := range dates {
+		points, perr := s.repo.BarsForCodes(ctx, d, codes)
+		if perr != nil {
+			continue // a missing day only leaves its column empty
+		}
+		byDate[d] = points
 	}
-	list.CompareDate = compare
-	for i := range list.Picks {
-		if p, ok := points[list.Picks[i].Code]; ok {
-			list.Picks[i].Compare = &model.PickCompare{
-				Date: compare, Close: p.Close, PctChg: p.PctChg,
-			}
+	kept := make([]string, 0, len(dates))
+	for _, d := range dates {
+		// Only show days that actually have quotes; an empty day would render a
+		// column of dashes for every pick.
+		if len(byDate[d]) > 0 {
+			kept = append(kept, d)
 		}
 	}
+	if len(kept) == 0 {
+		return list, nil
+	}
+	list.ForwardDates = kept
+	for i := range list.Picks {
+		points := make([]model.PickForward, 0, len(kept))
+		for _, d := range kept {
+			if p, ok := byDate[d][list.Picks[i].Code]; ok {
+				points = append(points, model.PickForward{Date: d, Close: p.Close, PctChg: p.PctChg})
+			} else {
+				points = append(points, model.PickForward{Date: d})
+			}
+		}
+		list.Picks[i].Forward = points
+	}
 	return list, nil
+}
+
+// forwardTradingDays lists the trading days strictly after date, up to end
+// (inclusive) and at most limit. With end empty it returns the next three days.
+func forwardTradingDays(date, end string, limit int) []string {
+	out := make([]string, 0, limit)
+	cur := date
+	for len(out) < limit {
+		cur = nextTradingDay(cur)
+		if cur == "" {
+			break
+		}
+		if end != "" && cur > end {
+			break
+		}
+		out = append(out, cur)
+		if end == "" && len(out) == 3 {
+			break
+		}
+	}
+	return out
 }
 
 // nextTradingDay returns the first trading day after date, or "" when the

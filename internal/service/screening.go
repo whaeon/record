@@ -168,10 +168,6 @@ func (s *SchedulerService) executeScreeningJob(ctx context.Context, job *model.S
 		}
 		job.Status = "running"
 	}
-	// The contract decides what "data complete" means for a day.
-	s.syncContract(ctx)
-	datasets := s.scheduleDatasets()
-
 	done := job.DoneDays
 	skipped := job.SkippedDays
 	failed := job.FailedDays
@@ -192,15 +188,17 @@ func (s *SchedulerService) executeScreeningJob(ctx context.Context, job *model.S
 		}
 		day := days[i]
 
-		_, incomplete, cerr := s.completeness(ctx, day, datasets)
+		// Same input rule as the manual "重算当日": a day is worth screening when
+		// it has daily bars. Requiring the whole contract (90% of the universe)
+		// would skip almost every historical day and fill nothing.
+		ready, cerr := s.hasScreeningInput(ctx, day)
 		if cerr != nil {
 			failed++
 			lastError = truncateError(cerr.Error())
-			skippedDetail = append(skippedDetail, fmt.Sprintf("%s: completeness check failed", day))
-		} else if len(incomplete) > 0 {
+			skippedDetail = append(skippedDetail, fmt.Sprintf("%s: input check failed", day))
+		} else if !ready {
 			skipped++
-			skippedDetail = append(skippedDetail,
-				fmt.Sprintf("%s: data incomplete (%s)", day, strings.Join(incomplete, ",")))
+			skippedDetail = append(skippedDetail, fmt.Sprintf("%s: no daily bars", day))
 		} else if serr := s.screenOneDay(ctx, day, job.StrategyIDs); serr != nil {
 			if errors.Is(serr, ErrNoActiveStrategies) {
 				skipped++
@@ -256,11 +254,6 @@ func (s *SchedulerService) EnsureRecentScreening(ctx context.Context, days int) 
 	if !s.enabled {
 		return
 	}
-	s.syncContract(ctx)
-	datasets := s.scheduleDatasets()
-	if len(datasets) == 0 {
-		return
-	}
 	now := time.Now().In(marketLocation)
 	recent := lastTradingDays(now, days)
 	for _, day := range recent {
@@ -273,8 +266,8 @@ func (s *SchedulerService) EnsureRecentScreening(ctx context.Context, days int) 
 		if err != nil || exists {
 			continue
 		}
-		_, incomplete, cerr := s.completeness(ctx, day, datasets)
-		if cerr != nil || len(incomplete) > 0 {
+		ready, cerr := s.hasScreeningInput(ctx, day)
+		if cerr != nil || !ready {
 			continue
 		}
 		if serr := s.screenOneDay(ctx, day, nil); serr != nil {
@@ -283,4 +276,17 @@ func (s *SchedulerService) EnsureRecentScreening(ctx context.Context, days int) 
 		}
 		log.Printf("screening: catch-up computed %s", day)
 	}
+}
+
+// hasScreeningInput reports whether the day has enough daily bars to screen.
+// Deliberately looser than contract completeness: a partially collected day is
+// still screenable (that is exactly what the history backfill is for), while an
+// empty day is not.
+func (s *SchedulerService) hasScreeningInput(ctx context.Context, day string) (bool, error) {
+	const minBars = 100
+	dv, err := s.ds.DatasetVersion(ctx, "daily_bars", day)
+	if err != nil {
+		return false, err
+	}
+	return dv.Rows >= minBars, nil
 }

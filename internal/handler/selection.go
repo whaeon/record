@@ -87,14 +87,14 @@ func (h *Handler) StrategyPicks(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "date is required", "code": "invalid_params"})
 		return
 	}
-	compare := c.Query("compare")
-	if compare != "" {
-		if _, err := time.Parse("2006-01-02", compare); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "compare must be YYYY-MM-DD", "code": "invalid_params"})
+	forwardTo := c.Query("forward_to")
+	if forwardTo != "" {
+		if _, err := time.Parse("2006-01-02", forwardTo); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "forward_to must be YYYY-MM-DD", "code": "invalid_params"})
 			return
 		}
 	}
-	list, err := h.svc.StrategyPicks(c.Request.Context(), id, date, compare)
+	list, err := h.svc.StrategyPicks(c.Request.Context(), id, date, forwardTo)
 	if err != nil {
 		writeSelectionError(c, err)
 		return

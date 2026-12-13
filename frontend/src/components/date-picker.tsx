@@ -153,7 +153,7 @@ export function DatePicker({
         <Button
           id={id}
           type="button"
-          variant={compact ? "ghost" : "outline"}
+          variant="outline"
           size={compact ? "sm" : "default"}
           role="combobox"
           aria-expanded={open}
@@ -162,7 +162,7 @@ export function DatePicker({
           className={cn(
             "justify-between font-normal",
             compact
-              ? "h-7 max-md:h-11 w-auto min-w-0 gap-1 px-1.5 tabular-nums"
+              ? "h-7 max-md:h-11 w-auto min-w-0 gap-1 px-1.5 tabular-nums bg-muted/60 hover:bg-muted"
               : "w-full min-w-0 md:min-w-40",
             className
           )}
