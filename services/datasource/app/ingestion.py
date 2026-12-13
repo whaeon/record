@@ -14,6 +14,7 @@ validated data.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -26,10 +27,13 @@ from .catalog import READ_SPECS, SNAPSHOT_DATE, WRITE_SPECS, WriteSpec
 from .config import Settings
 from .contract import DATASET_CONTRACTS
 from .db import connect
+from .memberships import apply_diff, diff_memberships, open_memberships
 from .provider import ProviderError, UnsupportedDataset
 from .provider.base import FetchResult
 from .providers import registry
 from .routing import AllSourcesFailed, SourceRouter
+
+log = logging.getLogger("datasource.ingestion")
 
 _routers: dict[int, SourceRouter] = {}
 _routers_lock = __import__("threading").Lock()
@@ -214,12 +218,36 @@ def _skip_if_complete(
     if params.get("start") and params.get("end") and not params.get("date"):
         return None
     if spec.date_col is None:
+        # Snapshots have no "day" to be complete for: the question is whether the
+        # universe was already refreshed today. One snapshot per day is enough;
+        # tomorrow's run must still refresh, so this cannot use the row count.
         day = datetime.now().date().isoformat()
-    else:
-        day = params.get("date")
-        if not day:
-            return None
-        day = str(day)
+        with connect(settings) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    sql.SQL(
+                        "SELECT 1 FROM {}.dataset_days WHERE dataset=%s AND date=%s "
+                        "AND status='success'"
+                    ).format(sql.Identifier(settings.datasource_schema)),
+                    (dataset, day),
+                )
+                if cur.fetchone() is None:
+                    return None
+                present = _coverage_count(conn, settings, dataset, day)
+        return {
+            "dataset": dataset,
+            "run_id": 0,
+            "rows_written": 0,
+            "schema_version": 0,
+            "elapsed_ms": 0,
+            "skipped": "already_complete",
+            "existing_rows": present,
+            "meta": {"path": "precheck", "skipped": "snapshot_fresh", "rows": present},
+        }
+    day = params.get("date")
+    if not day:
+        return None
+    day = str(day)
     with connect(settings) as conn:
         present = _coverage_count(conn, settings, dataset, day)
         floor = _completeness_floor(conn, settings, dataset, day)
@@ -466,15 +494,19 @@ def _record_dataset_day(
     if not date:
         return
     day_status = status if status in ("success", "no_data") else "failed"
-    # Never open a ledger row for a weekend: Saturday/Sunday are never trading
-    # days, so a failed manual attempt must not leave a permanent "failed" day
-    # on the health page. Holiday weekdays are cleaned up by the main app's
+    # Never open a ledger row for a weekend *dated* dataset: Saturday/Sunday are
+    # never trading days, so a failed manual attempt must not leave a permanent
+    # "failed" day on the health page. Snapshot datasets are exempt — their
+    # ledger date is the collection day, and refreshing the universe on a
+    # weekend is legitimate. Holiday weekdays are cleaned up by the main app's
     # ledger heal, which owns the trading calendar.
-    try:
-        if datetime.strptime(date, "%Y-%m-%d").weekday() >= 5:
-            return
-    except ValueError:
-        pass
+    spec = READ_SPECS.get(dataset)
+    if spec is not None and spec.date_col is not None:
+        try:
+            if datetime.strptime(date, "%Y-%m-%d").weekday() >= 5:
+                return
+        except ValueError:
+            pass
     rows = 0
     if day_status == "success":
         with connect(settings) as conn:
@@ -605,6 +637,19 @@ def _update_security_universe(
                 ).format(schema),
                 (day, codes),
             )
+            # T-93: mirror the same snapshot into the interval table so any
+            # historical date can be answered later. Only validated snapshots
+            # reach here, so a truncated response cannot mass-close intervals.
+            diff = diff_memberships(open_memberships(settings), rows, day)
+            apply_diff(settings, diff, day, conn=conn)
+            if diff.total:
+                log.info(
+                    "memberships %s: opened=%d closed=%d replaced=%d",
+                    day,
+                    len(diff.opened),
+                    len(diff.closed),
+                    len(diff.replaced),
+                )
 
 
 def _daily_bar_codes_present(settings: Settings, date: str) -> set[str]:

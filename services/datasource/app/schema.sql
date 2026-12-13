@@ -65,6 +65,27 @@ ALTER TABLE __SCHEMA__.minute_bars SET (
 );
 SELECT add_compression_policy('__SCHEMA__.minute_bars', INTERVAL '7 days', if_not_exists => TRUE);
 
+-- T-93: security-pool memberships as intervals. ``securities`` stays the
+-- current dimension; this table answers "what was the universe on date D" and
+-- "what was this code called then". valid_to NULL means still a member.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.securities_memberships (
+	code TEXT NOT NULL,
+	valid_from TEXT NOT NULL,
+	valid_to TEXT,
+	name TEXT NOT NULL,
+	board TEXT NOT NULL,
+	list_date TEXT,
+	is_st BOOLEAN NOT NULL DEFAULT FALSE,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (code, valid_from),
+	CONSTRAINT securities_memberships_range CHECK (valid_to IS NULL OR valid_to > valid_from)
+);
+CREATE INDEX IF NOT EXISTS idx_securities_memberships_asof
+	ON __SCHEMA__.securities_memberships (valid_from, valid_to);
+CREATE INDEX IF NOT EXISTS idx_securities_memberships_code
+	ON __SCHEMA__.securities_memberships (code, valid_from);
+
 CREATE TABLE IF NOT EXISTS __SCHEMA__.limit_pool (
 	date TEXT NOT NULL,
 	code TEXT NOT NULL,

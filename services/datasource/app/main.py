@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 from . import db
 from .api_datasets import router as datasets_router
@@ -10,6 +12,7 @@ from .config import load_settings
 from .contract import contract_payload
 from .ingestion import get_router
 from .minute_collector import get_collector
+from .provider.akshare_provider import MARKET_TZ
 from .providers import registry
 
 settings = load_settings()
@@ -68,6 +71,29 @@ def intraday() -> dict:
     if collector is None:
         return {"enabled": False, "running": False}
     return collector.status()
+
+
+@app.get("/memberships")
+def memberships(date: str = "", limit: int = 6000) -> dict:
+    """Security-pool membership intervals as they stood on ``date``.
+
+    ``securities`` answers "who is in the pool now"; this answers "who was in it
+    on 2024-06-03, and what were they called then" from the interval table.
+    """
+    from .memberships import as_of
+
+    if not date:
+        date = datetime.now(MARKET_TZ).date().isoformat()
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except ValueError:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "date must be YYYY-MM-DD", "code": "invalid_params"},
+        )
+    limit = max(1, min(int(limit), 10000))
+    rows = as_of(settings, date, limit)
+    return {"date": date, "rows": rows, "total": len(rows)}
 
 
 @app.get("/routing")

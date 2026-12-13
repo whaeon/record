@@ -7,7 +7,7 @@
 
 ## 约定
 
-- 数据集名：`securities` / `daily_bars` / `minute_bars` / `limit_pool` / `free_float` / `suspension`。
+- 数据集名：`securities` / `daily_bars` / `minute_bars` / `limit_pool` / `free_float` / `suspension`。`securities_memberships` 是 `securities` 的派生历史表（非独立上游数据集），见下文。
 - 每个数据集 `schema_version` 独立编号，从 1 起整数递增。
 - 时间一律 ISO8601 TEXT：日期 `YYYY-MM-DD`，时间戳带时区。唯一例外是 `minute_bars.ts`：`TIMESTAMPTZ`（分钟开始时间，`Asia/Shanghai`），用于 TimescaleDB 分块与压缩；见 SPEC「SQL 方言」。
 - 金额单位：元；比率单位：百分数（如涨跌幅 5.23 表示 5.23%）。
@@ -60,6 +60,34 @@
 | 2026-12-12 | 3 | 新增字段 | first_seen_date / last_seen_date / retired_date | 新增股票池存活期字段，用于识别新增与退市；由入库逻辑维护，不来自上游 | 无需上游变更（本地快照差集） | T-77 |
 | 2026-12-02 | 2 | 上游字段变更 | 全部 | 上游来源由「待定稿」→ akshare 交易所列表接口；反映实测响应 | akshare 实测（`docs/archive/datasets/securities-2026-12-02.json`） | T-46 |
 | 2026-12-02 | 1 | 初始定义 | 全部 | —— | 依据 T-44 定稿 | T-44 |
+
+---
+
+## securities_memberships · 股票池区间（T-93）
+
+**用途**：回答「某历史日期的股票池是什么、当时叫什么名字/什么板块/是否 ST」。`securities` 只保留当前维度，本表保存有效期区间与区间内属性。
+**来源**：不是独立上游数据集，由 `securities` 每日快照派生（diff 开/关区间），历史部分由一次性迁移按 `first_seen_date` / `list_date` / `retired_date` 生成。
+**更新频率**：每次通过校验的 `securities` 快照之后。
+
+| 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
+|---|---|---|---|---|---|
+| code | TEXT | 证券代码 | —— | 快照 `代码` | 6 位去前缀 |
+| valid_from | TEXT | 区间起始日（含） | —— | 快照采集日 / 迁移时 `max(first_seen_date, list_date)` | YYYY-MM-DD |
+| valid_to | TEXT，可空 | 区间结束日（不含） | —— | 退出（或属性变化）的快照采集日 / 迁移时 `retired_date` | NULL 表示仍在池内；必须大于 `valid_from` |
+| name | TEXT | 区间内证券简称 | —— | 快照 `名称` | 原样；变化即开新区间 |
+| board | TEXT | 板块 | —— | 快照 `板块` | `main` / `gem` / `star` / `bse` |
+| list_date | TEXT，可空 | 上市日 | —— | 快照 `上市日期` | YYYY-MM-DD |
+| is_st | BOOLEAN | 是否 ST | —— | 快照名称判定 | 原样 |
+| schema_version | INTEGER | 字典版本 | —— | 派生 | 当前 1 |
+| fetched_at | TEXT | 写入时间 | —— | 派生 | 区间开启日 |
+
+**区间规则**：新代码开区间；`name`/`board`/`list_date`/`is_st` 任一变化 → 旧区间在当日关闭、当日开新区间；代码从快照消失 → 当日关闭；无变化不写。同一天内开又关的区间会被删除，不留零长度区间。
+
+**变更记录**
+
+| 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
+|---|---|---|---|---|---|---|
+| 2026-12-13 | 1 | 初始定义 | 全部 | 新增派生表：`code/valid_from/valid_to/name/board/list_date/is_st/schema_version/fetched_at`；PK `(code, valid_from)`；`valid_to` 为 NULL 表示有效 | 迁移实测：5,583 只全部生成初始区间；as-of 计数 2010-01-04=1,517 / 2015-06-01=2,503 / 2020-01-02=3,537 / 2026-12-11=5,583；同快照重复同步产生 0 条新行 | T-93 |
 
 ---
 

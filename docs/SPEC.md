@@ -294,6 +294,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 数据库使用 TimescaleDB（`timescale/timescaledb-ha:pg16`，glibc 构建，集群排序规则 `C.UTF-8`）；`minute_bars` 是 hypertable。扩展由服务启动时 `CREATE EXTENSION IF NOT EXISTS timescaledb` 安装；服务器须以 `shared_preload_libraries=timescaledb` 启动（见 `docker-compose.yml`）。备份/恢复（`pg_dump`/`pg_restore`）到新库时须先创建扩展。镜像与排序规则理由见「技术栈登记」。
 
 #### securities（证券基础）
+> 历史股票池与区间属性见 `securities_memberships`（T-93）；本表只保留当前维度。
 - code TEXT PRIMARY KEY　—— 证券代码（6 位）
 - name TEXT NOT NULL
 - board TEXT NOT NULL　—— `main` / `gem` / `star` / `bse`，CHECK 约束
@@ -307,6 +308,20 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 索引：idx_securities_board (board)
 - 活跃口径：`retired_date IS NULL`。搜索、选股、回填规划与覆盖率分母只用活跃票；退市票保留在表中供历史查询。
 - 快照语义：每次采集是全量快照，不做逐票删除；新增/退市通过快照差集识别，且只在快照通过校验后执行，避免上游异常导致误退市。
+
+#### securities_memberships（股票池区间，T-93）
+- code TEXT NOT NULL
+- valid_from TEXT NOT NULL　—— 区间起始日（含）
+- valid_to TEXT　—— 区间结束日（不含）；NULL 表示当前仍在池内
+- name / board / list_date / is_st　—— 该区间内的属性快照（属性变化即开新区间）
+- schema_version INTEGER NOT NULL
+- fetched_at TEXT NOT NULL
+- PRIMARY KEY (code, valid_from)；CHECK `valid_to IS NULL OR valid_to > valid_from`
+- 索引：idx_securities_memberships_asof (valid_from, valid_to)、idx_securities_memberships_code (code, valid_from)
+- 查询口径（as-of）：`valid_from <= d AND (valid_to IS NULL OR valid_to > d)`
+- 写入规则：每日校验通过的快照与「当前开区间」做 diff——新代码开区间；属性（name/board/list_date/is_st）变化时关闭旧区间并在当日开新区间；消失的代码关闭区间；无变化不写。同一代码多次进出会产生多个区间。只在校验通过的完整快照后执行，截断/失败的响应不会批量关闭区间。
+- 初始化（一次性迁移 `python -m app.migrate_memberships`）：按 `valid_from = max(first_seen_date, list_date)`、`valid_to = retired_date` 生成初始区间；迁移前写 `memberships-backup-<时间>.json.gz`（securities + memberships 两份表），幂等（`ON CONFLICT (code, valid_from) DO NOTHING`）。T-77 之前的代码只有 1970 基线，因此用上市日作为下界，避免「任意历史日期都在池内」。
+- `securities` 仍是当前维度（搜索、选股、回填规划、覆盖率分母用活跃票）；历史 as-of 查询用本表。
 
 #### daily_bars（全市场日线）
 - date TEXT NOT NULL　—— 交易日（YYYY-MM-DD）
@@ -635,6 +650,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 对外按数据集命名，不暴露上游源名。以下为契约：
 - GET  /healthz　［已实现］　返回服务与数据库连通状态 `{status, database, schema}`
 - GET  /capabilities　［已实现］　诊断用：返回 `{sources, matrix}`，列出源与各数据集支持情况（诊断端点，非正式读取路径）
+- GET  /memberships　［已实现·T-93］　查询参数 `date`（`YYYY-MM-DD`，缺省今天）、`limit`（默认 6000，上限 10000）；返回该日股票池区间：`{date, total, rows:[{code, name, board, list_date, is_st, valid_from, valid_to}]}`；口径 `valid_from <= date AND (valid_to IS NULL OR valid_to > date)`；日期非法 400 `invalid_params`
 - GET  /intraday　［已实现·T-91］　分钟线采集线程诊断：`{enabled, running, phase, in_session, trading_day, interval_seconds, poll_seconds, fast_seconds, backoff_seconds, consecutive_success, polls, bars, codes_last, last_poll_at, last_success_at, last_source, last_minute, last_error, rate_limited_at, rate_limit, breakers, spool, ledger_at, reconcile}`；采集关闭时返回 `{enabled:false}`。`phase` 为 `morning`/`lunch`/`afternoon`/`closed`
 - GET  /datasets　［已实现］　返回 `{datasets:[{name, supported, fetch_params, read_params, contract}]}`，覆盖全部规范数据集与当前可采集/可读取参数；`contract` 为该数据集的机器可读采集契约（见 `GET /contract`）
 - GET  /contract　［已实现］　返回 `{datasets:[{name, purpose, default_scheduled, min_rows, coverage_of, coverage_ratio, empty_ok, supports_range, backfillable, snapshot}]}`；这是数据集清单与调度齐全判据的唯一来源，主应用调度器据此决定采集集合与齐全判定，不得内置副本
