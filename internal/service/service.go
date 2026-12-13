@@ -25,6 +25,7 @@ var ErrStrategyRequired = errors.New("strategy_id is required")
 var ErrNameConflict = errors.New("strategy name already exists")
 var ErrNotFound = errors.New("not found")
 var ErrInvalidIR = errors.New("invalid strategy ir")
+var ErrInvalidParams = errors.New("invalid parameters")
 var ErrUnparseable = errors.New("strategy text cannot be parsed")
 var ErrDeleteConfirmRequired = errors.New("confirm=true is required")
 var ErrReorderInvalid = errors.New("ids must list every strategy exactly once")
@@ -204,8 +205,8 @@ func (s *Service) PreviewSelection(ctx context.Context, date string, ir model.St
 }
 
 // StrategyPicks returns one strategy/date pick snapshot.
-func (s *Service) StrategyPicks(ctx context.Context, strategyID int64, date, forwardTo string) (model.SelectionPickList, error) {
-	return s.selection.Picks(ctx, strategyID, date, forwardTo)
+func (s *Service) StrategyPicks(ctx context.Context, strategyID int64, date string, forwardDays int) (model.SelectionPickList, error) {
+	return s.selection.Picks(ctx, strategyID, date, forwardDays)
 }
 
 // StrategyPickDays lists dates that have pick snapshots for a strategy.
@@ -367,6 +368,25 @@ func (s *Service) SetStrategyActive(ctx context.Context, id int64, active bool) 
 	if err := s.strategies.Update(ctx, st, nil); err != nil {
 		return nil, err
 	}
+	return st, nil
+}
+
+// SetStrategyDisplaySource chooses auto or manual numbers on the tracking page.
+func (s *Service) SetStrategyDisplaySource(ctx context.Context, id int64, source string) (*model.Strategy, error) {
+	if source != "auto" && source != "manual" {
+		return nil, fmt.Errorf("%w: source must be auto or manual", ErrInvalidParams)
+	}
+	st, err := s.strategies.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if st == nil {
+		return nil, ErrNotFound
+	}
+	if err := s.strategies.SetDisplaySource(ctx, id, source); err != nil {
+		return nil, err
+	}
+	st.DisplaySource = source
 	return st, nil
 }
 

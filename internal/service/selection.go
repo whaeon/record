@@ -790,7 +790,7 @@ func (s *SelectionService) RunAutoMetrics(ctx context.Context, req AutoMetricsRe
 
 // Picks returns one strategy/date pick snapshot.
 func (s *SelectionService) Picks(
-	ctx context.Context, strategyID int64, date, forwardTo string,
+	ctx context.Context, strategyID int64, date string, forwardDays int,
 ) (model.SelectionPickList, error) {
 	if _, err := parseSelectionDate(date); err != nil {
 		return model.SelectionPickList{}, err
@@ -805,17 +805,14 @@ func (s *SelectionService) Picks(
 	if len(list.Picks) == 0 {
 		return list, nil
 	}
-	// "后续表现": one column per trading day after the pick date, up to the
-	// requested end date (default three trading days, capped at five).
-	if forwardTo != "" {
-		if _, perr := parseSelectionDate(forwardTo); perr != nil {
-			return model.SelectionPickList{}, perr
-		}
-		if forwardTo <= date {
-			return list, nil
-		}
+	// "后续表现": one column per trading day after the pick date.
+	if forwardDays <= 0 {
+		forwardDays = 3
 	}
-	dates := forwardTradingDays(date, forwardTo, 5)
+	if forwardDays > 5 {
+		forwardDays = 5
+	}
+	dates := forwardTradingDays(date, forwardDays)
 	if len(dates) == 0 {
 		return list, nil
 	}
@@ -857,23 +854,16 @@ func (s *SelectionService) Picks(
 	return list, nil
 }
 
-// forwardTradingDays lists the trading days strictly after date, up to end
-// (inclusive) and at most limit. With end empty it returns the next three days.
-func forwardTradingDays(date, end string, limit int) []string {
-	out := make([]string, 0, limit)
+// forwardTradingDays lists the next “days“ trading days strictly after date.
+func forwardTradingDays(date string, days int) []string {
+	out := make([]string, 0, days)
 	cur := date
-	for len(out) < limit {
+	for len(out) < days {
 		cur = nextTradingDay(cur)
 		if cur == "" {
 			break
 		}
-		if end != "" && cur > end {
-			break
-		}
 		out = append(out, cur)
-		if end == "" && len(out) == 3 {
-			break
-		}
 	}
 	return out
 }

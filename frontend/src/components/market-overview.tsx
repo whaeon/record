@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { ApiError } from "@/lib/http"
 import { toastApiError } from "@/lib/notify"
 import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 
@@ -198,6 +199,7 @@ function BucketBars({ up, down, flat }: { up: MarketBucket[]; down: MarketBucket
 export function MarketOverviewPanel() {
   const [date, setDate] = useState<string>(defaultDate)
   const [data, setData] = useState<MarketOverview | null>(null)
+  const [emptyReason, setEmptyReason] = useState("")
   const [loading, setLoading] = useState(true)
   const [reloadTick, setReloadTick] = useState(0)
   const [suspendedOpen, setSuspendedOpen] = useState(false)
@@ -209,12 +211,26 @@ export function MarketOverviewPanel() {
     setLoading(true)
     getMarketOverview(date)
       .then((res) => {
-        if (!cancelled) setData(res)
+        if (!cancelled) {
+          setData(res)
+          setEmptyReason("")
+        }
       })
       .catch((err: unknown) => {
         if (cancelled) return
+        // 收盘前/未采集时该日没有行情是正常状态，不弹告警。
+        const code =
+          err instanceof ApiError && err.body && typeof err.body === "object"
+            ? (err.body as { code?: string }).code
+            : ""
+        if (code === "no_data") {
+          setData(null)
+          setEmptyReason(date === todayISO() ? "今日行情尚未生成（未收盘或未采集）" : "该日没有行情数据")
+          return
+        }
         toastApiError(err, "加载大盘数据失败", () => setReloadTick((n) => n + 1))
         setData(null)
+        setEmptyReason("")
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -253,7 +269,7 @@ export function MarketOverviewPanel() {
           <EmptyState
             icon={Activity}
             title="该日暂无大盘数据"
-            description="换一个交易日，或先采集当日行情。"
+            description={emptyReason || "换一个交易日，或先采集当日行情。"}
           />
         ) : (
           <>

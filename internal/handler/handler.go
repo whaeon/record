@@ -38,6 +38,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	api.GET("/strategies/:id/revisions", h.ListRevisions)
 	api.GET("/strategies/:id", h.GetStrategy)
 	api.PUT("/strategies/:id/active", h.SetStrategyActive)
+	api.PUT("/strategies/:id/display-source", h.SetStrategyDisplaySource)
 	api.PUT("/strategies/:id", h.UpdateStrategy)
 	api.DELETE("/strategies/:id", h.DeleteStrategy)
 

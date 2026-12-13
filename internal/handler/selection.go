@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/whaeon/record/internal/model"
@@ -87,19 +86,39 @@ func (h *Handler) StrategyPicks(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "date is required", "code": "invalid_params"})
 		return
 	}
-	forwardTo := c.Query("forward_to")
-	if forwardTo != "" {
-		if _, err := time.Parse("2006-01-02", forwardTo); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "forward_to must be YYYY-MM-DD", "code": "invalid_params"})
-			return
-		}
+	forwardDays, _ := strconv.Atoi(c.DefaultQuery("forward_days", "3"))
+	if forwardDays < 0 || forwardDays > 5 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "forward_days must be 0..5", "code": "invalid_params"})
+		return
 	}
-	list, err := h.svc.StrategyPicks(c.Request.Context(), id, date, forwardTo)
+	list, err := h.svc.StrategyPicks(c.Request.Context(), id, date, forwardDays)
 	if err != nil {
 		writeSelectionError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, list)
+}
+
+// SetStrategyDisplaySource switches the tracking page between auto snapshots
+// and manually entered metrics for a strategy.
+func (h *Handler) SetStrategyDisplaySource(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Source string `json:"source"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		return
+	}
+	st, err := h.svc.SetStrategyDisplaySource(c.Request.Context(), id, req.Source)
+	if err != nil {
+		writeSelectionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, st)
 }
 
 // StrategyPickDays lists dates that have pick snapshots, newest first.
@@ -181,7 +200,7 @@ func writeSelectionError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "unparseable"})
 	case errors.Is(err, service.ErrInvalidIR):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_ir"})
-	case errors.Is(err, service.ErrInvalidDate):
+	case errors.Is(err, service.ErrInvalidDate), errors.Is(err, service.ErrInvalidParams):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
 	default:
 		writeError(c, err)
