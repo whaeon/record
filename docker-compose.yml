@@ -8,7 +8,15 @@ services:
     # The library must be preloaded even on an existing data directory, so set
     # it on the server command instead of relying on image init.
     image: timescale/timescaledb-ha:pg16
-    command: ["postgres", "-c", "shared_preload_libraries=timescaledb"]
+    # The HA image's initdb profile writes max_connections = 25, which is far
+    # too tight once the API holds one connection per request and the datasource
+    # service opens its own; bursts then fail with "too many clients".
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=timescaledb
+      - -c
+      - max_connections=100
     restart: unless-stopped
     environment:
       POSTGRES_USER: record

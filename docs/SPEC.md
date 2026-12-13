@@ -24,13 +24,14 @@
 - 连接：环境变量 `DATABASE_URL`；缺省 `postgres://record:record@127.0.0.1:5432/record?sslmode=disable`
 - 默认用户 id：环境变量 `DEFAULT_USER_ID`；缺省 `1`。仅用于首次创建 `public.users` 行与 `user_<id>` schema
 - 初始账号：`INITIAL_USERNAME`（缺省 `admin`）、`INITIAL_PASSWORD`（必填）。仅当该用户 `password_hash` 仍为空时写入，已有密码则忽略环境变量
-- 会话：Cookie 名 `sid`，HttpOnly、SameSite=Lax、Path=/；签名密钥 `SESSION_SECRET`（缺省每次启动随机，重启后需重新登录）
+- 会话：Cookie 名 `sid`，HttpOnly、SameSite=Lax、Path=/；签名密钥 `SESSION_SECRET`（缺省每次启动随机，重启后需重新登录）。数据库故障 ≠ 未登录：只有 `sql.ErrNoRows`（会话指向的用户不存在）返回 401，其它查询错误返回 503 `database_unavailable`，不得清除会话或跳登录页
 - 密码哈希：bcrypt（`golang.org/x/crypto/bcrypt`）
 - 备份：启动时与每小时检查；当日尚无文件则 `pg_dump` 到 `BACKUP_DIR`（缺省 `backups/`），文件名 `record-YYYY-MM-DD.sql`，保留最近 3 份；失败只记日志，不阻塞启动。`pg_dump` 主版本须与服务器一致（Compose api 镜像安装 `postgresql-client-16`）
 - TimescaleDB 恢复（T-90 已演练）：备份为整库 `pg_dump`（含 `CREATE EXTENSION timescaledb` 与 `_timescaledb_catalog`）。恢复到新库顺序：① `CREATE EXTENSION IF NOT EXISTS timescaledb`；② `SELECT timescaledb_pre_restore()`；③ 导入备份（`psql -f` 或 `pg_restore`）；④ `SELECT timescaledb_post_restore()`。完成后核对 `timescaledb_information.hypertables` 含 `minute_bars`、压缩策略仍在、各表行数一致
 - 镜像与排序规则：必须用 glibc 构建的 `timescale/timescaledb-ha:pg16`；Alpine 版（`timescale/timescaledb:latest-pg16`）无法报告 collation 版本，会导致 `CREATE DATABASE`（从 `template1`）与 `ALTER DATABASE ... REFRESH COLLATION VERSION` 失败。集群统一 `LANG/LC_ALL=C.UTF-8`：`C.UTF-8` 在 glibc 各版本间排序稳定，基础镜像升级不会让文本索引失效；HA 镜像 `PGDATA=/home/postgres/pgdata/data`，卷挂在 `/home/postgres/pgdata`
 - 备份体积：`minute_bars` 入库后整库 `pg_dump` 显著变大（约 270 MB/日，随分钟行数线性增长），因此只保留最近 3 份；更长期的历史保障靠归档（T-94）而非备份文件堆积
 - 编排：Docker Compose（db healthcheck `pg_isready`；api `depends_on: condition: service_healthy`；api 连库 5 次退避重试后退出，不得 panic）
+- 连接预算（T-95）：数据库 `max_connections=100`（HA 镜像默认 25 过紧，已在 compose 显式覆盖）；主应用连接池 `SetMaxOpenConns(40)`/`SetMaxIdleConns(10)`、空闲 5 分钟回收；数据源服务单进程最多 8 条并发连接。**每个已认证请求只允许占用一条连接**：`WithUserSchema` 借出的连接即该请求的唯一连接，仓储层必须用 `repository.q(ctx, ...)` 取连接（请求上下文里有连接就用它），不得在请求内再向池里借第二条，否则并发达到池容量时会互相等待、整站卡死
 - 前端：React 19 + TypeScript + Vite
 - 样式：Tailwind CSS（dark mode 使用 class 策略）
 - UI 组件：shadcn/ui（通过 CLI 添加）

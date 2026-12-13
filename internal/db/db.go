@@ -60,6 +60,15 @@ func Open(dsn string) (*sql.DB, error) {
 			}
 			continue
 		}
+		// Bound the pool. Every authenticated request borrows a dedicated
+		// connection for its whole lifetime (search_path middleware), so an
+		// unbounded pool turns a request burst into "too many clients" for the
+		// whole server. Queueing here is always better than the database
+		// refusing connections to the datasource service as well.
+		database.SetMaxOpenConns(40)
+		database.SetMaxIdleConns(10)
+		database.SetConnMaxIdleTime(5 * time.Minute)
+		database.SetConnMaxLifetime(30 * time.Minute)
 		return database, nil
 	}
 	return nil, fmt.Errorf("database connection failed after %d retries: %w", maxConnectAttempts, lastErr)

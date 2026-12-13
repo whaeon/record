@@ -76,7 +76,7 @@ func (r *DatasourceRepository) ListRuns(ctx context.Context, filter RunFilter) (
 	args = append(args, limit)
 	query += fmt.Sprintf(` ORDER BY id DESC LIMIT $%d`, len(args))
 
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := q(ctx, r.db).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func (r *DatasourceRepository) ListRuns(ctx context.Context, filter RunFilter) (
 // GetRun returns a single run by id, or sql.ErrNoRows when missing.
 func (r *DatasourceRepository) GetRun(ctx context.Context, id int64) (model.FetchRun, error) {
 	query := `SELECT ` + runColumns + ` FROM datasource.fetch_runs WHERE id = $1`
-	return scanRun(r.db.QueryRowContext(ctx, query, id))
+	return scanRun(q(ctx, r.db).QueryRowContext(ctx, query, id))
 }
 
 // SecurityRow is a securities row needed for screening.
@@ -136,7 +136,7 @@ type FloatRow struct {
 // Securities returns the active universe (retired codes are kept for history
 // but excluded from selection and backfill planning).
 func (r *DatasourceRepository) Securities(ctx context.Context) ([]SecurityRow, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT code, name, board, COALESCE(list_date,''), is_st FROM datasource.securities
 		 WHERE retired_date IS NULL`)
 	if err != nil {
@@ -161,7 +161,7 @@ func (r *DatasourceRepository) BarsByCode(ctx context.Context, code, from, to st
 	if limit <= 0 || limit > 2000 {
 		limit = 1000
 	}
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT date, open, high, low, close, pre_close, pct_chg, volume, amount, turnover
 		 FROM (
 			SELECT date, open, high, low, close, pre_close, pct_chg, volume, amount, turnover
@@ -195,7 +195,7 @@ func (r *DatasourceRepository) BarsByCode(ctx context.Context, code, from, to st
 // WindowAggregates returns (max high - min low)/min low * 100 per code over
 // [from,to], used by windowed IR conditions (e.g. 近10日区间振幅 > 15%).
 func (r *DatasourceRepository) WindowAggregates(ctx context.Context, from, to string) (map[string]float64, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT code, MAX(high), MIN(low) FROM datasource.daily_bars
 		 WHERE date >= $1 AND date <= $2 AND low > 0
 		 GROUP BY code`, from, to)
@@ -217,7 +217,7 @@ func (r *DatasourceRepository) WindowAggregates(ctx context.Context, from, to st
 
 // DailyBars returns all bars for a date.
 func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]BarRow, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT code, open, high, low, close, pre_close, pct_chg FROM datasource.daily_bars WHERE date = $1`, date)
 	if err != nil {
 		return nil, err
@@ -236,7 +236,7 @@ func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]Ba
 
 // LimitPool returns all limit_pool rows for a date.
 func (r *DatasourceRepository) LimitPool(ctx context.Context, date string) ([]LimitRow, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT code, status, consecutive_count FROM datasource.limit_pool WHERE date = $1`, date)
 	if err != nil {
 		return nil, err
@@ -257,7 +257,7 @@ func (r *DatasourceRepository) LimitPool(ctx context.Context, date string) ([]Li
 // before the given date. Free-float shares only; market cap and free-float
 // turnover are derived from the date's close/volume by the caller.
 func (r *DatasourceRepository) FreeFloats(ctx context.Context, date string) ([]FloatRow, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT DISTINCT ON (code) code, effective_date, free_float_shares
 		 FROM datasource.free_float
 		 WHERE effective_date <= $1
@@ -284,14 +284,14 @@ func (r *DatasourceRepository) FreeFloats(ctx context.Context, date string) ([]F
 func (r *DatasourceRepository) DatasetFetched(ctx context.Context, dataset, date string, snapshot bool) (bool, error) {
 	var exists bool
 	if snapshot {
-		err := r.db.QueryRowContext(ctx,
+		err := q(ctx, r.db).QueryRowContext(ctx,
 			`SELECT EXISTS(
 				SELECT 1 FROM datasource.fetch_runs
 				WHERE dataset = $1 AND status = 'success'
 			)`, dataset).Scan(&exists)
 		return exists, err
 	}
-	err := r.db.QueryRowContext(ctx,
+	err := q(ctx, r.db).QueryRowContext(ctx,
 		`SELECT EXISTS(
 			SELECT 1 FROM datasource.fetch_runs
 			WHERE dataset = $1 AND status = 'success'
@@ -388,7 +388,7 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context, cutoff strin
 		LEFT JOIN failed ON failed.dataset = last.dataset
 		LEFT JOIN lastfail ON lastfail.dataset = last.dataset
 		ORDER BY last.dataset`
-	rows, err := r.db.QueryContext(ctx, query, cutoff)
+	rows, err := q(ctx, r.db).QueryContext(ctx, query, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func (r *DatasourceRepository) DatasetDayStats(ctx context.Context, cutoff strin
 // snapshot dataset, or "" when it has never been collected.
 func (r *DatasourceRepository) LatestSnapshotDate(ctx context.Context, dataset string) (string, error) {
 	var date string
-	err := r.db.QueryRowContext(ctx,
+	err := q(ctx, r.db).QueryRowContext(ctx,
 		`SELECT COALESCE(MAX(date), '') FROM datasource.dataset_days
 		 WHERE dataset = $1 AND status = 'success'`, dataset).Scan(&date)
 	return date, err
@@ -421,7 +421,7 @@ func (r *DatasourceRepository) LatestSnapshotDate(ctx context.Context, dataset s
 // is a pure date filter.
 func (r *DatasourceRepository) SnapshotUniverseChanges(ctx context.Context, date string) ([]model.UniverseChange, []model.UniverseChange, error) {
 	query := func(column string) ([]model.UniverseChange, error) {
-		rows, err := r.db.QueryContext(ctx,
+		rows, err := q(ctx, r.db).QueryContext(ctx,
 			`SELECT code, name FROM datasource.securities WHERE `+column+` = $1 ORDER BY code`, date)
 		if err != nil {
 			return nil, err
@@ -451,7 +451,7 @@ func (r *DatasourceRepository) SnapshotUniverseChanges(ctx context.Context, date
 // DatasetFailedDays lists every failed day of a dataset, newest first. It is
 // small in practice: a day leaves this set as soon as a later attempt succeeds.
 func (r *DatasourceRepository) DatasetFailedDays(ctx context.Context, dataset string) ([]model.DatasetFailure, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT date, COALESCE(last_error_code, ''), last_attempt_at,
 		        COALESCE(acknowledged_at, ''), COALESCE(ack_note, '')
 		 FROM datasource.dataset_days
@@ -476,7 +476,7 @@ func (r *DatasourceRepository) DatasetFailedDays(ctx context.Context, dataset st
 // day is not a failed ledger row (nothing to acknowledge).
 func (r *DatasourceRepository) AckDatasetDay(ctx context.Context, dataset, date, note, at string) (bool, error) {
 	var ok int
-	err := r.db.QueryRowContext(ctx,
+	err := q(ctx, r.db).QueryRowContext(ctx,
 		`UPDATE datasource.dataset_days
 		 SET acknowledged_at = $3, ack_note = $4
 		 WHERE dataset = $1 AND date = $2 AND status = 'failed'
@@ -492,7 +492,7 @@ func (r *DatasourceRepository) AckDatasetDay(ctx context.Context, dataset, date,
 
 // AckAllFailed acknowledges every unresolved failed day of a dataset.
 func (r *DatasourceRepository) AckAllFailed(ctx context.Context, dataset, note, at string) (int64, error) {
-	res, err := r.db.ExecContext(ctx,
+	res, err := q(ctx, r.db).ExecContext(ctx,
 		`UPDATE datasource.dataset_days
 		 SET acknowledged_at = $2, ack_note = $3
 		 WHERE dataset = $1 AND status = 'failed' AND acknowledged_at IS NULL`,
@@ -507,7 +507,7 @@ func (r *DatasourceRepository) AckAllFailed(ctx context.Context, dataset, note, 
 // a failed ledger row.
 func (r *DatasourceRepository) UnackDatasetDay(ctx context.Context, dataset, date string) (bool, error) {
 	var ok int
-	err := r.db.QueryRowContext(ctx,
+	err := q(ctx, r.db).QueryRowContext(ctx,
 		`UPDATE datasource.dataset_days
 		 SET acknowledged_at = NULL, ack_note = NULL
 		 WHERE dataset = $1 AND date = $2 AND status = 'failed'
@@ -525,7 +525,7 @@ func (r *DatasourceRepository) UnackDatasetDay(ctx context.Context, dataset, dat
 // for within [from, to], keyed by dataset. A no_data day counts as covered: the
 // source was asked and has nothing, so it is not a coverage gap.
 func (r *DatasourceRepository) DatasetCoveredDates(ctx context.Context, from, to string, minRows int) (map[string]map[string]bool, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT dataset, date FROM datasource.dataset_days
 		 WHERE (status = 'no_data' OR (status = 'success' AND rows >= $3))
 		   AND date >= $1 AND date <= $2`, from, to, minRows)
@@ -556,7 +556,7 @@ func (r *DatasourceRepository) DatasetVersion(ctx context.Context, dataset, date
 	if dataset == "free_float" {
 		// Change-point model: the change points applicable to a date are those
 		// effective on/before it, not just the rows carrying that exact date.
-		err = r.db.QueryRowContext(ctx,
+		err = q(ctx, r.db).QueryRowContext(ctx,
 			`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*)
 			 FROM datasource.free_float WHERE effective_date <= $1`, date,
 		).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
@@ -564,7 +564,7 @@ func (r *DatasourceRepository) DatasetVersion(ctx context.Context, dataset, date
 	}
 	if dataset == "minute_bars" {
 		// High-volume intraday rows deliberately omit per-row fetched_at.
-		err = r.db.QueryRowContext(ctx,
+		err = q(ctx, r.db).QueryRowContext(ctx,
 			`SELECT COALESCE(MAX(schema_version),0), COUNT(*)
 			 FROM datasource.minute_bars WHERE date = $1`, date,
 		).Scan(&dv.SchemaVersion, &dv.Rows)
@@ -583,9 +583,9 @@ func (r *DatasourceRepository) DatasetVersion(ctx context.Context, dataset, date
 		query = fmt.Sprintf(`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*) FROM datasource.%s`, table)
 	}
 	if dataset == "securities" || !hasDate {
-		err = r.db.QueryRowContext(ctx, query).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
+		err = q(ctx, r.db).QueryRowContext(ctx, query).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
 	} else {
-		err = r.db.QueryRowContext(ctx, query, date).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
+		err = q(ctx, r.db).QueryRowContext(ctx, query, date).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
 	}
 	if err != nil {
 		return dv, err
@@ -612,7 +612,7 @@ func datasetTable(dataset string) (string, bool) {
 // or suspension (whichever is later), or "" when both are empty.
 func (r *DatasourceRepository) LatestTradingDate(ctx context.Context) (string, error) {
 	var d sql.NullString
-	err := r.db.QueryRowContext(ctx,
+	err := q(ctx, r.db).QueryRowContext(ctx,
 		`SELECT GREATEST(
 			(SELECT MAX(date) FROM datasource.daily_bars),
 			(SELECT MAX(date) FROM datasource.suspension)
@@ -628,15 +628,15 @@ func (r *DatasourceRepository) LatestTradingDate(ctx context.Context) (string, e
 // appear) left-joined with the date's daily bar, free_float, limit_pool and
 // suspension, sorted by pct_chg descending (suspended/no-bar rows last).
 // An empty q returns no rows. limit caps the result size.
-func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, q string, limit int) ([]model.StockSearchRow, error) {
-	if q == "" {
+func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, query string, limit int) ([]model.StockSearchRow, error) {
+	if query == "" {
 		return []model.StockSearchRow{}, nil
 	}
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	like := "%" + q + "%"
-	rows, err := r.db.QueryContext(ctx,
+	like := "%" + query + "%"
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT s.code, COALESCE(s.name,''), COALESCE(s.board,''),
 			b.close, b.pct_chg, b.turnover, b.amount,
 			ff.free_float_shares * b.close AS free_float_mktcap,
@@ -682,7 +682,7 @@ func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, q string,
 
 // LimitUpCodes returns the set of codes that hit the limit-up pool on a date.
 func (r *DatasourceRepository) LimitUpCodes(ctx context.Context, date string) (map[string]bool, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT code FROM datasource.limit_pool WHERE date = $1 AND status = 'limit_up'`, date)
 	if err != nil {
 		return nil, err
@@ -714,7 +714,7 @@ type MarketBar struct {
 // DailyBarCounts returns the stored daily_bars row count per date in a range.
 // The backtest planner uses it to reject incomplete market days.
 func (r *DatasourceRepository) DailyBarCounts(ctx context.Context, from, to string) (map[string]int, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT date, COUNT(*) FROM datasource.daily_bars
 		 WHERE date >= $1 AND date <= $2 GROUP BY date`, from, to)
 	if err != nil {
@@ -736,14 +736,14 @@ func (r *DatasourceRepository) DailyBarCounts(ctx context.Context, from, to stri
 // ActiveSecurityCount returns the current active universe size.
 func (r *DatasourceRepository) ActiveSecurityCount(ctx context.Context) (int, error) {
 	var n int
-	err := r.db.QueryRowContext(ctx,
+	err := q(ctx, r.db).QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM datasource.securities WHERE retired_date IS NULL`).Scan(&n)
 	return n, err
 }
 
 // DatasetStatuses returns dataset_days statuses per date for one dataset.
 func (r *DatasourceRepository) DatasetStatuses(ctx context.Context, dataset, from, to string) (map[string]string, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT date, status FROM datasource.dataset_days
 		 WHERE dataset = $1 AND date >= $2 AND date <= $3`, dataset, from, to)
 	if err != nil {
@@ -764,7 +764,7 @@ func (r *DatasourceRepository) DatasetStatuses(ctx context.Context, dataset, fro
 // MarketBars returns every daily bar for a date joined with securities
 // board/is_st, for market breadth aggregation.
 func (r *DatasourceRepository) MarketBars(ctx context.Context, date string) ([]MarketBar, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT b.code, COALESCE(s.name,''), b.pct_chg, b.close, b.pre_close,
 		        COALESCE(s.board,''), COALESCE(s.is_st,false)
 		 FROM datasource.daily_bars b
@@ -788,7 +788,7 @@ func (r *DatasourceRepository) MarketBars(ctx context.Context, date string) ([]M
 // Suspensions returns the day's suspended stocks (code/name/reason/start/resume)
 // for the market breadth view, ordered by code.
 func (r *DatasourceRepository) Suspensions(ctx context.Context, date string) ([]model.SuspendedStock, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT code, COALESCE(name,''), COALESCE(reason,''),
 			COALESCE(suspend_start,''), COALESCE(resume_date,'')
 		 FROM datasource.suspension WHERE date = $1 ORDER BY code`, date)
@@ -813,7 +813,7 @@ func (r *DatasourceRepository) Suspensions(ctx context.Context, date string) ([]
 func (r *DatasourceRepository) GetStock(ctx context.Context, date, code string) (model.StockDetail, error) {
 	var d model.StockDetail
 	var suspendStart, suspendEnd, suspendDuration, reason, market, resumeDate sql.NullString
-	err := r.db.QueryRowContext(ctx,
+	err := q(ctx, r.db).QueryRowContext(ctx,
 		`SELECT $1, s.code, COALESCE(s.name,''), COALESCE(s.board,''),
 			COALESCE(s.list_date,''), COALESCE(s.is_st,false),
 			b.open, b.high, b.low, b.close, b.pre_close, b.pct_chg,

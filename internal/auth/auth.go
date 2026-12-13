@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -68,8 +69,13 @@ func (a *CookieAuth) HandleLogin(c *gin.Context) {
 		return
 	}
 	u, err := a.verifyPassword(c.Request.Context(), strings.TrimSpace(req.Username), req.Password)
-	if err != nil {
+	if errors.Is(err, errUnauthorized) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized", "code": "unauthorized"})
+		return
+	}
+	if err != nil {
+		// Credentials were never checked; say so instead of blaming the user.
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database unavailable", "code": "database_unavailable"})
 		return
 	}
 	token, err := issueToken(a.secret, u.ID, time.Now().Add(sessionTTL))
@@ -89,7 +95,7 @@ func (a *CookieAuth) HandleLogout(c *gin.Context) {
 func (a *CookieAuth) HandleMe(c *gin.Context) {
 	u, err := a.CurrentUser(c)
 	if err != nil || u == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized", "code": "unauthorized"})
+		writeAuthError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, u)
@@ -99,13 +105,24 @@ func Middleware(a Authenticator) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		u, err := a.CurrentUser(c)
 		if err != nil || u == nil || u.ID <= 0 {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized", "code": "unauthorized"})
+			writeAuthError(c, err)
+			c.Abort()
 			return
 		}
 		ctx := ContextWithUserID(c.Request.Context(), u.ID)
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
+}
+
+// writeAuthError keeps "not logged in" and "database is down" distinct: only
+// the former must clear the session, the latter is a retryable outage.
+func writeAuthError(c *gin.Context, err error) {
+	if err == nil || errors.Is(err, errUnauthorized) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized", "code": "unauthorized"})
+		return
+	}
+	c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database unavailable", "code": "database_unavailable"})
 }
 
 func ContextWithUserID(ctx context.Context, id int64) context.Context {
@@ -137,8 +154,15 @@ func (a *CookieAuth) loadUser(ctx context.Context, id int64) (*User, error) {
 	err := a.db.QueryRowContext(ctx,
 		`SELECT id, username, name FROM public.users WHERE id = $1`, id,
 	).Scan(&u.ID, &u.Username, &u.Name)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
+		// The cookie names a user that no longer exists: really unauthenticated.
 		return nil, errUnauthorized
+	}
+	if err != nil {
+		// A database problem is not a logout. Reporting it as 401 made every
+		// connection shortage look like the session had expired, so the UI
+		// bounced to the login page instead of showing a retryable outage.
+		return nil, fmt.Errorf("load user %d: %w", id, err)
 	}
 	return &u, nil
 }
@@ -152,8 +176,11 @@ func (a *CookieAuth) verifyPassword(ctx context.Context, username, password stri
 	err := a.db.QueryRowContext(ctx,
 		`SELECT id, username, name, password_hash FROM public.users WHERE username = $1`, username,
 	).Scan(&u.ID, &u.Username, &u.Name, &hash)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errUnauthorized
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load user %q: %w", username, err)
 	}
 	if hash == "" || bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
 		return nil, errUnauthorized
