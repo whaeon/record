@@ -121,6 +121,13 @@ type BarRow struct {
 }
 
 // LimitRow is a limit_pool row.
+// LimitReasonRow is the upstream limit-up/down reason for one code on a date.
+type LimitReasonRow struct {
+	Code      string
+	Reason    string
+	LimitType string
+}
+
 type LimitRow struct {
 	Code             string
 	Status           string
@@ -295,8 +302,11 @@ func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]Ba
 // LimitPool returns all limit_pool rows for a date.
 func (r *DatasourceRepository) LimitPool(ctx context.Context, date string) ([]LimitRow, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT code, status, consecutive_count, COALESCE(industry, '')
-		 FROM datasource.limit_pool WHERE date = $1`, date)
+		`SELECT lp.code, lp.status, lp.consecutive_count,
+		        COALESCE(NULLIF(lp.industry, ''), si.industry, '')
+		 FROM datasource.limit_pool lp
+		 LEFT JOIN datasource.securities_industry si ON si.code = lp.code
+		 WHERE lp.date = $1`, date)
 	if err != nil {
 		return nil, err
 	}
@@ -310,6 +320,28 @@ func (r *DatasourceRepository) LimitPool(ctx context.Context, date string) ([]Li
 		list = append(list, l)
 	}
 	return list, rows.Err()
+}
+
+// LimitReasons returns the day's upstream limit reasons keyed by code. Days
+// without reason data (or collections where the upstream has none) yield an
+// empty map, never an error.
+func (r *DatasourceRepository) LimitReasons(ctx context.Context, date string) (map[string]LimitReasonRow, error) {
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT code, COALESCE(reason,''), COALESCE(limit_type,'')
+		 FROM datasource.limit_reason WHERE date = $1`, date)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]LimitReasonRow, 64)
+	for rows.Next() {
+		var row LimitReasonRow
+		if err := rows.Scan(&row.Code, &row.Reason, &row.LimitType); err != nil {
+			return nil, err
+		}
+		out[row.Code] = row
+	}
+	return out, rows.Err()
 }
 
 // FreeFloats returns each code's latest free-float change point effective on or
@@ -697,6 +729,7 @@ func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, query str
 	like := "%" + query + "%"
 	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT s.code, COALESCE(s.name,''), COALESCE(s.board,''),
+			COALESCE(si.industry,''),
 			b.close, b.pct_chg, b.turnover, b.amount,
 			ff.free_float_shares * b.close AS free_float_mktcap,
 			CASE WHEN ff.free_float_shares > 0 AND b.volume IS NOT NULL
@@ -715,6 +748,7 @@ func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, query str
 		 ) ff ON TRUE
 		 LEFT JOIN datasource.limit_pool lp ON lp.date = $1 AND lp.code = s.code
 		 LEFT JOIN datasource.suspension su ON su.date = $1 AND su.code = s.code
+		 LEFT JOIN datasource.securities_industry si ON si.code = s.code
 		 WHERE (s.code LIKE $2 OR s.name LIKE $2) AND s.retired_date IS NULL
 		 ORDER BY b.pct_chg DESC NULLS LAST, s.code ASC
 		 LIMIT $3`,
@@ -728,7 +762,7 @@ func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, query str
 	for rows.Next() {
 		var row model.StockSearchRow
 		if err := rows.Scan(
-			&row.Code, &row.Name, &row.Board, &row.Close, &row.PctChg,
+			&row.Code, &row.Name, &row.Board, &row.Industry, &row.Close, &row.PctChg,
 			&row.Turnover, &row.Amount, &row.FreeFloatMktcap, &row.FreeFloatTurnover,
 			&row.IsLimitUp, &row.IsFailedLimit, &row.IsSuspended,
 		); err != nil {
@@ -874,7 +908,7 @@ func (r *DatasourceRepository) GetStock(ctx context.Context, date, code string) 
 	var suspendStart, suspendEnd, suspendDuration, reason, market, resumeDate sql.NullString
 	err := q(ctx, r.db).QueryRowContext(ctx,
 		`SELECT $1, s.code, COALESCE(s.name,''), COALESCE(s.board,''),
-			COALESCE(s.list_date,''), COALESCE(s.is_st,false),
+			COALESCE(s.list_date,''), COALESCE(s.is_st,false), COALESCE(si.industry,''),
 			b.open, b.high, b.low, b.close, b.pre_close, b.pct_chg,
 			b.volume, b.amount, b.turnover,
 			ff.free_float_shares * b.close AS free_float_mktcap,
@@ -893,10 +927,11 @@ func (r *DatasourceRepository) GetStock(ctx context.Context, date, code string) 
 		 ) ff ON TRUE
 		 LEFT JOIN datasource.limit_pool lp ON lp.date = $1 AND lp.code = s.code
 		 LEFT JOIN datasource.suspension su ON su.date = $1 AND su.code = s.code
+		 LEFT JOIN datasource.securities_industry si ON si.code = s.code
 		 WHERE s.code = $2`,
 		date, code,
 	).Scan(
-		&d.Date, &d.Code, &d.Name, &d.Board, &d.ListDate, &d.IsST,
+		&d.Date, &d.Code, &d.Name, &d.Board, &d.ListDate, &d.IsST, &d.Industry,
 		&d.Open, &d.High, &d.Low, &d.Close, &d.PreClose, &d.PctChg,
 		&d.Volume, &d.Amount, &d.Turnover, &d.FreeFloatMktcap, &d.FreeFloatTurnover,
 		&d.LimitStatus, &d.ConsecutiveCount,

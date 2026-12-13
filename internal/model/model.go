@@ -451,6 +451,7 @@ type StockSearchRow struct {
 	IsLimitUp         bool     `json:"is_limit_up"`
 	IsFailedLimit     bool     `json:"is_failed_limit"`
 	IsSuspended       bool     `json:"is_suspended"`
+	Industry          string   `json:"industry"`
 }
 
 // StockSearchResult is the search response envelope.
@@ -498,6 +499,10 @@ type LimitStock struct {
 	PctChg           float64 `json:"pct_chg"`
 	ConsecutiveCount *int    `json:"consecutive_count"`
 	Industry         string  `json:"industry"`
+	// Reason is the upstream limit-up/down reason (同花顺), empty when the day
+	// has no reason data or the upstream has none for this code.
+	Reason    string `json:"reason"`
+	LimitType string `json:"limit_type"`
 }
 
 // MarketOverview is the day's market breadth snapshot: up/down/flat counts,
@@ -529,6 +534,7 @@ type StockDetail struct {
 	Board             string           `json:"board"`
 	ListDate          string           `json:"list_date"`
 	IsST              bool             `json:"is_st"`
+	Industry          string           `json:"industry"`
 	Open              *float64         `json:"open"`
 	High              *float64         `json:"high"`
 	Low               *float64         `json:"low"`

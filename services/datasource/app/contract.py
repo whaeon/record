@@ -91,6 +91,14 @@ DATASET_CONTRACTS: dict[str, DatasetContract] = {
         min_rows=1,
         backfillable=True,
     ),
+    "limit_reason": DatasetContract(
+        name="limit_reason",
+        purpose="涨跌停原因（同花顺）",
+        default_scheduled=True,
+        min_rows=0,
+        empty_ok=True,
+        backfillable=True,
+    ),
     "free_float": DatasetContract(
         name="free_float",
         purpose="自由流通股本与市值",

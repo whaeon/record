@@ -97,6 +97,22 @@ READ_SPECS: dict[str, ReadSpec] = {
         sort=("date", "code"),
         extra_eq=("status",),
     ),
+    "limit_reason": ReadSpec(
+        table="limit_reason",
+        columns=(
+            "date",
+            "code",
+            "status",
+            "reason",
+            "limit_type",
+            "schema_version",
+            "fetched_at",
+        ),
+        date_col="date",
+        has_code=True,
+        sort=("date", "code"),
+        extra_eq=("status",),
+    ),
     "free_float": ReadSpec(
         table="free_float",
         columns=(
@@ -219,6 +235,18 @@ WRITE_SPECS: dict[str, WriteSpec] = {
             "pct",
             "consecutive_count",
             "industry",
+            "schema_version",
+        ),
+        conflict_keys=("date", "code"),
+    ),
+    "limit_reason": WriteSpec(
+        table="limit_reason",
+        columns=(
+            "date",
+            "code",
+            "status",
+            "reason",
+            "limit_type",
             "schema_version",
         ),
         conflict_keys=("date", "code"),

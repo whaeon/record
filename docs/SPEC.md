@@ -390,6 +390,26 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PRIMARY KEY (date, code)；索引：idx_limit_pool_date_status (date, status)
 - 同一代码同一日只保留最终状态一行，优先级 `limit_down` > `limit_up` > `failed`，保证主键与主应用 join 不产生重复行
 
+#### limit_reason（涨跌停原因，同花顺）［已实现·T-102］
+- date TEXT NOT NULL　—— 交易日（YYYY-MM-DD）
+- code TEXT NOT NULL
+- status TEXT NOT NULL　—— `limit_up` / `limit_down`，CHECK 约束
+- reason TEXT　—— 上游原因文本（如「冰雪运动+健身器材+DeepSeek概念」），可空
+- limit_type TEXT　—— 涨停类型（换手板/一字板等），仅涨停池提供
+- schema_version INTEGER NOT NULL
+- fetched_at TEXT NOT NULL
+- PRIMARY KEY (date, code)；索引：idx_limit_reason_date_status (date, status)
+- 来源：东财三个池没有原因字段，本表单独采集同花顺数据中心；跌停池上游无原因，`reason` 留空，不做推断
+- 未收盘/未发布时上游返回 total=0，属合法空结果（契约 `empty_ok=true`），只写运行记录
+
+#### securities_industry（行业映射，申万行业分类）［已实现·T-102］
+- code TEXT PRIMARY KEY
+- industry TEXT NOT NULL　—— 申万二级行业名称（如「半导体」「软件开发」），重名后缀 Ⅱ/Ⅲ 已去掉
+- source TEXT NOT NULL　—— 当前固定 `sw_2021`
+- fetched_at TEXT NOT NULL
+- 维护：`python -m app.sync_industry`（`--dry-run` 只看统计）拉申万《个股行业分类变动历史》与巨潮《申万行业分类标准》，按 code 覆盖更新。两份文件都成功才写库，重复执行幂等；行业是慢变量，按月刷新即可
+- 用途：个股详情、搜索结果、涨跌停清单的行业展示；`limit_pool.industry` 为空时回退读本表。本表是维度表，不参与行情数据集缺口判定
+
 #### free_float（自由流通股本变更点）
 - effective_date TEXT NOT NULL　—— 股本变更生效日（YYYY-MM-DD）
 - code TEXT NOT NULL
@@ -726,7 +746,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 #### 个股搜索与详情（Go，`/api/stocks/*`）［已实现］
 主应用直接只读 `datasource` schema 做 join，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
 - GET /api/stocks/search　［已实现］　查询参数 `q`（代码或名称，名称模糊匹配，如「京」命中多只）、`date`（可选，缺省最新交易日）、`limit`（默认 200，最大 500）；返回 `{date, rows:[{code, name, board, close, pct_chg, turnover, amount, free_float_mktcap, free_float_turnover, is_limit_up, is_failed_limit, is_suspended}]}`，按 `pct_chg` 降序；`q` 为空返回空列表；无当日 `daily_bars` 返回 422 `no_data`
-- GET /api/stocks/{code}　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回单只个股详情 `{date, code, name, board, list_date, is_st, open, high, low, close, pre_close, pct_chg, volume, amount, turnover, free_float_mktcap, free_float_turnover, limit_status, consecutive_count, suspension:{is_suspended, suspend_start, suspend_end, suspend_duration, reason, market, resume_date}|null}`；无该代码当日行情 404 `no_data`
+- GET /api/stocks/{code}　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回单只个股详情 `{date, code, name, board, list_date, is_st, industry, open, high, low, close, pre_close, pct_chg, volume, amount, turnover, free_float_mktcap, free_float_turnover, limit_status, consecutive_count, suspension:{is_suspended, suspend_start, suspend_end, suspend_duration, reason, market, resume_date}|null}`；无该代码当日行情 404 `no_data`
 - GET /api/stocks/{code}/bars　［已实现］　日 K 线只读查询，参数 `from` / `to`（可选，`YYYY-MM-DD`，缺省不设限）、`limit`（默认 1000，上限 2000，取最近 N 根）；返回 `{code, from, to, bars:[{date, open, high, low, close, pre_close, pct_chg, volume, amount, turnover}]}`，按日期升序；参数非法 400 `invalid_params`；无数据返回空数组（不是 404）；只读 `datasource.daily_bars`，不推算缺失交易日
 - `turnover` 为行情换手率（流通口径），`free_float_turnover` 为自由流通换手率（volume / free_float_shares × 100），两者分别命名；`free_float_mktcap` 由当日 close × 最新变更点股本派生
 - 值由前端格式化（% / 亿 / 万 / 手），接口只回原始数值与状态标记
@@ -734,8 +754,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 #### 大盘全景（Go，`/api/market/*`）［已实现］
 主应用直接只读 `datasource` schema 聚合，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
-- GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, limit_down_from_pool, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}], limit_up_stocks:[{code,name,board,pct_chg,consecutive_count}], limit_down_stocks:[...]}`；无当日 `daily_bars` 返回 422 `no_data`
-  - 涨跌停清单与计数同源：清单由统计涨跌停的同一根 `daily_bars` 循环产出，`limit_up_stocks.length === limit_up`、`limit_down_stocks.length === limit_down`；涨停按 `pct_chg` 降序、跌停按 `pct_chg` 升序；`consecutive_count` 仅在涨停池/跌停池提供该行时有值，价格推算的跌停为 `null`
+- GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, limit_down_from_pool, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}], limit_up_stocks:[{code,name,board,pct_chg,consecutive_count,industry,reason,limit_type}], limit_down_stocks:[...]}`；无当日 `daily_bars` 返回 422 `no_data`
+  - 涨跌停清单与计数同源：清单由统计涨跌停的同一根 `daily_bars` 循环产出，`limit_up_stocks.length === limit_up`、`limit_down_stocks.length === limit_down`；涨跌幅优先（涨停降序、跌停升序）、同幅度按 `consecutive_count` 降序；`consecutive_count` 仅在涨停池/跌停池提供该行时有值，价格推算的跌停为 `null`；`industry` 优先取 `limit_pool.industry`（上游池自带），为空时回退 `securities_industry`；`reason` / `limit_type` 来自 `limit_reason`（无采集或上游无原因时为空串）
   - 涨跌家数：按 `daily_bars.pct_chg` 正/负/零统计；停牌股当日无行情，计入 `flat`，并单独计入 `suspended`
   - 涨停家数：取 `limit_pool.status='limit_up'` 的代码集合
   - 跌停家数：优先取 `limit_pool.status='limit_down'` 的代码集合（仅当该日池数据由含跌停池的 `schema_version >= 3` 写入时）；无池数据或仅有旧版池数据时回退按板块涨跌停比率（北交所 30%、创业板/科创板 20%、主板 10%，主板 ST 同样 10%）反推跌停价（四舍五入到分），收盘价触及即计，并以 `limit_down_from_pool=false` 说明是推算值

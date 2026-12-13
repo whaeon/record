@@ -14,6 +14,8 @@ export type LimitStock = {
   pct_chg: number
   consecutive_count: number | null
   industry: string
+  reason: string
+  limit_type: string
 }
 
 // 停牌清单条目。

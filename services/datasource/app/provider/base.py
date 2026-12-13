@@ -15,6 +15,7 @@ DATASETS: tuple[str, ...] = (
     "daily_bars",
     "minute_bars",
     "limit_pool",
+    "limit_reason",
     "free_float",
     "suspension",
 )

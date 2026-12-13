@@ -80,6 +80,7 @@ def trading_days(settings: Settings) -> set[str]:
     nothing (cumulative volume never moves), so the graceful degradation is
     safe, just noisier.
     """
+    global _calendar_cache
     today = datetime.now(MARKET_TZ).date().isoformat()
     with _calendar_lock:
         if _calendar_cache and _calendar_cache[0] == today:

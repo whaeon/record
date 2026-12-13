@@ -114,6 +114,27 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.limit_pool (
 	fetched_at TEXT NOT NULL,
 	PRIMARY KEY (date, code)
 );
+-- 涨跌停原因（同花顺）。东财三个池没有原因字段，单独成表。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.limit_reason (
+	date TEXT NOT NULL,
+	code TEXT NOT NULL,
+	status TEXT NOT NULL CHECK (status IN ('limit_up', 'limit_down')),
+	reason TEXT,
+	limit_type TEXT,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (date, code)
+);
+CREATE INDEX IF NOT EXISTS idx_limit_reason_date_status ON __SCHEMA__.limit_reason (date, status);
+
+-- 全市场行业映射（新浪行业分类）。当前维度表，按 code 覆盖更新。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.securities_industry (
+	code TEXT PRIMARY KEY,
+	industry TEXT NOT NULL,
+	source TEXT NOT NULL DEFAULT '',
+	fetched_at TEXT NOT NULL
+);
+
 -- Industry of a limit stock, as reported by the upstream pools (T-101c).
 ALTER TABLE __SCHEMA__.limit_pool ADD COLUMN IF NOT EXISTS industry TEXT;
 CREATE INDEX IF NOT EXISTS idx_limit_pool_date_status ON __SCHEMA__.limit_pool (date, status);

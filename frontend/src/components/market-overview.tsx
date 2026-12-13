@@ -126,6 +126,12 @@ function LimitListDialog({
                   {s.consecutive_count != null ? (
                     <span className="text-muted-foreground">连板 {s.consecutive_count}</span>
                   ) : null}
+                  {s.limit_type ? (
+                    <span className="text-muted-foreground">{s.limit_type}</span>
+                  ) : null}
+                  {s.reason ? (
+                    <span className="w-full text-[11px] text-muted-foreground">原因：{s.reason}</span>
+                  ) : null}
                   <span
                     className={`ml-auto tabular-nums ${
                       s.pct_chg > 0

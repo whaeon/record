@@ -172,7 +172,7 @@ func NewSchedulerService(
 	autoLookback := envInt("AUTO_BACKFILL_LOOKBACK_DAYS", 365)
 	autoRange := envInt("AUTO_BACKFILL_RANGE_DAYS", 20)
 	autoAttempts := envInt("AUTO_BACKFILL_MAX_ATTEMPTS", 3)
-	autoDatasets := []string{"daily_bars", "limit_pool", "suspension", "free_float"}
+	autoDatasets := []string{"daily_bars", "limit_pool", "limit_reason", "suspension", "free_float"}
 	if raw := strings.TrimSpace(os.Getenv("AUTO_BACKFILL_DATASETS")); raw != "" {
 		parsed := []string{}
 		for _, p := range strings.Split(raw, ",") {
@@ -1104,15 +1104,15 @@ func unitParams(base map[string]any) map[string]any {
 
 // backfillUnitsForRange expands a job range into per-day units, but only over
 // trading days for datasets whose upstream publishes nothing on weekends and
-// holidays (limit_pool / suspension). Asking for a non-trading day would only
-// add a no_data ledger row that can never become real data.
+// holidays (limit_pool / limit_reason / suspension). Asking for a non-trading
+// day would only add a no_data ledger row that can never become real data.
 func backfillUnitsForRange(dataset, from, to string) ([]string, error) {
 	days, err := dateRange(from, to)
 	if err != nil {
 		return nil, err
 	}
 	switch dataset {
-	case "limit_pool", "suspension":
+	case "limit_pool", "limit_reason", "suspension":
 		trading := make([]string, 0, len(days))
 		for _, day := range days {
 			if calendar.IsTradingDay(day) {

@@ -14,6 +14,7 @@ export type StockSearchRow = {
   is_limit_up: boolean
   is_failed_limit: boolean
   is_suspended: boolean
+  industry: string
 }
 
 export type StockSearchResult = {
@@ -39,6 +40,7 @@ export type StockDetail = {
   board: string
   list_date: string
   is_st: boolean
+  industry: string
   open: number | null
   high: number | null
   low: number | null

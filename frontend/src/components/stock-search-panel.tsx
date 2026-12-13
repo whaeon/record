@@ -99,6 +99,7 @@ export function StockSearchPanel({ date }: { date?: string }) {
                 <span className="font-medium">{row.name}</span>
                 <span className="ml-2 text-xs text-muted-foreground">
                   {row.code} · {BOARD_LABELS[row.board] ?? row.board}
+                  {row.industry ? ` · ${row.industry}` : ""}
                 </span>
               </span>
               <span className={`shrink-0 tabular-nums ${pctToneClass(row.pct_chg)}`}>

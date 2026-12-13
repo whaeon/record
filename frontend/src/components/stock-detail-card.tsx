@@ -73,6 +73,7 @@ function DetailBody({ detail }: { detail: StockDetail }) {
         <Field label="最高" value={formatPrice(detail.high)} />
         <Field label="最低" value={formatPrice(detail.low)} />
         <Field label="昨收" value={formatPrice(detail.pre_close)} />
+        <Field label="行业" value={detail.industry || "—"} />
         <Field label="换手率" value={formatTurnover(detail.turnover)} />
         <Field label="自由流通换手" value={formatTurnover(detail.free_float_turnover)} />
         <Field label="成交量" value={formatVolumeLots(detail.volume)} />

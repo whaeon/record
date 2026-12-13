@@ -794,6 +794,11 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 		return model.MarketOverview{}, err
 	}
 
+	reasons, err := s.runs.LimitReasons(ctx, date)
+	if err != nil {
+		return model.MarketOverview{}, err
+	}
+
 	limitUpCodes := make(map[string]bool, 256)
 	limitDownCodes := make(map[string]bool, 64)
 	limitStreaks := make(map[string]*int, len(limits))
@@ -842,6 +847,7 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 				Code: b.Code, Name: b.Name, Board: b.Board,
 				PctChg: b.PctChg, ConsecutiveCount: limitStreaks[b.Code],
 				Industry: limitIndustry[b.Code],
+				Reason:   reasons[b.Code].Reason, LimitType: reasons[b.Code].LimitType,
 			})
 		}
 		if fromPool {
@@ -851,6 +857,7 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 					Code: b.Code, Name: b.Name, Board: b.Board,
 					PctChg: b.PctChg, ConsecutiveCount: limitStreaks[b.Code],
 					Industry: limitIndustry[b.Code],
+					Reason:   reasons[b.Code].Reason, LimitType: reasons[b.Code].LimitType,
 				})
 			}
 		} else if isLimitDown(b) {
