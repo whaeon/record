@@ -68,6 +68,21 @@ SELECT add_compression_policy('__SCHEMA__.minute_bars', INTERVAL '7 days', if_no
 -- T-93: security-pool memberships as intervals. ``securities`` stays the
 -- current dimension; this table answers "what was the universe on date D" and
 -- "what was this code called then". valid_to NULL means still a member.
+-- T-94: what has been exported out of PostgreSQL and detached. The parquet file
+-- is the source of truth for an archived year; this row is the manifest.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.archive_manifest (
+	dataset TEXT NOT NULL,
+	period TEXT NOT NULL,
+	path TEXT NOT NULL,
+	rows BIGINT NOT NULL,
+	min_date TEXT NOT NULL,
+	max_date TEXT NOT NULL,
+	checksum TEXT NOT NULL,
+	size_bytes BIGINT NOT NULL,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (dataset, period)
+);
+
 CREATE TABLE IF NOT EXISTS __SCHEMA__.securities_memberships (
 	code TEXT NOT NULL,
 	valid_from TEXT NOT NULL,

@@ -55,6 +55,11 @@ def ensure_schema(settings: Settings) -> None:
     with connect(settings) as conn:
         conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
         conn.execute(ddl)
+    # daily_bars is a yearly partitioned table; the DDL above creates it as a
+    # plain table on a fresh database, so this converts/migrates it in place.
+    from .partitions import ensure_daily_partitions
+
+    ensure_daily_partitions(settings)
 
 
 def check_database(settings: Settings) -> bool:

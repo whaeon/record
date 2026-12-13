@@ -47,6 +47,7 @@
 - 框架：FastAPI + uvicorn（`services/datasource`）
 - 数据访问：psycopg 3（参数化 SQL，禁止 ORM）
 - 行情数据源：akshare（证券名单、日线历史、涨停池、停复牌、东财分钟）+ 腾讯/新浪 HTTP 适配（当日批量日线、腾讯分钟 mkline）
+- 归档：`pyarrow`（日线冷归档 Parquet 读写，T-94）
 - 依赖锁定：`services/datasource/requirements.txt`（实时版本：fastapi 0.165.0 / uvicorn 0.55.0 / pydantic 2.14.4 / psycopg 3.3.9 / akshare 1.20.73）
 - 端口：环境变量 `DATASOURCE_PORT`；缺省 `8090`
 - schema：环境变量 `DATASOURCE_SCHEMA`；缺省 `datasource`
@@ -308,6 +309,16 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 索引：idx_securities_board (board)
 - 活跃口径：`retired_date IS NULL`。搜索、选股、回填规划与覆盖率分母只用活跃票；退市票保留在表中供历史查询。
 - 快照语义：每次采集是全量快照，不做逐票删除；新增/退市通过快照差集识别，且只在快照通过校验后执行，避免上游异常导致误退市。
+
+#### 日线分区与冷归档（T-94）
+- `daily_bars` 为 `PARTITION BY RANGE (date)` 的按年分区表，主键 `(date, code)` 含分区键；分区名 `daily_bars_yYYYY`，边界 `['YYYY-01-01','YYYY+1-01-01')`。服务启动时幂等迁移（旧表改名 → 建分区表 → 建各年份分区 → 拷贝 → 校验行数 → 删旧表，单事务，失败回滚）；新年份按需建分区（进程内缓存），跨年第一天写入不会失败。
+- 热存窗口：当前年 + 前 2 个自然年（`HOT_YEARS=2`）。更早年份由 `python -m app.archive_daily` 归档：导出 `archive/daily_bars/year=YYYY.parquet`（zstd）→ 回读校验（行数、日期范围、内容校验和）→ 写 `archive_manifest` → `DETACH PARTITION` 并删除分区。任一步失败都不 detach。
+- 校验和：对按 `(date, code)` 排序的行做规范化哈希（浮点用 `repr`，NULL 用固定标记），PostgreSQL 侧与 Parquet 侧必须一致才允许删除分区。
+- `archive_manifest(dataset, period, path, rows, min_date, max_date, checksum, size_bytes, created_at)` 是归档清单；`period` 为 `YYYY`。
+- 取回：`python -m app.archive_daily --restore-year YYYY` 按清单校验校验和后重建分区并导入，`ON CONFLICT (date, code) DO NOTHING`——**不覆盖**已存在的热数据，重复执行只会计为 skipped。归档文件永不自动删除。
+- 备份：`./archive` 纳入备份集；主应用备份任务在 `pg_dump` 之后把归档目录打成 `backups/archive-YYYY-MM-DD.tar.gz`（保留份数与 dump 相同）。容器内 `DATASOURCE_ARCHIVE_DIR`（数据源，缺省 `/app/archive`）与 `ARCHIVE_DIR`（主应用，缺省 `/archive`）指向同一 bind mount。
+- 查询路径不变：按 `date`/`code` 的查询经分区裁剪，`GET /api/stocks/{code}/bars`、选股与回测无需改动。
+- 技术栈：`pyarrow`（Parquet 读写）。
 
 #### securities_memberships（股票池区间，T-93）
 - code TEXT NOT NULL

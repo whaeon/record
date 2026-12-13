@@ -40,9 +40,19 @@ services:
       retries: 10
 
   api:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     build:
       context: .
       dockerfile: Dockerfile
+      # Build containers use the host network so the host proxy (often on
+      # 127.0.0.1) and the host route are reachable. Runtime stays on the
+      # compose network.
+      network: host
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        APT_MIRROR: ${APT_MIRROR:-}
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://record:record@db:5432/record?sslmode=disable
@@ -51,7 +61,18 @@ services:
       INITIAL_PASSWORD: ${INITIAL_PASSWORD:?set INITIAL_PASSWORD}
       SESSION_SECRET: ${SESSION_SECRET:-compose-session-secret}
       BACKUP_DIR: /backups
+      # Cold daily_bars archives: the backup job tars this next to the dump.
+      ARCHIVE_DIR: /archive
       DATASOURCE_URL: http://datasource:8090
+      # Runtime outbound proxy (optional), separate from the build-time one.
+      # A container cannot reach the host's 127.0.0.1, so use
+      # http://host.docker.internal:<port> (mapped below) or a LAN address.
+      # Inheriting the host HTTP_PROXY here would break every internal call,
+      # which is why these are distinct variables.
+      HTTP_PROXY: ${RUNTIME_HTTP_PROXY:-}
+      HTTPS_PROXY: ${RUNTIME_HTTPS_PROXY:-}
+      NO_PROXY: ${RUNTIME_NO_PROXY:-localhost,127.0.0.1,::1,db,api,datasource,web,host.docker.internal}
+
       TZ: ${TZ:-Asia/Shanghai}
       # 缺省值由后端内置（见 docs/SPEC.md「定时调度」）；此处留空即用内置缺省，
       # 避免 compose 与代码各写一份缺省值造成漂移。
@@ -70,6 +91,7 @@ services:
       AUTO_BACKFILL_DATASETS: ${AUTO_BACKFILL_DATASETS:-}
     volumes:
       - ./backups:/backups
+      - ./archive:/archive:ro
     depends_on:
       db:
         condition: service_healthy
@@ -100,9 +122,18 @@ services:
       retries: 10
 
   datasource:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     build:
       context: ./services/datasource
       dockerfile: Dockerfile
+      # See the api service: build-time host networking reaches the host proxy.
+      network: host
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        APT_MIRROR: ${APT_MIRROR:-}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://record:record@db:5432/record?sslmode=disable
@@ -110,12 +141,25 @@ services:
       DATASOURCE_SCHEMA: datasource
       FREE_FLOAT_CSV_DIR: /app/data/free_float
       DATASOURCE_INTRADAY_SPOOL_DIR: /app/spool
+      DATASOURCE_ARCHIVE_DIR: /app/archive
       TZ: ${TZ:-Asia/Shanghai}
+      # Runtime outbound proxy (optional), separate from the build-time one.
+      # A container cannot reach the host's 127.0.0.1, so use
+      # http://host.docker.internal:<port> (mapped below) or a LAN address.
+      # Inheriting the host HTTP_PROXY here would break every internal call,
+      # which is why these are distinct variables.
+      HTTP_PROXY: ${RUNTIME_HTTP_PROXY:-}
+      HTTPS_PROXY: ${RUNTIME_HTTPS_PROXY:-}
+      NO_PROXY: ${RUNTIME_NO_PROXY:-localhost,127.0.0.1,::1,db,api,datasource,web,host.docker.internal}
+
     volumes:
       - ./services/datasource/data:/app/data
       # Raw snapshot spool: derived data with a 30-day retention, kept off the
       # database (see SPEC「分钟线采集」).
       - spool:/app/spool
+      # Cold daily_bars archives (Parquet). Part of the backup set: an archived
+      # year lives here, not in PostgreSQL (see SPEC「日线分区与冷归档」).
+      - ./archive:/app/archive
     depends_on:
       db:
         condition: service_healthy

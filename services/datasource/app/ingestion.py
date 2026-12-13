@@ -823,6 +823,13 @@ def _upsert(settings: Settings, spec: WriteSpec, rows: list[dict[str, Any]]) -> 
         + ((fetched_at,) if spec.has_fetched_at else ())
         for row in rows
     ]
+    if spec.table == "daily_bars":
+        # Yearly partitions are created on demand so the first trading day of a
+        # new year cannot fail with "no partition of relation found".
+        from .partitions import ensure_partition_for_date
+
+        for day in {str(row.get("date")) for row in rows if row.get("date")}:
+            ensure_partition_for_date(settings, day)
     with connect(settings) as conn:
         with conn.cursor() as cur:
             cur.executemany(query, values)

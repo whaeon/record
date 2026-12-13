@@ -101,13 +101,48 @@ docker compose up -d
 
 不加 `--build` 的 `docker compose up` 复用现有镜像，不会触发编译。
 
+### 网络与代理（构建/运行时）
+
+**Docker 构建和容器都不继承宿主机的代理**，容器里的 `127.0.0.1` 也不是宿主机。国内网络下最常见的症状就是 `docker compose build datasource` 卡在 `pip install`（拉 pyarrow 等）。三种一次性解法，任选其一：
+
+1. **仓库级（推荐，跟着项目走）**：复制 `.env.example` 为 `.env`。构建和运行是两套变量，因为容器看不到宿主机的 `127.0.0.1`：
+   ```bash
+   # 构建（build 用 host 网络，可以直接写宿主机 127.0.0.1）
+   HTTP_PROXY=http://127.0.0.1:7897
+   HTTPS_PROXY=http://127.0.0.1:7897
+
+   # 运行（容器内，必须走 host.docker.internal 或局域网地址）
+   RUNTIME_HTTP_PROXY=http://host.docker.internal:7897
+   RUNTIME_HTTPS_PROXY=http://host.docker.internal:7897
+   ```
+   compose 已把 `RUNTIME_NO_PROXY` 默认设为包含 `db/api/datasource/web`，并且 api/datasource 都加了 `host.docker.internal` 映射。**不要**把宿主机的 `HTTP_PROXY` 直接透传给运行容器——容器里它是死地址，会把数据库和内部请求一起带进代理。
+2. **机器级（所有项目生效）**：在 `~/.docker/config.json` 写
+   ```json
+   {"proxies":{"default":{"httpProxy":"http://172.17.0.1:7890","httpsProxy":"http://172.17.0.1:7890","noProxy":"localhost,127.0.0.1"}}}
+   ```
+   影响 `docker run` / `docker build` / `docker compose`。
+3. **守护进程级（拉镜像也要走代理时）**：`/etc/systemd/system/docker.service.d/http-proxy.conf` 写 `[Service]` 下的 `Environment="HTTP_PROXY=..."`，然后 `systemctl daemon-reload && systemctl restart docker`。镜像拉取是 daemon 做的，只有这一层能覆盖。
+
+构建阶段已默认使用 **host 网络**（`build.network: host`），所以宿主机上的 `127.0.0.1:7890` 代理在构建时也能直接用；运行阶段仍走 compose 网络。
+
+构建慢的另一半原因常常是带宽而不是代理：实测到 `deb.debian.org` 的速率在几十 kB/s 到几 MB/s 之间大幅波动，而到清华镜像稳定在 ~19 MB/s。换源写进 `.env` 即可（这一步对构建速度的影响最直接）：
+
+```
+PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+APT_MIRROR=http://mirrors.tuna.tsinghua.edu.cn
+```
+
+`build-essential` 只在装依赖时需要；如果 `.env` 里配了 `PIP_INDEX_URL` 且所有依赖都有预编译 wheel，构建会明显变快。
+
 ## 数据持久化
 
 | 内容 | 位置 | 类型 |
 |---|---|---|
 | 业务数据与已采集数据 | `pgdata` 命名卷 | named volume |
-| 数据库备份（保留 14 天） | `./backups` | bind mount |
+| 数据库备份（保留 3 份） | `./backups` | bind mount |
 | 免费流通 CSV（手动导入） | `./services/datasource/data` | bind mount |
+| 分钟线原始快照 spool（30 天） | `spool` 命名卷 | named volume |
+| 日线冷归档 Parquet | `./archive` | bind mount（纳入备份） |
 
 `docker compose down` 只删容器/网络，保留数据；`docker compose down -v` 会删除命名卷，请谨慎。
 

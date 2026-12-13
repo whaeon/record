@@ -20,3 +20,10 @@ Thumbs.db
 
 # Free-float CSV imports (manual data, not committed)
 services/datasource/data/
+
+# Local compose overrides (proxy, passwords). .env.example is tracked.
+.env
+
+# Cold daily_bars archives (Parquet). Data, not source.
+archive/*
+!archive/.gitkeep
