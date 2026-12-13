@@ -159,7 +159,7 @@ export default function TrackingPage() {
     } finally {
       setLoadingPicks(false)
     }
-  }, [])
+  }, [forwardDays])
 
   // Strategy change: load its snapshot dates and jump to the newest one.
   useEffect(() => {
@@ -415,7 +415,7 @@ export default function TrackingPage() {
           />
           <div className="flex items-center gap-0.5 rounded-lg border border-border bg-background p-0.5">
             <span className="px-1 text-[11px] text-muted-foreground">后续</span>
-            {[1, 2, 3, 5].map((n) => (
+            {[1, 2, 3].map((n) => (
               <Button
                 key={n}
                 type="button"

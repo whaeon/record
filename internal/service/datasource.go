@@ -797,8 +797,12 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 	limitUpCodes := make(map[string]bool, 256)
 	limitDownCodes := make(map[string]bool, 64)
 	limitStreaks := make(map[string]*int, len(limits))
+	limitIndustry := make(map[string]string, len(limits))
 	for _, l := range limits {
 		limitStreaks[l.Code] = l.ConsecutiveCount
+		if l.Industry != "" {
+			limitIndustry[l.Code] = l.Industry
+		}
 		switch l.Status {
 		case "limit_up":
 			limitUpCodes[l.Code] = true
@@ -837,6 +841,7 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 			overview.LimitUpStocks = append(overview.LimitUpStocks, model.LimitStock{
 				Code: b.Code, Name: b.Name, Board: b.Board,
 				PctChg: b.PctChg, ConsecutiveCount: limitStreaks[b.Code],
+				Industry: limitIndustry[b.Code],
 			})
 		}
 		if fromPool {
@@ -845,6 +850,7 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 				overview.LimitDownStocks = append(overview.LimitDownStocks, model.LimitStock{
 					Code: b.Code, Name: b.Name, Board: b.Board,
 					PctChg: b.PctChg, ConsecutiveCount: limitStreaks[b.Code],
+					Industry: limitIndustry[b.Code],
 				})
 			}
 		} else if isLimitDown(b) {
@@ -856,11 +862,26 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 	}
 	// Strongest first for limit-ups, weakest first for limit-downs; lists are
 	// derived from the same bar loop as the counts, so lengths always agree.
-	sort.Slice(overview.LimitUpStocks, func(i, j int) bool {
-		return overview.LimitUpStocks[i].PctChg > overview.LimitUpStocks[j].PctChg
+	streak := func(v *int) int {
+		if v == nil {
+			return 0
+		}
+		return *v
+	}
+	// 涨跌幅大的在前；幅度相同时连板数多的在前。
+	sort.SliceStable(overview.LimitUpStocks, func(i, j int) bool {
+		a, b := overview.LimitUpStocks[i], overview.LimitUpStocks[j]
+		if a.PctChg != b.PctChg {
+			return a.PctChg > b.PctChg
+		}
+		return streak(a.ConsecutiveCount) > streak(b.ConsecutiveCount)
 	})
-	sort.Slice(overview.LimitDownStocks, func(i, j int) bool {
-		return overview.LimitDownStocks[i].PctChg < overview.LimitDownStocks[j].PctChg
+	sort.SliceStable(overview.LimitDownStocks, func(i, j int) bool {
+		a, b := overview.LimitDownStocks[i], overview.LimitDownStocks[j]
+		if a.PctChg != b.PctChg {
+			return a.PctChg < b.PctChg
+		}
+		return streak(a.ConsecutiveCount) > streak(b.ConsecutiveCount)
 	})
 	// Suspended stocks have no bar that day; they count as flat.
 	overview.Flat += len(suspended)

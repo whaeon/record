@@ -125,6 +125,7 @@ type LimitRow struct {
 	Code             string
 	Status           string
 	ConsecutiveCount *int
+	Industry         string
 }
 
 // FloatRow is the latest free_float change point for a code as of a date.
@@ -294,7 +295,8 @@ func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]Ba
 // LimitPool returns all limit_pool rows for a date.
 func (r *DatasourceRepository) LimitPool(ctx context.Context, date string) ([]LimitRow, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT code, status, consecutive_count FROM datasource.limit_pool WHERE date = $1`, date)
+		`SELECT code, status, consecutive_count, COALESCE(industry, '')
+		 FROM datasource.limit_pool WHERE date = $1`, date)
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +304,7 @@ func (r *DatasourceRepository) LimitPool(ctx context.Context, date string) ([]Li
 	list := make([]LimitRow, 0, 256)
 	for rows.Next() {
 		var l LimitRow
-		if err := rows.Scan(&l.Code, &l.Status, &l.ConsecutiveCount); err != nil {
+		if err := rows.Scan(&l.Code, &l.Status, &l.ConsecutiveCount, &l.Industry); err != nil {
 			return nil, err
 		}
 		list = append(list, l)

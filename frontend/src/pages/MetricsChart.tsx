@@ -307,6 +307,7 @@ export default function MetricsChart() {
   const [noteDates, setNoteDates] = useState<Set<string>>(new Set())
   const [pendingDate, setPendingDate] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
+  const [metricSource, setMetricSource] = useState<"manual" | "auto">("manual")
   const [sealThreshold, setSealThreshold] = useState(loadSealThreshold)
   const [thresholdDraft, setThresholdDraft] = useState(String(loadSealThreshold()))
   const isMobile = useMediaQuery("(max-width: 767px)")
@@ -418,8 +419,8 @@ export default function MetricsChart() {
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    // 回顾页只展示手动录入的指标；自动筛选结果在「策略追踪」查看。
-    listMetrics({ from, to, source: "manual" })
+    // 手动 / 自动 两组数据分开取，图表按选择展示；默认手动录入。
+    listMetrics({ from, to, source: metricSource })
       .then((list) => {
         if (!cancelled) setRows(list)
       })
@@ -435,7 +436,7 @@ export default function MetricsChart() {
     return () => {
       cancelled = true
     }
-  }, [from, to, reloadTick])
+  }, [from, to, reloadTick, metricSource])
 
   const groups = useMemo(() => {
     return strategies
@@ -668,6 +669,26 @@ export default function MetricsChart() {
               <Expand className="size-4" />
               全览
             </Button>
+            <div className="inline-flex h-7 items-center rounded-lg border border-border bg-background p-0.5">
+              <Button
+                type="button"
+                size="xs"
+                variant={metricSource === "manual" ? "default" : "ghost"}
+                onClick={() => setMetricSource("manual")}
+                title="展示手动录入的指标"
+              >
+                手动
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={metricSource === "auto" ? "default" : "ghost"}
+                onClick={() => setMetricSource("auto")}
+                title="展示每日自动筛选计算出的指标"
+              >
+                自动
+              </Button>
+            </div>
             <Button type="button" size="sm" onClick={() => openEntry()}>
               录入
             </Button>

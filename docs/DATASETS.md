@@ -178,6 +178,7 @@
 | close | DOUBLE | 收盘价 | 元 | 三池 `最新价` | 原样 |
 | pct | DOUBLE | 涨跌幅 | % | 三池 `涨跌幅` | 原样 |
 | consecutive_count | INTEGER | 连板数 / 连续跌停数 | 板 | 涨停池 `连板数`；跌停池 `连续跌停` | 对应池直取；炸板池无此列，留空 |
+| industry | TEXT，可空 | 所属行业 | —— | 三个池的 `所属行业` | 原样；上游无「涨跌停原因」字段，不编造 |
 | schema_version | INTEGER | 字典版本 | —— | 派生 | 当前版本 |
 | fetched_at | TEXT | 采集时间 | —— | 派生 | ISO8601 |
 
@@ -186,6 +187,7 @@
 | 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
 |---|---|---|---|---|---|---|
 | 2026-12-12 | 4 | 范围限制变更 | 全部 | 范围限制补充：历史按交易日逐日请求；超出上游窗口的 `out_of_range` 由采集编排记 `dataset_days.status=no_data`（不写行、不判作业失败）；字段语义与映射不变 | 实测 `2024-01-02`/`2024-01-03` 三池均空、记 `no_data` 且写入 0 行；`2026-12-04`/`2026-12-07` 正常返回 121/116 行 | T-72 |
+| 2026-12-13 | 5 | 新增字段 | industry | 新增 `industry`（所属行业），来自三个池的 `所属行业`；schema_version 4→5；历史行未回填为 NULL | akshare 实测 `stock_zt_pool_em`/`stock_zt_pool_zbgc_em`/`stock_zt_pool_dtgc_em` 均含 `所属行业` 列 | T-101c |
 | 2026-12-12 | 3 | 新增字段/语义变更 | status、limit_price、consecutive_count | 新增 `status='limit_down'`（东财跌停池）；跌停行 `limit_price=close`、`consecutive_count=连续跌停`；同代码多池并存按 `limit_down > limit_up > failed` 取最终状态 | akshare 实测 `stock_zt_pool_dtgc_em(date='20261211')` 返回 6 行，列含 `连续跌停`；样本 `docs/archive/datasets/limit_pool-2026-12-11.json` | T-68 |
 | 2026-12-02 | 2 | 上游字段变更 | 全部 | 上游来源由「待定稿」→ 东财涨停池/炸板池；涨停池缺涨停价（由涨跌幅反推）、炸板池缺连板数（留空） | akshare 实测（`docs/archive/datasets/limit_pool-2026-12-02.json`） | T-47 |
 | 2026-12-02 | 1 | 初始定义 | 全部 | —— | 依据 T-44 定稿 | T-44 |

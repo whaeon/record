@@ -384,6 +384,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - close DOUBLE PRECISION
 - pct DOUBLE PRECISION　—— 涨跌幅（%）
 - consecutive_count INTEGER　—— 连板数（`limit_up`）或连续跌停数（`limit_down`）；`failed` 为空
+- industry TEXT　—— 所属行业（三个池的 `所属行业`，可空；上游没有「涨跌停原因」字段）
 - schema_version INTEGER NOT NULL
 - fetched_at TEXT NOT NULL
 - PRIMARY KEY (date, code)；索引：idx_limit_pool_date_status (date, status)

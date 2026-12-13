@@ -37,7 +37,7 @@ SECURITIES_SCHEMA_VERSION = 3
 # sina_batch) so mixed-source days never write inconsistent versions.
 DAILY_BARS_SCHEMA_VERSION = 4
 MINUTE_BARS_SCHEMA_VERSION = 1
-LIMIT_POOL_SCHEMA_VERSION = 4
+LIMIT_POOL_SCHEMA_VERSION = 5
 SUSPENSION_SCHEMA_VERSION = 2
 CALL_TIMEOUT = 30.0
 # Canonical intraday timestamps are Shanghai local time.
@@ -716,6 +716,9 @@ class AkshareProvider:
                         "close": close,
                         "pct": _to_float(r.get("涨跌幅")),
                         "consecutive_count": consecutive,
+                        "industry": (str(r.get("所属行业")).strip() or None)
+                        if r.get("所属行业") is not None
+                        else None,
                         "schema_version": LIMIT_POOL_SCHEMA_VERSION,
                     }
                 )

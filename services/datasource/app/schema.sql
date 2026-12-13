@@ -109,10 +109,13 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.limit_pool (
 	close DOUBLE PRECISION,
 	pct DOUBLE PRECISION,
 	consecutive_count INTEGER,
+	industry TEXT,
 	schema_version INTEGER NOT NULL,
 	fetched_at TEXT NOT NULL,
 	PRIMARY KEY (date, code)
 );
+-- Industry of a limit stock, as reported by the upstream pools (T-101c).
+ALTER TABLE __SCHEMA__.limit_pool ADD COLUMN IF NOT EXISTS industry TEXT;
 CREATE INDEX IF NOT EXISTS idx_limit_pool_date_status ON __SCHEMA__.limit_pool (date, status);
 -- Idempotent migration: older deployments only allow limit_up/failed.
 ALTER TABLE __SCHEMA__.limit_pool DROP CONSTRAINT IF EXISTS limit_pool_status_check;

@@ -497,6 +497,7 @@ type LimitStock struct {
 	Board            string  `json:"board"`
 	PctChg           float64 `json:"pct_chg"`
 	ConsecutiveCount *int    `json:"consecutive_count"`
+	Industry         string  `json:"industry"`
 }
 
 // MarketOverview is the day's market breadth snapshot: up/down/flat counts,

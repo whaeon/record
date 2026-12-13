@@ -118,6 +118,11 @@ function LimitListDialog({
                   <span className="font-medium tabular-nums">{s.code}</span>
                   <span>{s.name}</span>
                   <span className="text-muted-foreground">{BOARD_LABELS[s.board] ?? s.board}</span>
+                  {s.industry ? (
+                    <span className="rounded bg-muted/60 px-1 text-[11px] text-muted-foreground">
+                      {s.industry}
+                    </span>
+                  ) : null}
                   {s.consecutive_count != null ? (
                     <span className="text-muted-foreground">连板 {s.consecutive_count}</span>
                   ) : null}
