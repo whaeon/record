@@ -371,7 +371,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - spool：每次轮询写一个 gzip JSONL 到 `DATASOURCE_INTRADAY_SPOOL_DIR/minute/YYYY-MM-DD/HHMMSS-<source>.jsonl.gz`，每行 `[code, price, cum_volume, cum_amount]`；保留 `DATASOURCE_INTRADAY_SPOOL_RETAIN_DAYS`（缺省 30）天；不进 PostgreSQL，可离线重算。
 - 聚合：以分钟开始时间标记；`open`/`close` 取分钟内首/末样本最新价，`high`/`low` 取样本极值；`volume`/`amount` 为上游累计值相对上一分钟末样本的差分（当日首分钟以 0 起算，含集合竞价量）；无成交量的分钟跳过；跨分钟缺口后的一根以自身首样本为基线，避免把缺口量重复计入。
 - 台账：每 20 次轮询与收盘后按当日实际行数刷新 `dataset_days`，保证健康页行数与库内一致。
-- 盘后对账（`15:05` 起，每日一次）：按当日 `daily_bars` 交易代码比较实际 bar 数，期望值取当日 95 分位 bar 数（至少 `200`，容忍 2 根边界）；缺口按批用上游分钟 K 线补，单次最多 `DATASOURCE_INTRADAY_RECONCILE_MAX_BATCHES`（缺省 20）批，剩余缺口保留并可在状态里看到。北交所默认不补（东财 push2 限流）。
+- 盘后对账（`15:05` 起，每日一次）：按当日 `daily_bars` 交易代码比较实际 bar 数（当日 `daily_bars` 覆盖不足 90% 时改用 `securities_memberships` 的 as-of 股票池作为目标，避免只补到当日残缺名单里的代码），期望值取当日 95 分位 bar 数（至少 `200`，容忍 2 根边界）；缺口按批用上游分钟 K 线补，单次最多 `DATASOURCE_INTRADAY_RECONCILE_MAX_BATCHES`（缺省 20）批，剩余缺口保留并可在状态里看到。北交所默认不补，`--bse` 时由新浪分钟 K 线补齐（不再依赖东财 push2）。
 - 诊断：`GET /intraday` 与 `GET /routing` 的 `intraday` 字段返回运行状态（`running`/`phase`/`in_session`/`interval_seconds`/`polls`/`bars`/`last_poll_at`/`last_success_at`/`last_source`/`last_error`/`rate_limit`/`breakers`/`spool`/`reconcile`）。
 - 运维工具：`python -m app.minute_tools status|replay|reconcile|simulate`（离线重算、对账、合成样本自检）。
 - 配置（环境变量）：`DATASOURCE_INTRADAY_{ENABLED,POLL_SECONDS,FAST_SECONDS,BACKOFF_SECONDS,SPOOL_DIR,SPOOL_RETAIN_DAYS,RECONCILE_MIN_BARS,RECONCILE_AFTER,RECONCILE_BATCH_SIZE,RECONCILE_MAX_BATCHES,FORCE_SESSION}`

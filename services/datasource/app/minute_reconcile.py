@@ -65,6 +65,17 @@ def split_batches(items: Iterable[str], size: int) -> list[list[str]]:
     return [items[i : i + size] for i in range(0, len(items), size)]
 
 
+def _universe_as_of(settings: Settings, day: str) -> list[str]:
+    """Codes that were listed on ``day`` (empty when the interval table is empty)."""
+    from .memberships import as_of
+
+    try:
+        rows = as_of(settings, day, limit=10000)
+    except Exception:  # noqa: BLE001 - never block a rescue on this lookup
+        return []
+    return [str(row["code"]) for row in rows]
+
+
 def _expected_bars(counts: dict[str, int]) -> int:
     """A normal full-session bar count for the day (95th percentile).
 
@@ -96,7 +107,17 @@ def gap_report(
     counts = bar_counts(settings, day)
     expected = _expected_bars(counts)
     threshold = max(min_bars, expected - tolerance) if expected else min_bars
-    target = list(dict.fromkeys(codes)) if codes else traded_codes(settings, day)
+    if codes:
+        target = list(dict.fromkeys(codes))
+    else:
+        target = traded_codes(settings, day)
+        # A day whose daily bars were only partially collected (an old gap)
+        # undercounts the universe badly: rescuing only those codes would leave
+        # most of the market without minutes. Fall back to the as-of universe
+        # from the membership intervals when the daily set is clearly short.
+        as_of_codes = _universe_as_of(settings, day)
+        if as_of_codes and len(target) < 0.9 * len(as_of_codes):
+            target = as_of_codes
     missing = [code for code in target if counts.get(code, 0) < threshold]
     bse = [code for code in missing if exchange_prefix(code) == "bj"]
     main = [code for code in missing if exchange_prefix(code) != "bj"]
