@@ -57,6 +57,9 @@ type DatePickerProps = {
   mode: "filter" | "entry"
   dates?: string[]
   tradingOnly?: boolean
+  // bare renders without its own border/background, for use inside a grouped
+  // control that already provides the surface.
+  bare?: boolean
   id?: string
   disabled?: boolean
   compact?: boolean
@@ -70,6 +73,7 @@ export function DatePicker({
   mode,
   dates = [],
   tradingOnly,
+  bare,
   id,
   disabled,
   compact,
@@ -153,7 +157,7 @@ export function DatePicker({
         <Button
           id={id}
           type="button"
-          variant="outline"
+          variant={bare ? "ghost" : "outline"}
           size={compact ? "sm" : "default"}
           role="combobox"
           aria-expanded={open}

@@ -38,7 +38,6 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	api.GET("/strategies/:id/revisions", h.ListRevisions)
 	api.GET("/strategies/:id", h.GetStrategy)
 	api.PUT("/strategies/:id/active", h.SetStrategyActive)
-	api.PUT("/strategies/:id/display-source", h.SetStrategyDisplaySource)
 	api.PUT("/strategies/:id", h.UpdateStrategy)
 	api.DELETE("/strategies/:id", h.DeleteStrategy)
 
@@ -267,7 +266,7 @@ func (h *Handler) UpdateMetric(c *gin.Context) {
 }
 
 func (h *Handler) ListMetrics(c *gin.Context) {
-	list, err := h.svc.ListMetrics(c.Request.Context(), c.Query("from"), c.Query("to"), c.Query("strategy_id"))
+	list, err := h.svc.ListMetrics(c.Request.Context(), c.Query("from"), c.Query("to"), c.Query("strategy_id"), c.Query("source"))
 	if err != nil {
 		writeError(c, err)
 		return

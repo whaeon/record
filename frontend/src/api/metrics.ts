@@ -35,11 +35,13 @@ export async function listMetrics(params?: {
   from?: string
   to?: string
   strategy_id?: number | "all"
+  source?: "auto" | "manual"
 }): Promise<StrategyMetric[]> {
   const q = new URLSearchParams()
   if (params?.from) q.set("from", params.from)
   if (params?.to) q.set("to", params.to)
   if (params?.strategy_id !== undefined) q.set("strategy_id", String(params.strategy_id))
+  if (params?.source) q.set("source", params.source)
   const qs = q.toString()
   const res = await apiFetch(qs ? `/api/metrics?${qs}` : "/api/metrics")
   return parseJson<StrategyMetric[]>(res)

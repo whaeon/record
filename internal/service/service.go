@@ -25,7 +25,6 @@ var ErrStrategyRequired = errors.New("strategy_id is required")
 var ErrNameConflict = errors.New("strategy name already exists")
 var ErrNotFound = errors.New("not found")
 var ErrInvalidIR = errors.New("invalid strategy ir")
-var ErrInvalidParams = errors.New("invalid parameters")
 var ErrUnparseable = errors.New("strategy text cannot be parsed")
 var ErrDeleteConfirmRequired = errors.New("confirm=true is required")
 var ErrReorderInvalid = errors.New("ids must list every strategy exactly once")
@@ -371,25 +370,6 @@ func (s *Service) SetStrategyActive(ctx context.Context, id int64, active bool) 
 	return st, nil
 }
 
-// SetStrategyDisplaySource chooses auto or manual numbers on the tracking page.
-func (s *Service) SetStrategyDisplaySource(ctx context.Context, id int64, source string) (*model.Strategy, error) {
-	if source != "auto" && source != "manual" {
-		return nil, fmt.Errorf("%w: source must be auto or manual", ErrInvalidParams)
-	}
-	st, err := s.strategies.GetByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if st == nil {
-		return nil, ErrNotFound
-	}
-	if err := s.strategies.SetDisplaySource(ctx, id, source); err != nil {
-		return nil, err
-	}
-	st.DisplaySource = source
-	return st, nil
-}
-
 func (s *Service) ReorderStrategies(ctx context.Context, ids []int64) error {
 	list, err := s.strategies.List(ctx)
 	if err != nil {
@@ -553,7 +533,7 @@ func (s *Service) UpdateMetric(ctx context.Context, id int64, m *model.StrategyM
 	return m, nil
 }
 
-func (s *Service) ListMetrics(ctx context.Context, from, to, strategyIDRaw string) ([]model.StrategyMetric, error) {
+func (s *Service) ListMetrics(ctx context.Context, from, to, strategyIDRaw, source string) ([]model.StrategyMetric, error) {
 	if from != "" {
 		if err := validateDate(from); err != nil {
 			return nil, err
@@ -583,7 +563,7 @@ func (s *Service) ListMetrics(ctx context.Context, from, to, strategyIDRaw strin
 		}
 		strategyID = id
 	}
-	list, err := s.metrics.List(ctx, from, to, strategyID)
+	list, err := s.metrics.List(ctx, from, to, strategyID, source)
 	if err != nil {
 		return nil, err
 	}
@@ -598,7 +578,7 @@ func (s *Service) ListMetricDates(ctx context.Context) ([]string, error) {
 }
 
 func (s *Service) ExportMetricsCSV(ctx context.Context) ([]byte, error) {
-	list, err := s.ListMetrics(ctx, "", "", "")
+	list, err := s.ListMetrics(ctx, "", "", "", "")
 	if err != nil {
 		return nil, err
 	}

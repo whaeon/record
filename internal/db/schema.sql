@@ -12,8 +12,6 @@ ALTER TABLE __SCHEMA__.strategies ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT
 ALTER TABLE __SCHEMA__.strategies ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE __SCHEMA__.strategies ADD COLUMN IF NOT EXISTS params TEXT NOT NULL DEFAULT '{}';
 UPDATE __SCHEMA__.strategies SET sort_order = id WHERE sort_order = 0;
--- T-99: which numbers the tracking page shows when a manual metric exists.
-ALTER TABLE __SCHEMA__.strategies ADD COLUMN IF NOT EXISTS display_source TEXT NOT NULL DEFAULT 'auto';
 CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_revisions (
 	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	strategy_id INTEGER NOT NULL,

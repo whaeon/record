@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/whaeon/record/internal/model"
 )
@@ -101,9 +100,9 @@ func (r *StrategyRepository) GetByID(ctx context.Context, id int64) (*model.Stra
 	var s model.Strategy
 	var paramsRaw, irRaw string
 	err := q(ctx, r.db).QueryRowContext(ctx,
-		`SELECT id, name, current_detail, params, ir, is_active, sort_order, display_source, created_at, updated_at FROM strategies WHERE id = $1`,
+		`SELECT id, name, current_detail, params, ir, is_active, sort_order, created_at, updated_at FROM strategies WHERE id = $1`,
 		id,
-	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &irRaw, &s.IsActive, &s.SortOrder, &s.DisplaySource, &s.CreatedAt, &s.UpdatedAt)
+	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &irRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -119,9 +118,9 @@ func (r *StrategyRepository) GetByName(ctx context.Context, name string) (*model
 	var s model.Strategy
 	var paramsRaw, irRaw string
 	err := q(ctx, r.db).QueryRowContext(ctx,
-		`SELECT id, name, current_detail, params, ir, is_active, sort_order, display_source, created_at, updated_at FROM strategies WHERE name = $1`,
+		`SELECT id, name, current_detail, params, ir, is_active, sort_order, created_at, updated_at FROM strategies WHERE name = $1`,
 		name,
-	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &irRaw, &s.IsActive, &s.SortOrder, &s.DisplaySource, &s.CreatedAt, &s.UpdatedAt)
+	).Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &irRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -135,7 +134,7 @@ func (r *StrategyRepository) GetByName(ctx context.Context, name string) (*model
 
 func (r *StrategyRepository) List(ctx context.Context) ([]model.Strategy, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT id, name, current_detail, params, ir, is_active, sort_order, display_source, created_at, updated_at FROM strategies ORDER BY sort_order ASC, id ASC`,
+		`SELECT id, name, current_detail, params, ir, is_active, sort_order, created_at, updated_at FROM strategies ORDER BY sort_order ASC, id ASC`,
 	)
 	if err != nil {
 		return nil, err
@@ -146,7 +145,7 @@ func (r *StrategyRepository) List(ctx context.Context) ([]model.Strategy, error)
 	for rows.Next() {
 		var s model.Strategy
 		var paramsRaw, irRaw string
-		if err := rows.Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &irRaw, &s.IsActive, &s.SortOrder, &s.DisplaySource, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.CurrentDetail, &paramsRaw, &irRaw, &s.IsActive, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
 		s.Params = decodeParams(paramsRaw)
@@ -154,15 +153,6 @@ func (r *StrategyRepository) List(ctx context.Context) ([]model.Strategy, error)
 		list = append(list, s)
 	}
 	return list, rows.Err()
-}
-
-// SetDisplaySource chooses which numbers the tracking page shows for a strategy
-// when a manual metric exists for the day.
-func (r *StrategyRepository) SetDisplaySource(ctx context.Context, id int64, source string) error {
-	_, err := q(ctx, r.db).ExecContext(ctx,
-		`UPDATE strategies SET display_source = $2, updated_at = $3 WHERE id = $1`,
-		id, source, time.Now().UTC().Format(time.RFC3339))
-	return err
 }
 
 func (r *StrategyRepository) Update(ctx context.Context, s *model.Strategy, revision *model.StrategyRevision) error {
@@ -390,7 +380,7 @@ func nullableInt(v *int) sql.NullInt64 {
 	return sql.NullInt64{Int64: int64(*v), Valid: true}
 }
 
-func (r *MetricRepository) List(ctx context.Context, from, to string, strategyID int64) ([]model.StrategyMetric, error) {
+func (r *MetricRepository) List(ctx context.Context, from, to string, strategyID int64, source string) ([]model.StrategyMetric, error) {
 	query := metricSelect + ` WHERE TRUE`
 	args := make([]any, 0, 3)
 	if from != "" {
@@ -404,6 +394,10 @@ func (r *MetricRepository) List(ctx context.Context, from, to string, strategyID
 	if strategyID > 0 {
 		args = append(args, strategyID)
 		query += fmt.Sprintf(` AND m.strategy_id = $%d`, len(args))
+	}
+	if source != "" {
+		args = append(args, source)
+		query += fmt.Sprintf(` AND m.source = $%d`, len(args))
 	}
 	query += ` ORDER BY m.date ASC, s.name ASC`
 
@@ -641,15 +635,13 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 	}
 	// Attach the same day's metric so the UI can flag manual overrides whose
 	// total intentionally differs from the engine snapshot.
-	var metricTotal, metricLimitUp, metricFailed int
+	var metricTotal int
 	var metricSource string
 	if err := q(ctx, r.db).QueryRowContext(ctx,
-		`SELECT total_picks, limit_up_count, failed_limit_count, source FROM strategy_metrics
+		`SELECT total_picks, source FROM strategy_metrics
 		 WHERE date = $2 AND strategy_id = $1`, strategyID, date,
-	).Scan(&metricTotal, &metricLimitUp, &metricFailed, &metricSource); err == nil {
+	).Scan(&metricTotal, &metricSource); err == nil {
 		out.MetricTotal = metricTotal
-		out.MetricLimitUp = metricLimitUp
-		out.MetricFailedLimit = metricFailed
 		out.MetricSource = metricSource
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return out, err

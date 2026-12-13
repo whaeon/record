@@ -418,7 +418,8 @@ export default function MetricsChart() {
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    listMetrics({ from, to })
+    // 回顾页只展示手动录入的指标；自动筛选结果在「策略追踪」查看。
+    listMetrics({ from, to, source: "manual" })
       .then((list) => {
         if (!cancelled) setRows(list)
       })
@@ -565,6 +566,7 @@ export default function MetricsChart() {
               id="from"
               mode="filter"
               compact
+              bare
               value={from}
               dates={existingDates}
               displayValue={compactDateLabel(from, to)}
@@ -580,6 +582,7 @@ export default function MetricsChart() {
               id="to"
               mode="filter"
               compact
+              bare
               value={to}
               dates={existingDates}
               displayValue={compactDateLabel(to, from)}

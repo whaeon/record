@@ -116,7 +116,6 @@ type Strategy struct {
 	IR            StrategyIR     `json:"ir"`
 	IsActive      bool           `json:"is_active"`
 	SortOrder     int            `json:"sort_order"`
-	DisplaySource string         `json:"display_source"`
 	CreatedAt     string         `json:"created_at"`
 	UpdatedAt     string         `json:"updated_at"`
 }

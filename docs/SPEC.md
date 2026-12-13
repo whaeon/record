@@ -547,12 +547,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PUT    /api/strategies/:id/active ［已实现］　body `{ "is_active": true|false }`；停用不删历史数据、不生成 revision
 - DELETE /api/strategies/:id?confirm=true ［已实现］　未带 confirm 且存在关联数据 409；带 confirm 级联删除
 - GET    /api/strategies/:id/revisions ［已实现］　changed_at 倒序，每条含 detail、ir 与 params 快照
-- PUT    /api/strategies/:id/display-source ［已实现·T-101b］　body `{source: "auto"|"manual"}`；设置该策略的追踪页显示来源（手动录入与自动快照同时存在时用哪组数字），写 `strategies.display_source`（缺省 `auto`）；非法值 400，不存在 404
 - GET    /api/strategies/:id/picks ［已实现·T-80/T-101］　查询参数 `date`（必填）、`forward_days`（可选，0–5，缺省 3）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照，`funnel` 为条件漏斗 `[{field, op, window?, value, count}]`（累计通过票数），`picks[].evidence` 为逐条件判定明细 `[{field, op, window?, value, actual, pass, missing?}]`；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404。T-101：`forward_days` 指定「后续表现」列数（命中日之后的交易日数，缺省 3、最多 5）；返回 `forward_dates`（仅包含确有行情的日期）与每只票的 `forward:[{date, close, pct_chg}]`（逐日自身涨跌幅，不计算累计值/相邻差值）；某日无行情的票该日 `close=0`；越界 400。另返回同日指标的手动值 `metric_total / metric_limit_up / metric_failed_limit`，供「显示手动录入」使用
 - GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up}]`，按日期倒序，最多 200 条；策略不存在 404
 
 ### 指标
-- GET  /api/metrics?from=&to=&strategy_id= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate（当日任一条 source=auto 则聚合 source=auto）；省略或数字为单策略/未筛选明细；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source
+- GET  /api/metrics?from=&to=&strategy_id=&source= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate（当日任一条 source=auto 则聚合 source=auto）；省略或数字为单策略/未筛选明细；`source=manual|auto` 只看对应来源（回顾页固定传 `manual`，自动筛选结果只在策略追踪展示）；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source
 - POST /api/metrics ［待实现］　date+strategy_id 冲突 409 + 已有记录体（含 id）
 - PUT  /api/metrics/:id ［待实现］
 - GET  /api/metrics/dates ［待实现］　已有指标日期，升序去重

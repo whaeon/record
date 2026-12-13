@@ -51,7 +51,6 @@ export type Strategy = {
   ir: StrategyIR
   is_active: boolean
   sort_order: number
-  display_source: "auto" | "manual"
   created_at: string
   updated_at: string
 }
@@ -216,8 +215,6 @@ export type SelectionPickList = {
   failed_limit: number
   metric_total: number
   metric_source: string
-  metric_limit_up: number
-  metric_failed_limit: number
   detail: string
   funnel: FunnelStep[]
   params: StrategyParams
@@ -240,20 +237,6 @@ export async function getStrategyPicks(
   const params = new URLSearchParams({ date, forward_days: String(forwardDays) })
   const res = await apiFetch(`/api/strategies/${id}/picks?${params.toString()}`)
   return parseJson<SelectionPickList>(res)
-}
-
-// setStrategyDisplaySource switches the tracking page between the auto snapshot
-// and manually entered metrics for this strategy.
-export async function setStrategyDisplaySource(
-  id: number,
-  source: "auto" | "manual"
-): Promise<Strategy> {
-  const res = await apiFetch(`/api/strategies/${id}/display-source`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ source }),
-  })
-  return parseJson<Strategy>(res)
 }
 
 export async function getStrategyPickDays(

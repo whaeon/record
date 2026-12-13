@@ -99,28 +99,6 @@ func (h *Handler) StrategyPicks(c *gin.Context) {
 	c.JSON(http.StatusOK, list)
 }
 
-// SetStrategyDisplaySource switches the tracking page between auto snapshots
-// and manually entered metrics for a strategy.
-func (h *Handler) SetStrategyDisplaySource(c *gin.Context) {
-	id, ok := pathID(c)
-	if !ok {
-		return
-	}
-	var req struct {
-		Source string `json:"source"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
-		return
-	}
-	st, err := h.svc.SetStrategyDisplaySource(c.Request.Context(), id, req.Source)
-	if err != nil {
-		writeSelectionError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, st)
-}
-
 // StrategyPickDays lists dates that have pick snapshots, newest first.
 func (h *Handler) StrategyPickDays(c *gin.Context) {
 	id, ok := pathID(c)
@@ -200,7 +178,7 @@ func writeSelectionError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "unparseable"})
 	case errors.Is(err, service.ErrInvalidIR):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_ir"})
-	case errors.Is(err, service.ErrInvalidDate), errors.Is(err, service.ErrInvalidParams):
+	case errors.Is(err, service.ErrInvalidDate):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
 	default:
 		writeError(c, err)
