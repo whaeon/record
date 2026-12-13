@@ -321,7 +321,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 查询口径（as-of）：`valid_from <= d AND (valid_to IS NULL OR valid_to > d)`
 - 写入规则：每日校验通过的快照与「当前开区间」做 diff——新代码开区间；属性（name/board/list_date/is_st）变化时关闭旧区间并在当日开新区间；消失的代码关闭区间；无变化不写。同一代码多次进出会产生多个区间。只在校验通过的完整快照后执行，截断/失败的响应不会批量关闭区间。
 - 初始化（一次性迁移 `python -m app.migrate_memberships`）：按 `valid_from = max(first_seen_date, list_date)`、`valid_to = retired_date` 生成初始区间；迁移前写 `memberships-backup-<时间>.json.gz`（securities + memberships 两份表），幂等（`ON CONFLICT (code, valid_from) DO NOTHING`）。T-77 之前的代码只有 1970 基线，因此用上市日作为下界，避免「任意历史日期都在池内」。
-- `securities` 仍是当前维度（搜索、选股、回填规划、覆盖率分母用活跃票）；历史 as-of 查询用本表。
+- `securities` 仍是当前维度：搜索、回填规划、覆盖率分母用活跃票；**选股与回测的逐日输入**用本表 as-of（当日 as-of 等于活跃票，历史日按区间还原名称/板块/ST，已退市代码保留当时属性，避免幸存者偏差）；区间表为空时回退到活跃票。
 
 #### daily_bars（全市场日线）
 - date TEXT NOT NULL　—— 交易日（YYYY-MM-DD）

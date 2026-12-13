@@ -186,9 +186,22 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 		}
 	}
 
-	secs, err := s.repo.Securities(ctx)
+	// Use the universe *as of that date*, not today's: a backtest over last
+	// quarter must see the names, boards and ST flags those codes carried then,
+	// and a since-delisted code must keep its attributes instead of losing them.
+	// For today the as-of set equals the active set, so live selection is
+	// unchanged.
+	secs, err := s.repo.SecuritiesAsOf(ctx, date)
 	if err != nil {
 		return nil, err
+	}
+	if len(secs) == 0 {
+		// Interval table empty (migration not run yet): fall back to the current
+		// dimension so selection never breaks.
+		secs, err = s.repo.Securities(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, sec := range secs {
 		if bar, ok := input.Bars[sec.Code]; ok {

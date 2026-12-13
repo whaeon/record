@@ -155,6 +155,31 @@ func (r *DatasourceRepository) Securities(ctx context.Context) ([]SecurityRow, e
 	return list, rows.Err()
 }
 
+// SecuritiesAsOf returns the universe as it stood on “date“, with the
+// attributes it carried then (name/board/list_date/ST). It reads the interval
+// table, so a code that has since been renamed, re-boarded or delisted still
+// answers with its historical values instead of vanishing from the screen.
+func (r *DatasourceRepository) SecuritiesAsOf(ctx context.Context, date string) ([]SecurityRow, error) {
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT code, name, board, COALESCE(list_date,''), is_st
+		 FROM datasource.securities_memberships
+		 WHERE valid_from <= $1 AND (valid_to IS NULL OR valid_to > $1)
+		 ORDER BY code`, date)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := make([]SecurityRow, 0, 6000)
+	for rows.Next() {
+		var s SecurityRow
+		if err := rows.Scan(&s.Code, &s.Name, &s.Board, &s.ListDate, &s.IsST); err != nil {
+			return nil, err
+		}
+		list = append(list, s)
+	}
+	return list, rows.Err()
+}
+
 // BarsByCode returns one code's daily bars in ascending date order, optionally
 // bounded by from/to (empty means unbounded). limit caps the newest N bars so a
 // long history cannot flood the chart.
