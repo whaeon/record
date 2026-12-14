@@ -100,50 +100,54 @@ function LimitListDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-lg">
+      <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         {note ? <p className="-mt-1 text-xs text-amber-600 dark:text-amber-400">{note}</p> : null}
         <div className="max-h-[60vh] overflow-y-auto">
           {stocks.length > 0 ? (
-            <div className="grid gap-1.5">
+            <div className="grid gap-1">
               {stocks.map((s) => (
                 <button
                   key={s.code}
                   type="button"
                   onClick={() => onSelect(s.code)}
-                  className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted/60"
+                  className="flex flex-col gap-0.5 rounded-md border px-2.5 py-1 text-left text-xs transition-colors hover:bg-muted/60"
                 >
-                  <span className="font-medium tabular-nums">{s.code}</span>
-                  <span>{s.name}</span>
-                  <span className="text-muted-foreground">{BOARD_LABELS[s.board] ?? s.board}</span>
-                  {s.industry ? (
-                    <span className="rounded bg-muted/60 px-1 text-[11px] text-muted-foreground">
-                      {s.industry}
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-medium tabular-nums">{s.code}</span>
+                    <span>{s.name}</span>
+                    <span className="text-muted-foreground">{BOARD_LABELS[s.board] ?? s.board}</span>
+                    {s.industry ? (
+                      <span className="rounded bg-muted/60 px-1 text-[11px] text-muted-foreground">
+                        {s.industry}
+                      </span>
+                    ) : null}
+                    {s.consecutive_count != null ? (
+                      <span className="text-muted-foreground">连板 {s.consecutive_count}</span>
+                    ) : null}
+                    {s.limit_type ? (
+                      <span className="text-muted-foreground">{s.limit_type}</span>
+                    ) : null}
+                    <span
+                      className={`ml-auto tabular-nums ${
+                        s.pct_chg > 0
+                          ? "text-red-600 dark:text-red-400"
+                          : s.pct_chg < 0
+                            ? "text-green-600 dark:text-green-400"
+                            : "text-muted-foreground"
+                      }`}
+                    >
+                      {s.pct_chg > 0 ? "+" : ""}
+                      {s.pct_chg.toFixed(2)}%
+                    </span>
+                  </span>
+                  {s.reason ? (
+                    <span className="line-clamp-1 text-[11px] leading-4 text-muted-foreground">
+                      原因：{s.reason}
                     </span>
                   ) : null}
-                  {s.consecutive_count != null ? (
-                    <span className="text-muted-foreground">连板 {s.consecutive_count}</span>
-                  ) : null}
-                  {s.limit_type ? (
-                    <span className="text-muted-foreground">{s.limit_type}</span>
-                  ) : null}
-                  {s.reason ? (
-                    <span className="w-full text-[11px] text-muted-foreground">原因：{s.reason}</span>
-                  ) : null}
-                  <span
-                    className={`ml-auto tabular-nums ${
-                      s.pct_chg > 0
-                        ? "text-red-600 dark:text-red-400"
-                        : s.pct_chg < 0
-                          ? "text-green-600 dark:text-green-400"
-                          : "text-muted-foreground"
-                    }`}
-                  >
-                    {s.pct_chg > 0 ? "+" : ""}
-                    {s.pct_chg.toFixed(2)}%
-                  </span>
                 </button>
               ))}
             </div>

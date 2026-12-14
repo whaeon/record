@@ -875,20 +875,28 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 		}
 		return *v
 	}
-	// 涨跌幅大的在前；幅度相同时连板数多的在前。
+	// 排序口径：涨跌幅档位（北交所 30% > 创业板/科创板 20% > 主板 10%）优先，
+	// 同档位（同一板块幅度）内连板数多的在前，最后才比精确涨跌幅——同一档里
+	// 10.11% 与 10.06% 的差别不如「几连板」有意义。
 	sort.SliceStable(overview.LimitUpStocks, func(i, j int) bool {
 		a, b := overview.LimitUpStocks[i], overview.LimitUpStocks[j]
-		if a.PctChg != b.PctChg {
-			return a.PctChg > b.PctChg
+		if ba, bb := limitBand(a.Board), limitBand(b.Board); ba != bb {
+			return ba > bb
 		}
-		return streak(a.ConsecutiveCount) > streak(b.ConsecutiveCount)
+		if sa, sb := streak(a.ConsecutiveCount), streak(b.ConsecutiveCount); sa != sb {
+			return sa > sb
+		}
+		return a.PctChg > b.PctChg
 	})
 	sort.SliceStable(overview.LimitDownStocks, func(i, j int) bool {
 		a, b := overview.LimitDownStocks[i], overview.LimitDownStocks[j]
-		if a.PctChg != b.PctChg {
-			return a.PctChg < b.PctChg
+		if ba, bb := limitBand(a.Board), limitBand(b.Board); ba != bb {
+			return ba > bb
 		}
-		return streak(a.ConsecutiveCount) > streak(b.ConsecutiveCount)
+		if sa, sb := streak(a.ConsecutiveCount), streak(b.ConsecutiveCount); sa != sb {
+			return sa > sb
+		}
+		return a.PctChg < b.PctChg
 	})
 	// Suspended stocks have no bar that day; they count as flat.
 	overview.Flat += len(suspended)
@@ -948,6 +956,20 @@ func addDownBucket(buckets []model.MarketBucket, pct float64) {
 // is board-aware (BSE 30%, STAR/GEM 20%, main board 10% or 5% for ST). The
 // limit price is rounded to the cent like the exchange, so an exact close match
 // (within a tiny epsilon) marks a limit-down.
+// limitBand is the daily price-limit width of a board in percent. It is the
+// coarse "涨跌幅档位" used to order the limit lists: broad boards first, then
+// streak length, and only then the exact percentage.
+func limitBand(board string) int {
+	switch board {
+	case "bse":
+		return 30
+	case "gem", "star":
+		return 20
+	default:
+		return 10
+	}
+}
+
 func isLimitDown(b repository.MarketBar) bool {
 	if b.PreClose <= 0 {
 		return false
