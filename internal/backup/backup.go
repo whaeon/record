@@ -11,10 +11,11 @@ import (
 	"time"
 )
 
-// retain keeps the newest daily dumps. Full dumps now carry the intraday
-// minute_bars hypertable (~270 MB/day), so a long window costs real disk for
-// little value; three days still covers "I broke something today or yesterday".
-const retain = 3
+// retain keeps only the newest daily dump (and archive tarball). Full dumps now
+// carry the intraday minute_bars hypertable (~270 MB/day and growing with TDX
+// imports), so older copies cost real disk for little value. Recovery only ever
+// needs "the last good state"; longer history lives in the Parquet archive.
+const retain = 1
 
 func Dir() string {
 	d := os.Getenv("BACKUP_DIR")

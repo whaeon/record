@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
 import {
   CandlestickSeries,
@@ -55,6 +55,12 @@ function shiftMonths(iso: string, months: number): string {
   dt.setDate(Math.min(d, last))
   const pad = (n: number) => String(n).padStart(2, "0")
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`
+}
+
+function dayBefore(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - 1)
+  return d.toISOString().slice(0, 10)
 }
 
 function sma(bars: StockBar[], period: number): Array<{ time: Time; value: number }> {
@@ -136,9 +142,21 @@ export function StockKline({
   const ma10Ref = useRef<ISeriesApi<"Line"> | null>(null)
   const ma20Ref = useRef<ISeriesApi<"Line"> | null>(null)
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
+  // Auto-loading older history when the user zooms/pans past the loaded window.
+  const barsRef = useRef<StockBar[]>([])
+  const hasMoreRef = useRef(true)
+  const loadingRef = useRef(true)
+  const loadingMoreRef = useRef(false)
+  const codeRef = useRef(code)
+  const interactedRef = useRef(false)
+  const prependShiftRef = useRef(0)
+  const restoreRangeRef = useRef<{ from: number; to: number } | null>(null)
+  const loadOlderRef = useRef<() => Promise<void>>(async () => {})
   const [range, setRange] = useState<RangeKey>("6m")
   const [bars, setBars] = useState<StockBar[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [hasMore, setHasMore] = useState(true)
   const [loaded, setLoaded] = useState(false)
   const [hover, setHover] = useState<{ bar: StockBar; status: LimitStatus } | null>(null)
 
@@ -193,6 +211,22 @@ export function StockKline({
     ma10Ref.current = ma10
     ma20Ref.current = ma20
 
+    // Negative logical indices mean the viewport has moved past the oldest
+    // loaded bar. Only fetch after the user actually zooms or drags: fitting
+    // the initial window can itself produce a transient negative range while
+    // the dialog is still being laid out.
+    const onVisibleRange = () => {
+      if (!interactedRef.current) return
+      const visible = chart.timeScale().getVisibleLogicalRange()
+      if (visible && visible.from < -6) void loadOlderRef.current()
+    }
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleRange)
+    const markInteracted = () => {
+      interactedRef.current = true
+    }
+    el.addEventListener("wheel", markInteracted, { passive: true })
+    el.addEventListener("pointerdown", markInteracted)
+
     const observer = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width
       if (width && chartRef.current) chartRef.current.applyOptions({ width })
@@ -200,6 +234,9 @@ export function StockKline({
     observer.observe(el)
 
     return () => {
+      el.removeEventListener("wheel", markInteracted)
+      el.removeEventListener("pointerdown", markInteracted)
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleRange)
       observer.disconnect()
       chart.remove()
       chartRef.current = null
@@ -215,6 +252,14 @@ export function StockKline({
   useEffect(() => {
     let cancelled = false
     // No upper bound: a historical pick must still show the days after it.
+    loadingRef.current = true
+    setLoading(true)
+    setHasMore(true)
+    setLoadingMore(false)
+    loadingMoreRef.current = false
+    interactedRef.current = false
+    prependShiftRef.current = 0
+    restoreRangeRef.current = null
     getStockBars(code, { from: from || undefined, limit: 1000 })
       .then((res) => {
         if (cancelled) return
@@ -225,6 +270,7 @@ export function StockKline({
       })
       .finally(() => {
         if (cancelled) return
+        loadingRef.current = false
         setLoading(false)
         setLoaded(true)
       })
@@ -232,6 +278,65 @@ export function StockKline({
       cancelled = true
     }
   }, [code, from, anchor])
+
+  useEffect(() => {
+    barsRef.current = bars
+  }, [bars])
+
+  useEffect(() => {
+    hasMoreRef.current = hasMore
+  }, [hasMore])
+
+  useEffect(() => {
+    codeRef.current = code
+  }, [code])
+
+  const loadOlder = useCallback(async () => {
+    if (loadingRef.current || loadingMoreRef.current || !hasMoreRef.current) return
+    const current = barsRef.current
+    if (current.length === 0) return
+    const requestedCode = code
+    loadingMoreRef.current = true
+    setLoadingMore(true)
+    const view = chartRef.current?.timeScale().getVisibleLogicalRange() ?? null
+    let earliest = current[0].date
+    let older: StockBar[] = []
+    let more = true
+    try {
+      // Up to 8 chunks of 500 bars: enough to fill a deep zoom-out in one
+      // gesture without letting a runaway loop walk the whole listing history.
+      for (let i = 0; i < 8 && more; i++) {
+        const res = await getStockBars(requestedCode, { to: dayBefore(earliest), limit: 500 })
+        if (requestedCode !== codeRef.current) return
+        if (res.bars.length === 0) {
+          more = false
+          break
+        }
+        older = [...res.bars, ...older]
+        earliest = res.bars[0].date
+        if (res.bars.length < 500) more = false
+        if (!view || view.from + older.length >= 0) break
+      }
+      if (requestedCode !== codeRef.current) return
+      if (older.length > 0) {
+        prependShiftRef.current = older.length
+        restoreRangeRef.current = view
+          ? { from: view.from + older.length, to: view.to + older.length }
+          : null
+        setBars((prev) => [...older, ...prev])
+      }
+      setHasMore(more)
+    } catch (err) {
+      if (requestedCode === codeRef.current) toastApiError(err, "加载更早的日K数据失败")
+    } finally {
+      loadingMoreRef.current = false
+      setLoadingMore(false)
+    }
+  }, [code])
+
+  useEffect(() => {
+    loadOlderRef.current = loadOlder
+  }, [loadOlder])
 
   useEffect(() => {
     if (!candleRef.current || !volumeRef.current) return
@@ -261,7 +366,18 @@ export function StockKline({
     ma5Ref.current?.setData(sma(bars, 5))
     ma10Ref.current?.setData(sma(bars, 10))
     ma20Ref.current?.setData(sma(bars, 20))
-    chartRef.current?.timeScale().fitContent()
+    const chart = chartRef.current
+    if (!chart) return
+    if (prependShiftRef.current > 0) {
+      // Older bars were prepended: shift the viewport by the same count so the
+      // candles on screen do not jump.
+      prependShiftRef.current = 0
+      const target = restoreRangeRef.current
+      restoreRangeRef.current = null
+      if (target) chart.timeScale().setVisibleLogicalRange(target)
+    } else {
+      chart.timeScale().fitContent()
+    }
   }, [bars, board, isSt])
 
   // Trade markers (B/S/T) on top of the candles.
@@ -327,6 +443,11 @@ export function StockKline({
           <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
             <Loader2 className="size-3 animate-spin" />
             加载中
+          </span>
+        ) : loadingMore ? (
+          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+            <Loader2 className="size-3 animate-spin" />
+            加载更早…
           </span>
         ) : null}
       </div>

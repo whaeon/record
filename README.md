@@ -148,7 +148,7 @@ APT_MIRROR=http://mirrors.tuna.tsinghua.edu.cn
 | 内容 | 位置 | 类型 |
 |---|---|---|
 | 业务数据与已采集数据 | `pgdata_ts` 命名卷（TimescaleDB HA） | named volume |
-| 数据库备份（保留 3 份） | `./backups` | bind mount |
+| 数据库备份（保留 1 份） | `./backups` | bind mount |
 | 免费流通 CSV（手动导入） | `./services/datasource/data` | bind mount |
 | 分钟线原始快照 spool（30 天） | `spool` 命名卷 | named volume |
 | 日线冷归档 Parquet | `./archive` | bind mount（纳入备份） |
