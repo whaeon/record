@@ -244,6 +244,8 @@ type SelectionBar struct {
 	Close            float64
 	PreClose         float64
 	PctChg           float64
+	Amount           float64
+	Turnover         *float64
 	FreeFloatMktcap  *float64
 	ConsecutiveCount *int
 	IsLimitUp        bool

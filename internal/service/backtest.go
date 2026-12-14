@@ -391,7 +391,9 @@ func tradingDaysBetween(from, to string) []string {
 
 func defaultBacktestConfig() model.BacktestConfig {
 	return model.BacktestConfig{
-		Entry: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{}},
+		Version: 1,
+		Fill:    model.BacktestFill{Mode: "touch"},
+		Entry:   model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{}},
 		Add: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 			{Field: "holding_days", Op: "eq", Value: float64(1)},
 			{Field: "prev_sealed", Op: "eq", Value: true},
@@ -417,6 +419,12 @@ func defaultBacktestConfig() model.BacktestConfig {
 
 func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	def := defaultBacktestConfig()
+	if c.Version <= 0 {
+		c.Version = def.Version
+	}
+	if c.Fill.Mode == "" {
+		c.Fill.Mode = def.Fill.Mode
+	}
 	if c.Size.InitialCapital <= 0 {
 		c.Size.InitialCapital = def.Size.InitialCapital
 	}
@@ -473,6 +481,9 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 }
 
 func validateBacktestConfig(c model.BacktestConfig) error {
+	if c.Fill.Mode != "touch" {
+		return fmt.Errorf("%w: fill.mode must be touch", ErrInvalidBacktest)
+	}
 	if c.Size.EquityPct <= 0 || c.Size.EquityPct > 1 {
 		return fmt.Errorf("%w: equity_pct must be in (0,1]", ErrInvalidBacktest)
 	}
@@ -519,12 +530,16 @@ func validateBacktestRange(from, to string) error {
 }
 
 var tradeNumberFields = map[string]bool{
-	"price": true, "limit_price": true, "open": true, "prev_close": true,
+	"price": true, "limit_price": true, "limit_up": true, "limit_down": true,
+	"dist_to_up_pct": true, "dist_to_down_pct": true,
+	"open": true, "prev_close": true,
 	"pct_chg": true, "holding_days": true, "tranche": true,
 	"consecutive_count": true, "position_return": true,
 }
 var tradeBoolFields = map[string]bool{
-	"open_limit": true, "sealed": true, "one_word": true, "touched_limit": true,
+	"open_limit": true, "sealed": true, "one_word": true, "one_word_up": true,
+	"one_word_down": true, "at_limit_up": true, "at_limit_down": true,
+	"opened_after_seal": true, "touched_limit": true,
 	"prev_sealed": true, "suspended": true, "is_st": true,
 }
 var triggerUnsafeFields = map[string]bool{"sealed": true}

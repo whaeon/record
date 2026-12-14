@@ -31,9 +31,13 @@ export type BacktestFees = {
 }
 
 export type BacktestConfig = {
+  version?: number
   entry: TradeRule
   add: TradeRule
   exit: TradeRule[]
+  fill?: {
+    mode: string
+  }
   size: BacktestSize
   fees: BacktestFees
   data: {

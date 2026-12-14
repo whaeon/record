@@ -13,6 +13,14 @@ import (
 
 const amountEpsilon = 0.005
 
+// btLot is one purchase batch. T+1 is judged per batch: shares bought today
+// cannot be sold today, older batches can.
+type btLot struct {
+	Date   string
+	Shares int64
+	Cost   float64
+}
+
 type btPosition struct {
 	Code         string
 	Name         string
@@ -25,6 +33,19 @@ type btPosition struct {
 	LastAddIndex int
 	LastPrice    float64
 	PrevSealed   bool
+	Lots         []btLot
+}
+
+// availableShares returns the shares that are sellable on the given date
+// (bought before that date).
+func (p *btPosition) availableShares(date string) int64 {
+	var n int64
+	for _, lot := range p.Lots {
+		if lot.Date < date {
+			n += lot.Shares
+		}
+	}
+	return n
 }
 
 type btTrade struct {
@@ -49,6 +70,11 @@ type btCandidate struct {
 type tradeContext struct {
 	Price            float64
 	LimitPrice       float64
+	LimitDown        float64
+	DistToUpPct      float64
+	DistToDownPct    float64
+	AtLimitUp        bool
+	AtLimitDown      bool
 	Open             float64
 	PrevClose        float64
 	PctChg           float64
@@ -60,6 +86,7 @@ type tradeContext struct {
 	OpenLimit        bool
 	Sealed           bool
 	OneWord          bool
+	OneWordDown      bool
 	TouchedLimit     bool
 	PrevSealed       bool
 	IsST             bool
@@ -128,12 +155,18 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		if !ok || holding < 1 {
 			continue
 		}
-		lp, _ := limitPriceFor(bar)
-		ctx := e.contextFor(pos, bar, bar.Open, holding, bar.Open)
+		if pos.availableShares(date) < pos.Shares {
+			continue // T+1: shares bought today cannot be sold today
+		}
+		_, down, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
+		if !lok {
+			continue
+		}
+		ctx := e.contextFor(pos, bar, bar.Open, holding)
 		ctx.SealedKnown = false
 		if e.exitMatches(ctx, "open") {
-			if canSellAt(bar, bar.Open, lp) {
-				e.sell(pos, date, bar.Open, "exit_open")
+			if price, ok := sellFillAtOpen(bar, down); ok {
+				e.sell(pos, date, price, "exit_open")
 				daySells++
 				continue
 			}
@@ -152,14 +185,15 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		if !ok || holding < e.cfg.Size.MinHoldingDays || pos.Tranches >= e.cfg.Size.MaxTranches || pos.LastAddIndex == idx {
 			continue
 		}
-		lp, lok := limitPriceFor(bar)
+		up, _, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
 		if !lok {
 			continue
 		}
-		if !fillableAtLimit(bar, lp) {
+		if !fillableSeal(bar, up) {
 			continue
 		}
-		ctx := e.contextFor(pos, bar, lp, holding, lp)
+		lp := up
+		ctx := e.contextFor(pos, bar, lp, holding)
 		ctx.Tranche = pos.Tranches + 1
 		ctx.PrevSealed = pos.PrevSealed
 		if !evalTradeRule(e.cfg.Add, ctx) {
@@ -174,6 +208,7 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		e.cash -= amount + fee
 		pos.Shares += shares
 		pos.Cost += amount + fee
+		pos.Lots = append(pos.Lots, btLot{Date: date, Shares: shares, Cost: amount + fee})
 		pos.Tranches++
 		pos.LastAddIndex = idx
 		e.adds++
@@ -230,6 +265,7 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 					Shares: shares, Cost: amount + fee, Tranches: 1,
 					EntryDate: date, EntryIndex: idx, LastAddIndex: -1,
 					LastPrice: c.Limit,
+					Lots:      []btLot{{Date: date, Shares: shares, Cost: amount + fee}},
 				}
 				e.positions[pos.Code] = pos
 				e.buys++
@@ -256,27 +292,34 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		}
 		bar, ok := input.Bars[code]
 		holding := idx - pos.EntryIndex
-		if !ok || holding < 1 || pos.LastAddIndex == idx {
-			// T+1: shares added today cannot be sold today; keep the whole
+		if !ok || holding < 1 || pos.availableShares(date) < pos.Shares {
+			// T+1: shares bought today cannot be sold today; keep the whole
 			// position for one more session rather than partially selling it.
 			continue
 		}
+		up, down, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
+		if !lok {
+			continue
+		}
 		if holding > e.cfg.Size.MaxHoldingDays {
-			if canSellAt(bar, bar.Close, mustLimit(bar)) {
-				e.sell(pos, date, bar.Close, "max_holding")
+			if price, ok := sellFillAtClose(bar, down); ok {
+				e.sell(pos, date, price, "max_holding")
 				daySells++
 				continue
 			}
 			e.bump(daySkips, "limit_down_sell")
 			continue
 		}
-		ctx := e.contextFor(pos, bar, bar.Close, holding, bar.Close)
-		ctx.Sealed = sealedAt(bar)
+		ctx := e.contextFor(pos, bar, bar.Close, holding)
+		ctx.Sealed = sealedAtLimit(bar, up)
 		ctx.SealedKnown = true
-		if e.exitMatches(ctx, "close") && canSellAt(bar, bar.Close, mustLimit(bar)) {
-			e.sell(pos, date, bar.Close, "exit_close")
-			daySells++
-			continue
+		if e.exitMatches(ctx, "close") {
+			if price, ok := sellFillAtClose(bar, down); ok {
+				e.sell(pos, date, price, "exit_close")
+				daySells++
+				continue
+			}
+			e.bump(daySkips, "limit_down_sell")
 		}
 	}
 
@@ -284,7 +327,8 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 	for _, pos := range e.positions {
 		if bar, ok := input.Bars[pos.Code]; ok {
 			pos.LastPrice = bar.Close
-			pos.PrevSealed = sealedAt(bar)
+			up, _, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
+			pos.PrevSealed = lok && sealedAtLimit(bar, up)
 		}
 	}
 	for _, chk := range append([]sealCheck(nil), e.sealChecks...) {
@@ -292,7 +336,8 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 			continue
 		}
 		bar, ok := input.Bars[chk.Code]
-		if ok && sealedAt(bar) {
+		up, _, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, chk.Date))
+		if ok && lok && sealedAtLimit(bar, up) {
 			if chk.Stage == 1 {
 				e.seal1++
 			} else {
@@ -319,26 +364,27 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 
 func (e *backtestEngine) candidates(input *SelectionInput) []btCandidate {
 	out := make([]btCandidate, 0, 32)
+	date := e.lastDate
 	for _, bar := range input.Bars {
-		lp, ok := limitPriceFor(bar)
+		up, down, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
 		if !ok {
 			continue
 		}
-		touched := bar.High >= lp-amountEpsilon
+		touched := bar.High >= up-amountEpsilon
 		if !touched {
 			continue
 		}
 		tb := bar
-		tb.Close = lp
-		tb.High = lp
-		if tb.Open < lp {
-			tb.Low = math.Min(tb.Open, lp)
+		tb.Close = up
+		tb.High = up
+		if tb.Open < up {
+			tb.Low = math.Min(tb.Open, up)
 		}
 		if bar.PreClose > 0 {
-			tb.PctChg = (lp - bar.PreClose) / bar.PreClose * 100
+			tb.PctChg = (up - bar.PreClose) / bar.PreClose * 100
 		}
 		if bar.FreeFloatMktcap != nil && bar.Close > 0 {
-			v := *bar.FreeFloatMktcap * lp / bar.Close
+			v := *bar.FreeFloatMktcap * up / bar.Close
 			tb.FreeFloatMktcap = &v
 		}
 		tb.IsLimitUp = true
@@ -346,12 +392,14 @@ func (e *backtestEngine) candidates(input *SelectionInput) []btCandidate {
 		if !okIR {
 			continue
 		}
-		fill := fillableAtLimit(bar, lp)
+		fill := fillableSeal(bar, up)
 		ctx := tradeContext{
-			Price: lp, LimitPrice: lp, Open: bar.Open, PrevClose: bar.PreClose,
+			Price: up, LimitPrice: up, LimitDown: down,
+			Open: bar.Open, PrevClose: bar.PreClose,
 			PctChg: tb.PctChg, Tranche: 1, ConsecutiveCount: derefInt(bar.ConsecutiveCount),
-			Board: bar.Board, OpenLimit: openAtLimit(bar, lp), OneWord: openAtLimit(bar, lp),
-			TouchedLimit: true, IsST: bar.IsST,
+			Board: bar.Board, OpenLimit: openAtLimit(bar, up),
+			OneWord: oneWordUp(bar, up), OneWordDown: oneWordDown(bar, down),
+			TouchedLimit: true, AtLimitUp: true, IsST: bar.IsST,
 		}
 		if !evalTradeRule(e.cfg.Entry, ctx) {
 			continue
@@ -364,12 +412,12 @@ func (e *backtestEngine) candidates(input *SelectionInput) []btCandidate {
 				skip = "no_fill"
 			}
 		}
-		out = append(out, btCandidate{Bar: tb, Limit: lp, Fillable: fill, Skip: skip})
+		out = append(out, btCandidate{Bar: tb, Limit: up, Fillable: fill, Skip: skip})
 	}
 	return out
 }
 
-func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, price float64, holding int, limitPrice float64) tradeContext {
+func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, price float64, holding int) tradeContext {
 	avg := 0.0
 	if pos.Shares > 0 {
 		avg = pos.Cost / float64(pos.Shares)
@@ -382,13 +430,24 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 	if bar.PreClose > 0 {
 		pct = (price - bar.PreClose) / bar.PreClose * 100
 	}
+	up, down, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, e.lastDate))
+	distUp, distDown := 0.0, 0.0
+	if ok && bar.PreClose > 0 {
+		distUp = (up - price) / bar.PreClose * 100
+		distDown = (price - down) / bar.PreClose * 100
+	}
 	return tradeContext{
-		Price: price, LimitPrice: limitPrice, Open: bar.Open, PrevClose: bar.PreClose,
+		Price: price, LimitPrice: up, LimitDown: down,
+		DistToUpPct: distUp, DistToDownPct: distDown,
+		AtLimitUp:   ok && price >= up-amountEpsilon,
+		AtLimitDown: ok && price <= down+amountEpsilon,
+		Open:        bar.Open, PrevClose: bar.PreClose,
 		PctChg: pct, HoldingDays: holding, Tranche: pos.Tranches,
 		ConsecutiveCount: derefInt(bar.ConsecutiveCount), PositionReturn: ret,
-		Board: bar.Board, OpenLimit: openAtLimit(bar, limitPrice),
-		OneWord: openAtLimit(bar, limitPrice), TouchedLimit: bar.High >= limitPrice-amountEpsilon,
-		PrevSealed: pos.PrevSealed, IsST: bar.IsST,
+		Board: bar.Board, OpenLimit: ok && openAtLimit(bar, up),
+		OneWord: ok && oneWordUp(bar, up), OneWordDown: ok && oneWordDown(bar, down),
+		TouchedLimit: ok && bar.High >= up-amountEpsilon,
+		PrevSealed:   pos.PrevSealed, IsST: bar.IsST,
 	}
 }
 
@@ -643,55 +702,6 @@ func filterSealChecks(in []sealCheck, date string) []sealCheck {
 	return out
 }
 
-func limitPriceFor(bar model.SelectionBar) (float64, bool) {
-	if bar.PreClose <= 0 {
-		return 0, false
-	}
-	ratio := limitRatio(bar.Board)
-	if ratio <= 0 {
-		return 0, false
-	}
-	return roundToCent(bar.PreClose * ratio), true
-}
-
-func openAtLimit(bar model.SelectionBar, limit float64) bool {
-	return limit > 0 && bar.Open >= limit-amountEpsilon
-}
-
-func sealedAt(bar model.SelectionBar) bool {
-	lp, ok := limitPriceFor(bar)
-	return ok && bar.Close >= lp-amountEpsilon
-}
-
-func fillableAtLimit(bar model.SelectionBar, limit float64) bool {
-	if limit <= 0 {
-		return false
-	}
-	return bar.High >= limit-amountEpsilon &&
-		bar.Low < limit-amountEpsilon &&
-		bar.Open < limit-amountEpsilon
-}
-
-func mustLimit(bar model.SelectionBar) float64 {
-	lp, _ := limitPriceFor(bar)
-	return lp
-}
-
-func canSellAt(bar model.SelectionBar, price, limit float64) bool {
-	if price <= 0 || limit <= 0 || bar.PreClose <= 0 {
-		return false
-	}
-	ratio := 0.10
-	switch bar.Board {
-	case "bse":
-		ratio = 0.30
-	case "gem", "star":
-		ratio = 0.20
-	}
-	down := roundToCent(bar.PreClose * (1 - ratio))
-	return price > down+amountEpsilon
-}
-
 func average(xs []float64) float64 {
 	if len(xs) == 0 {
 		return 0
@@ -790,8 +800,14 @@ func tradeNumberValue(field string, c tradeContext) (float64, bool) {
 	switch field {
 	case "price":
 		return c.Price, c.Price > 0
-	case "limit_price":
+	case "limit_price", "limit_up":
 		return c.LimitPrice, c.LimitPrice > 0
+	case "limit_down":
+		return c.LimitDown, c.LimitDown > 0
+	case "dist_to_up_pct":
+		return c.DistToUpPct, c.LimitPrice > 0
+	case "dist_to_down_pct":
+		return c.DistToDownPct, c.LimitDown > 0
 	case "open":
 		return c.Open, c.Open > 0
 	case "prev_close":
@@ -814,8 +830,17 @@ func tradeBoolValue(field string, c tradeContext) (bool, bool) {
 	switch field {
 	case "open_limit":
 		return c.OpenLimit, true
-	case "one_word":
+	case "one_word", "one_word_up":
 		return c.OneWord, true
+	case "one_word_down":
+		return c.OneWordDown, true
+	case "at_limit_up":
+		return c.AtLimitUp, true
+	case "at_limit_down":
+		return c.AtLimitDown, true
+	case "opened_after_seal":
+		// True when the session touched limit-up and traded below it later.
+		return c.TouchedLimit && !c.OneWord, true
 	case "touched_limit":
 		return c.TouchedLimit, true
 	case "prev_sealed":

@@ -318,6 +318,7 @@ function defaultDateRange() {
 
 function buildConfig(
   form: {
+    fillMode: string
     initialCapital: number
     equityPct: number
     maxTranches: number
@@ -337,6 +338,8 @@ function buildConfig(
   }
 ): BacktestConfig {
   return {
+    version: 1,
+    fill: { mode: form.fillMode },
     entry: { logic: rules.entry.logic, conditions: rules.entry.conditions },
     add: { logic: rules.add.logic, conditions: rules.add.conditions },
     exit: [
@@ -439,6 +442,7 @@ export default function BacktestPage() {
   const [maxTranches, setMaxTranches] = useState(2)
   const [maxPositions, setMaxPositions] = useState(3)
   const [maxHoldingDays, setMaxHoldingDays] = useState(5)
+  const [fillMode, setFillMode] = useState("touch")
   const [completeness, setCompleteness] = useState(90)
   const [commission, setCommission] = useState(0.025)
   const [minCommission, setMinCommission] = useState(5)
@@ -453,6 +457,7 @@ export default function BacktestPage() {
     () =>
       buildConfig(
         {
+          fillMode,
           initialCapital,
           equityPct,
           maxTranches,
@@ -472,6 +477,7 @@ export default function BacktestPage() {
       maxTranches,
       maxPositions,
       maxHoldingDays,
+      fillMode,
       completeness,
       commission,
       minCommission,
@@ -875,6 +881,20 @@ export default function BacktestPage() {
                       onChange={(e) => setCompleteness(Number(e.target.value))}
                       className="h-8"
                     />
+                  </div>
+                  <div className="col-span-2 grid gap-1.5">
+                    <Label htmlFor="bt-fill" className="text-xs">成交假设（打板）</Label>
+                    <select
+                      id="bt-fill"
+                      value={fillMode}
+                      onChange={(e) => setFillMode(e.target.value)}
+                      className="app-control h-8"
+                    >
+                      <option value="touch">触及涨停价即成交</option>
+                    </select>
+                    <p className="text-[11px] text-muted-foreground">
+                      当前仅支持「触及即成交」；开板回封、排队成交等模式后续开放，参数已随回测配置保存。
+                    </p>
                   </div>
                   <div className="grid gap-1.5">
                     <Label htmlFor="bt-commission" className="text-xs">佣金 %（双边）</Label>

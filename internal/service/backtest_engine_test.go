@@ -126,24 +126,27 @@ func TestTradeRuleEvaluation(t *testing.T) {
 }
 
 func TestLimitPriceAndFill(t *testing.T) {
-	bar := model.SelectionBar{Board: "main", PreClose: 10}
-	lp, ok := limitPriceFor(bar)
-	if !ok || lp != 11 {
-		t.Fatalf("limit=%v ok=%v", lp, ok)
+	up, down, ok := limitPrices(10, limitRatioOn("main", false, "2026-12-11"))
+	if !ok || up != 11 || down != 9 {
+		t.Fatalf("limit=%v/%v ok=%v", up, down, ok)
 	}
-	if !fillableAtLimit(model.SelectionBar{Board: "main", PreClose: 10, Open: 10.4, High: 11, Low: 10.3, Close: 11}, 11) {
+	if !fillableSeal(model.SelectionBar{Board: "main", PreClose: 10, Open: 10.4, High: 11, Low: 10.3, Close: 11}, 11) {
 		t.Fatal("touch from below should fill")
 	}
-	if fillableAtLimit(model.SelectionBar{Board: "main", PreClose: 10, Open: 11, High: 11, Low: 10.5, Close: 11}, 11) {
+	if fillableSeal(model.SelectionBar{Board: "main", PreClose: 10, Open: 11, High: 11, Low: 10.5, Close: 11}, 11) {
 		t.Fatal("open at limit must not fill")
 	}
 	oneWord := model.SelectionBar{Board: "main", PreClose: 10, Open: 11, High: 11, Low: 11, Close: 11}
-	if fillableAtLimit(oneWord, 11) {
+	if fillableSeal(oneWord, 11) {
 		t.Fatal("one-word must not fill")
 	}
-	st := model.SelectionBar{Board: "main", PreClose: 10, IsST: true}
-	lp, _ = limitPriceFor(st)
-	if lp != 11 {
-		t.Fatalf("ST limit price=%v, want 11", lp)
+	// 主板 ST：2026-07-06 前 5%，之后 10%。
+	stBefore, _, _ := limitPrices(10, limitRatioOn("main", true, "2026-07-05"))
+	if stBefore != 10.5 {
+		t.Fatalf("ST limit before cutover=%v, want 10.5", stBefore)
+	}
+	stAfter, _, _ := limitPrices(10, limitRatioOn("main", true, "2026-07-06"))
+	if stAfter != 11 {
+		t.Fatalf("ST limit after cutover=%v, want 11", stAfter)
 	}
 }

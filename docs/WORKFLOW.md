@@ -1,14 +1,28 @@
 # WORKFLOW · 编码与协作约定
 
-> 最后更新：2026-12-03 ｜ 本文件是规则与流程的唯一来源。
+> 最后更新：2026-12-14 ｜ 本文件是规则与流程的唯一来源。
 
 ## 编码规范
 - 后端分层：handler / service / repository
 - 前端目录：src/pages, src/components, src/api
-- 不写单元测试，任务内以本地 curl / 页面手动验证为准
+- 测试按「测试策略」一节执行，不再以「不写单元测试」为默认
 - 全站界面文案统一使用「交易策略」，禁止残留「板块」；代码标识符禁止残留 sector
 - 命名、目录结构变更属于约定变更，需在本文件更新并在 CHANGELOG 记录
 - 被替换的接口、函数、页面、组件必须在同一任务内删除：文件、导出、路由、死函数一并清掉。禁止注释保留、改名备份、`_old` / `deprecated` 副本。验收包含「旧入口与旧实现已删除」
+
+## 测试策略
+
+按「有没有界面可点」分层，要求「改坏了会红」，不追求覆盖率数字。
+
+1. **纯函数必须有测试**：文本解析（正文 → IR）、IR 求值与校验、交易日历、指标聚合与派生计算、单位换算与格式化。它们没有界面可点，只能靠用例；修改这些代码时必须同时补或用例。
+2. **数据访问层用真实 PostgreSQL**：分区裁剪、as-of 区间、幂等 upsert、`ON CONFLICT` 语义这类只有真库才能验证，不用 mock 数据库。测试库可用临时 schema，跑完即删。
+3. **接口层用 `httptest`**：覆盖状态码、错误码、返回结构，替代逐个 curl。curl 仍可用于连真实环境的排查，但不作为验收依据。
+4. **前端以页面手动验证为主**；纯计算/解析类 TS 函数（如 `lib/strategy-ir.ts`、日期与格式化工具）允许补单元测试。
+5. **已有测试是回归网，不得删除**（如 `internal/service/strategy_parse_test.go`）；改写行为时要同步改写用例，并在任务汇报里说明。
+6. **每个任务的自检必须写清验证方式**：跑了哪些测试、点了哪些页面、看了哪些接口与返回。
+7. 本地验证命令（无宿主 Go 工具链时走容器）：
+   - `go build` / `go vet` / `go test`：`docker run --rm --network host -v "$PWD":/src -w /src -v go_mod_cache:/go/pkg/mod -e GOPROXY=https://goproxy.cn,direct golang:1.25-bookworm sh -c "go test -buildvcs=false ./..."`
+   - 前端类型与构建：`docker run --rm -v "$PWD/frontend":/fe -w /fe node:22-bookworm sh -c "node_modules/.bin/tsc -b && node_modules/.bin/vite build"`
 
 ## 任务执行规则（AI 必读）
 1. 读 QUEUE 的「概览」表，取最上面一行未完成且非 PAUSED 的任务。

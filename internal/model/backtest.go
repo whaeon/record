@@ -44,15 +44,25 @@ type BacktestData struct {
 	RequireLimitPool  bool    `json:"require_limit_pool"`
 }
 
+// BacktestFill carries the execution assumptions that are not prices or
+// conditions. Mode currently only supports "touch": a limit-up buy fills when
+// the session touches the limit from below. More modes (reopen, queue) can be
+// added without changing the stored shape.
+type BacktestFill struct {
+	Mode string `json:"mode"`
+}
+
 // BacktestConfig is the saved trading script. All percentages and conditions
 // are data, so the UI can change them without an engine release.
 type BacktestConfig struct {
-	Entry TradeRule    `json:"entry"`
-	Add   TradeRule    `json:"add"`
-	Exit  []TradeRule  `json:"exit"`
-	Size  BacktestSize `json:"size"`
-	Fees  BacktestFees `json:"fees"`
-	Data  BacktestData `json:"data"`
+	Version int          `json:"version"`
+	Entry   TradeRule    `json:"entry"`
+	Add     TradeRule    `json:"add"`
+	Exit    []TradeRule  `json:"exit"`
+	Fill    BacktestFill `json:"fill"`
+	Size    BacktestSize `json:"size"`
+	Fees    BacktestFees `json:"fees"`
+	Data    BacktestData `json:"data"`
 }
 
 // BacktestSummary is the run-level result. Per-order and per-day detail lives

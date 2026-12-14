@@ -183,6 +183,8 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 			Close:    b.Close,
 			PreClose: b.PreClose,
 			PctChg:   b.PctChg,
+			Amount:   b.Amount,
+			Turnover: b.Turnover,
 		}
 	}
 
@@ -217,8 +219,8 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 			if bar.PreClose > 0 {
 				bar.HighRatio = bar.High / bar.PreClose
 				bar.OpenPct = (bar.Open - bar.PreClose) / bar.PreClose * 100
-				if ratio := limitRatio(bar.Board); ratio > 0 {
-					bar.OpenLimit = roundToCent(bar.Open) >= roundToCent(bar.PreClose*ratio)
+				if up, _, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date)); ok {
+					bar.OpenLimit = bar.Open >= up-amountEpsilon
 				}
 			}
 			input.Bars[sec.Code] = bar
