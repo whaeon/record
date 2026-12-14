@@ -51,7 +51,7 @@ export function subscribeUnauthorized(fn: UnauthorizedListener): () => void {
   }
 }
 
-function notifyUnauthorized(input: RequestInfo | URL) {
+export function notifyUnauthorized(input: RequestInfo | URL) {
   const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : ""
   if (url.includes("/api/login")) {
     return

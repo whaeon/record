@@ -1,4 +1,4 @@
-import { apiFetch, parseJson } from "@/lib/http"
+import { ApiError, ConnectionError, apiFetch, notifyUnauthorized, parseJson } from "@/lib/http"
 
 export type CapabilityEntry = {
   source: string
@@ -431,12 +431,45 @@ export type UploadCreated = {
   ignored: number
 }
 
-export async function createUpload(files: File[], overwrite: boolean): Promise<UploadCreated> {
-  const form = new FormData()
-  form.set("overwrite", overwrite ? "true" : "false")
-  for (const file of files) form.append("files", file, file.name)
-  const res = await apiFetch("/api/datasource/uploads", { method: "POST", body: form })
-  return parseJson<UploadCreated>(res)
+// createUpload posts the files through XMLHttpRequest rather than fetch so the
+// browser can report upload progress (fetch has no upload-side events). The
+// callback receives cumulative bytes of the multipart body; callers map that
+// to per-file status using the submitted file sizes.
+export function createUpload(
+  files: File[],
+  overwrite: boolean,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<UploadCreated> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData()
+    form.set("overwrite", overwrite ? "true" : "false")
+    for (const file of files) form.append("files", file, file.name)
+    const xhr = new XMLHttpRequest()
+    xhr.open("POST", "/api/datasource/uploads")
+    xhr.withCredentials = true
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(event.loaded, event.total)
+    }
+    xhr.onload = () => {
+      let body: unknown = null
+      try {
+        body = JSON.parse(xhr.responseText)
+      } catch {
+        // non-JSON response (e.g. nginx 413 page)
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body as UploadCreated)
+        return
+      }
+      if (xhr.status === 401) notifyUnauthorized("/api/datasource/uploads")
+      const message =
+        (body as { error?: string } | null)?.error ?? `上传失败（HTTP ${xhr.status}）`
+      reject(new ApiError(xhr.status, message, body))
+    }
+    xhr.onerror = () => reject(new ConnectionError())
+    xhr.onabort = () => reject(new Error("上传已取消"))
+    xhr.send(form)
+  })
 }
 
 export async function getUpload(id: number): Promise<UploadJob> {

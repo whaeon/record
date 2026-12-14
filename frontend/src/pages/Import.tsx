@@ -278,6 +278,8 @@ export default function ImportPage() {
   const [recent, setRecent] = useState<UploadJob[]>([])
   const [recentLoading, setRecentLoading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [uploadStats, setUploadStats] = useState<{ loaded: number; total: number } | null>(null)
+  const [uploadedBatch, setUploadedBatch] = useState(false)
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
@@ -293,6 +295,33 @@ export default function ImportPage() {
     return counts
   }, [files])
   const active = job !== null && (job.status === "pending" || job.status === "running")
+  const uploadPercent =
+    submitting && uploadStats && uploadStats.total > 0
+      ? Math.min(100, Math.floor((uploadStats.loaded / uploadStats.total) * 100))
+      : submitting
+        ? 0
+        : null
+  // Map the multipart upload's cumulative bytes onto the ordered file list: the
+  // browser streams the form body in order, so each file's share of the loaded
+  // bytes is a good estimate of its own progress (no per-file requests needed).
+  const fileProgress = useMemo(() => {
+    if (!submitting || files.length === 0) return null
+    const ratio =
+      uploadStats && uploadStats.total > 0 ? Math.min(1, uploadStats.loaded / uploadStats.total) : 0
+    const uploadedBytes = ratio * totalBytes
+    let acc = 0
+    return files.map((file) => {
+      const start = acc
+      acc += file.size
+      if (uploadedBytes >= acc) return 1
+      if (uploadedBytes <= start || file.size === 0) return 0
+      return (uploadedBytes - start) / file.size
+    })
+  }, [submitting, uploadStats, files, totalBytes])
+
+  useEffect(() => {
+    setUploadedBatch(false)
+  }, [files])
 
   const refreshRecent = useCallback(async () => {
     setRecentLoading(true)
@@ -342,6 +371,7 @@ export default function ImportPage() {
   }, [job?.id, job?.status, refreshRecent])
 
   function addFiles(incoming: FileList | File[]) {
+    if (submitting) return
     const next: File[] = []
     let rejected = 0
     for (const file of Array.from(incoming)) {
@@ -372,8 +402,13 @@ export default function ImportPage() {
   async function submit() {
     if (files.length === 0 || tooLarge || submitting) return
     setSubmitting(true)
+    setUploadedBatch(false)
+    setUploadStats({ loaded: 0, total: totalBytes })
     try {
-      const created = await createUpload(files, overwrite)
+      const created = await createUpload(files, overwrite, (loaded, total) =>
+        setUploadStats({ loaded, total })
+      )
+      setUploadedBatch(true)
       setOwnJobId(created.id)
       toast.success(
         `已开始导入 ${created.files_total} 个文件` + (created.ignored > 0 ? `，忽略 ${created.ignored} 个` : "")
@@ -384,6 +419,7 @@ export default function ImportPage() {
       toastApiError(err, "上传失败")
     } finally {
       setSubmitting(false)
+      setUploadStats(null)
     }
   }
 
@@ -408,9 +444,11 @@ export default function ImportPage() {
           <div
             role="button"
             tabIndex={0}
-            onClick={() => inputRef.current?.click()}
+            onClick={() => {
+              if (!submitting) inputRef.current?.click()
+            }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") inputRef.current?.click()
+              if (!submitting && (event.key === "Enter" || event.key === " ")) inputRef.current?.click()
             }}
             onDragOver={(event) => {
               event.preventDefault()
@@ -420,7 +458,7 @@ export default function ImportPage() {
             onDrop={(event) => {
               event.preventDefault()
               setDragging(false)
-              addFiles(event.dataTransfer.files)
+              if (!submitting) addFiles(event.dataTransfer.files)
             }}
             className={cn(
               "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-8 text-center transition-colors",
@@ -436,6 +474,7 @@ export default function ImportPage() {
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={submitting}
                 onClick={(event) => {
                   event.stopPropagation()
                   inputRef.current?.click()
@@ -447,6 +486,7 @@ export default function ImportPage() {
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={submitting}
                 onClick={(event) => {
                   event.stopPropagation()
                   folderInputRef.current?.click()
@@ -498,7 +538,8 @@ export default function ImportPage() {
                 ))}
                 <button
                   type="button"
-                  className="ml-auto text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  disabled={submitting}
+                  className="ml-auto text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:pointer-events-none disabled:opacity-40"
                   onClick={() => setFiles([])}
                 >
                   清空
@@ -519,6 +560,28 @@ export default function ImportPage() {
                       {file.name}
                     </span>
                     <KindChip kind={kindOf(file.name)} />
+                    {fileProgress ? (
+                      <span
+                        className={cn(
+                          "w-24 shrink-0 text-right text-[11px] tabular-nums",
+                          fileProgress[index] >= 1
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : fileProgress[index] > 0
+                              ? "text-sky-600 dark:text-sky-400"
+                              : "text-muted-foreground"
+                        )}
+                      >
+                        {fileProgress[index] >= 1
+                          ? "已上传"
+                          : fileProgress[index] > 0
+                            ? `上传中 ${Math.round(fileProgress[index] * 100)}%`
+                            : "等待"}
+                      </span>
+                    ) : uploadedBatch ? (
+                      <span className="w-24 shrink-0 text-right text-[11px] text-emerald-600 dark:text-emerald-400">
+                        已上传
+                      </span>
+                    ) : null}
                     <span className="w-16 text-right text-muted-foreground tabular-nums">
                       {formatBytes(file.size)}
                     </span>
@@ -526,6 +589,7 @@ export default function ImportPage() {
                       type="button"
                       variant="ghost"
                       size="icon-xs"
+                      disabled={submitting}
                       aria-label={`移除 ${file.name}`}
                       onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}
                     >
@@ -538,6 +602,27 @@ export default function ImportPage() {
                 <div className="flex items-start gap-1.5 text-xs text-destructive">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                   文件合计 {formatBytes(totalBytes)}，超过单次 4GB 上限，请分批上传。
+                </div>
+              ) : null}
+              {submitting ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span>正在上传文件到服务器…</span>
+                    <span className="tabular-nums text-muted-foreground">
+                      {formatBytes(uploadStats?.loaded ?? 0)} /{" "}
+                      {formatBytes(uploadStats?.total || totalBytes)} · {uploadPercent ?? 0}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-primary transition-all"
+                      style={{ width: `${uploadPercent ?? 0}%` }}
+                    />
+                  </div>
+                </div>
+              ) : uploadedBatch && active ? (
+                <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="size-3.5" /> 文件已上传，服务端解析入库中（进度见下方作业）
                 </div>
               ) : null}
             </div>
@@ -579,9 +664,17 @@ export default function ImportPage() {
                 (代码, 分钟) 覆盖。
               </p>
             </div>
-            <Button type="button" onClick={() => void submit()} disabled={files.length === 0 || tooLarge || submitting || active}>
+            <Button
+              type="button"
+              onClick={() => void submit()}
+              disabled={files.length === 0 || tooLarge || submitting || active}
+            >
               {submitting || active ? <Loader2 className="animate-spin" /> : <UploadCloud />}
-              {active ? "导入中…" : "开始导入"}
+              {submitting
+                ? `上传中 ${uploadPercent ?? 0}%…`
+                : active
+                  ? "服务端解析中…"
+                  : "开始导入"}
             </Button>
           </div>
         </CardContent>

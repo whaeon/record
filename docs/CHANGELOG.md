@@ -6,6 +6,7 @@
 
 ## 2026-12
 
+- 2026-12-15 ｜ T-111：数据导入上传进度与逐文件状态 ｜ frontend/src/{pages/Import.tsx,api/datasource.ts,lib/http.ts}、docs/{SPEC.md,QUEUE.md} ｜ 验收通过 ｜ ① 逐文件进度按提交顺序与累计上传字节估算（单请求 multipart，无法取得浏览器逐文件事件），非精确逐文件字节；② 未做取消上传与断点续传；③ 服务端解析阶段仍只有整体文件数/行数进度，无逐文件实时进度 ｜ 契约变更：上传改用 `XMLHttpRequest.upload.onprogress`（原 `fetch` 无上传进度）；401 复用全局未登录处理；页面新增整体进度条与逐文件等待/上传中/已上传状态，上传完成后再切换为服务端解析进度
 - 2026-12-15 ｜ T-109：K 线缩放自动补足历史 ｜ frontend/src/components/stock-kline.tsx、docs/{SPEC.md,QUEUE.md} ｜ 验收通过 ｜ ① 补载只在用户滚轮缩放或拖动后进行，初始 fitContent/弹窗布局不会误触发；② 一次手势最多补 8×500 根，继续看更早历史需再滚动；③ 仅日 K 线支持，分钟 K 线未做；④ 回到库内最早日线后不再请求 ｜ 契约变更：无（复用 `GET /api/stocks/{code}/bars` 的 `to`/`limit`）；个股详情弹窗与回测 K 线在交互后可见逻辑区间 `from < -6` 时，以 `to=最早日期前一天`、`limit=500` 自动向前补载并平移视口保持画面，切换股票/区间重置并丢弃在途结果
 - 2026-12-15 ｜ T-110：备份只保留最近 1 份 ｜ internal/backup/backup.go、docs/{SPEC.md,QUEUE.md}、README.md ｜ 验收通过 ｜ ① 每小时检查仍只在当日首次生成备份，当日已有文件不重复 `pg_dump`；② `archive-*.tar.gz` 与数据库备份共用 `retain=1`；③ 历史旧备份已清理（12-12、12-13 已删） ｜ 契约变更：备份保留策略由最近 3 份改为最近 1 份（数据库 dump 与 archive 归档包）
 - 2026-12-14 ｜ T-108：数据导入页 ｜ frontend/src/{pages/Import.tsx,api/datasource.ts,App.tsx}、frontend/nginx.conf、services/datasource/app/api_uploads.py、internal/handler/datasource.go、docs/{SPEC.md,QUEUE.md} ｜ 验收通过 ｜ ① 逐文件明细服务端最多保留 500 个文件，超出时摘要回退为作业级写入数；② 进度为文件级（1.5s 轮询），不显示单文件内部进度；③ 选择文件夹依赖 `webkitdirectory`（Chromium/Edge/Firefox 可用，Safari 支持有限）；④ 导入作业串行，单个超大包会让其他导入排队；⑤ 未做断点续传，大包中断需重传 ｜ 契约变更：新增页面 `/import`（数据分组）与「数据导入」导航；上传上限 500MB → 4GB、ZIP 解压 2GB/2 万文件 → 12GB/3 万文件；nginx `/api/` 关闭请求缓冲并放宽超时（`client_max_body_size 4200m`、读写 1800s）；前端支持多选、文件夹与 ZIP
