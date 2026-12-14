@@ -34,6 +34,8 @@ type btPosition struct {
 	LastPrice    float64
 	PrevSealed   bool
 	Lots         []btLot
+	EntryCost    float64
+	Realized     float64
 }
 
 // availableShares returns the shares that are sellable on the given date
@@ -63,6 +65,7 @@ type sealCheck struct {
 type btCandidate struct {
 	Bar      model.SelectionBar
 	Limit    float64
+	RuleID   string
 	Fillable bool
 	Skip     string
 }
@@ -144,186 +147,101 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		return
 	}
 
-	// 1. Open exits.
+	// 1. Held positions: 清仓 → 减仓 → 加仓. Each group stops at its first
+	// matching rule (firewall semantics); a cleared position skips the rest.
 	for _, code := range e.sortedPositions() {
 		pos := e.positions[code]
 		if pos == nil {
 			continue
 		}
 		bar, ok := input.Bars[code]
-		holding := idx - pos.EntryIndex
-		if !ok || holding < 1 {
-			continue
-		}
-		if pos.availableShares(date) < pos.Shares {
-			continue // T+1: shares bought today cannot be sold today
-		}
-		_, down, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
-		if !lok {
-			continue
-		}
-		ctx := e.contextFor(pos, bar, bar.Open, holding)
-		ctx.SealedKnown = false
-		if e.exitMatches(ctx, "open") {
-			if price, ok := sellFillAtOpen(bar, down); ok {
-				e.sell(pos, date, price, "exit_open")
-				daySells++
-				continue
-			}
-			e.bump(daySkips, "limit_down_sell")
-		}
-	}
-
-	// 2. Adds at the limit (only after at least one session).
-	for _, code := range e.sortedPositions() {
-		pos := e.positions[code]
-		if pos == nil {
-			continue
-		}
-		bar, ok := input.Bars[code]
-		holding := idx - pos.EntryIndex
-		if !ok || holding < e.cfg.Size.MinHoldingDays || pos.Tranches >= e.cfg.Size.MaxTranches || pos.LastAddIndex == idx {
-			continue
-		}
-		up, _, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
-		if !lok {
-			continue
-		}
-		if !fillableSeal(bar, up) {
-			continue
-		}
-		lp := up
-		ctx := e.contextFor(pos, bar, lp, holding)
-		ctx.Tranche = pos.Tranches + 1
-		ctx.PrevSealed = pos.PrevSealed
-		if !evalTradeRule(e.cfg.Add, ctx) {
-			continue
-		}
-		equity := e.equityAtOpen(input, idx)
-		shares, amount, fee := e.buyShares(equity, lp)
-		if shares <= 0 {
-			e.bump(daySkips, "add_no_cash")
-			continue
-		}
-		e.cash -= amount + fee
-		pos.Shares += shares
-		pos.Cost += amount + fee
-		pos.Lots = append(pos.Lots, btLot{Date: date, Shares: shares, Cost: amount + fee})
-		pos.Tranches++
-		pos.LastAddIndex = idx
-		e.adds++
-		dayAdds++
-		e.orders = append(e.orders, model.BacktestOrder{
-			RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
-			Side: "add", Tranche: pos.Tranches, Price: lp, Shares: shares,
-			Amount: amount, Fee: fee, Reason: "add_limit",
-			CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		})
-		if next := e.nextDate(idx); next != "" {
-			e.seal2Total++
-			e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: pos.Code, Stage: 2})
-		}
-	}
-
-	// 3. New entries from the selected strategy, only on eligible windows.
-	if eligible {
-		cands := e.candidates(input)
-		if len(cands) > 0 {
-			e.signals += len(cands)
-			daySignals = len(cands)
-			sort.SliceStable(cands, func(i, j int) bool {
-				if derefInt(cands[i].Bar.ConsecutiveCount) != derefInt(cands[j].Bar.ConsecutiveCount) {
-					return derefInt(cands[i].Bar.ConsecutiveCount) > derefInt(cands[j].Bar.ConsecutiveCount)
-				}
-				if math.Abs(cands[i].Bar.OpenPct-cands[j].Bar.OpenPct) > 1e-9 {
-					return cands[i].Bar.OpenPct > cands[j].Bar.OpenPct
-				}
-				return cands[i].Bar.Code < cands[j].Bar.Code
-			})
-			for _, c := range cands {
-				if _, held := e.positions[c.Bar.Code]; held {
-					e.bump(daySkips, "already_held")
-					continue
-				}
-				if len(e.positions) >= e.cfg.Size.MaxPositions {
-					e.bump(daySkips, "max_positions")
-					continue
-				}
-				if !c.Fillable {
-					e.bump(daySkips, c.Skip)
-					continue
-				}
-				equity := e.equityAtOpen(input, idx)
-				shares, amount, fee := e.buyShares(equity, c.Limit)
-				if shares <= 0 {
-					e.bump(daySkips, "no_cash")
-					continue
-				}
-				e.cash -= amount + fee
-				pos := &btPosition{
-					Code: c.Bar.Code, Name: c.Bar.Name, Board: c.Bar.Board,
-					Shares: shares, Cost: amount + fee, Tranches: 1,
-					EntryDate: date, EntryIndex: idx, LastAddIndex: -1,
-					LastPrice: c.Limit,
-					Lots:      []btLot{{Date: date, Shares: shares, Cost: amount + fee}},
-				}
-				e.positions[pos.Code] = pos
-				e.buys++
-				dayBuys++
-				e.orders = append(e.orders, model.BacktestOrder{
-					RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
-					Side: "buy", Tranche: 1, Price: c.Limit, Shares: shares,
-					Amount: amount, Fee: fee, Reason: "entry_limit",
-					CreatedAt: time.Now().UTC().Format(time.RFC3339),
-				})
-				if next := e.nextDate(idx); next != "" {
-					e.seal1Total++
-					e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: pos.Code, Stage: 1})
-				}
-			}
-		}
-	}
-
-	// 4. Close exits and max-holding protection.
-	for _, code := range e.sortedPositions() {
-		pos := e.positions[code]
-		if pos == nil {
-			continue
-		}
-		bar, ok := input.Bars[code]
-		holding := idx - pos.EntryIndex
-		if !ok || holding < 1 || pos.availableShares(date) < pos.Shares {
-			// T+1: shares bought today cannot be sold today; keep the whole
-			// position for one more session rather than partially selling it.
+		if !ok {
 			continue
 		}
 		up, down, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
 		if !lok {
 			continue
 		}
+		holding := idx - pos.EntryIndex
 		if holding > e.cfg.Size.MaxHoldingDays {
-			if price, ok := sellFillAtClose(bar, down); ok {
-				e.sell(pos, date, price, "max_holding")
-				daySells++
-				continue
+			if avail := pos.availableShares(date); avail > 0 {
+				if price, ok := sellFillAtClose(bar, down); ok {
+					e.sellShares(pos, date, price, avail, "clear", "max_holding")
+					daySells++
+					continue
+				}
 			}
 			e.bump(daySkips, "limit_down_sell")
 			continue
 		}
-		ctx := e.contextFor(pos, bar, bar.Close, holding)
-		ctx.Sealed = sealedAtLimit(bar, up)
-		ctx.SealedKnown = true
-		if e.exitMatches(ctx, "close") {
-			if price, ok := sellFillAtClose(bar, down); ok {
-				e.sell(pos, date, price, "exit_close")
-				daySells++
-				continue
-			}
-			e.bump(daySkips, "limit_down_sell")
+		if e.runGroup(pos, bar, date, idx, holding, up, down, "clear", daySkips) {
+			daySells++
+			continue
+		}
+		if e.runGroup(pos, bar, date, idx, holding, up, down, "reduce", daySkips) {
+			daySells++
+		}
+		if e.runGroup(pos, bar, date, idx, holding, up, down, "add", daySkips) {
+			dayAdds++
 		}
 	}
 
-	// 5. Marks, seal continuation checks and daily row.
+	// 2. New entries: the first matching open rule per stock, then the usual
+	// streak/open-pct ranking until cash or position limits stop us.
+	if eligible {
+		cands := e.collectEntries(input, date, daySkips)
+		e.signals += len(cands)
+		daySignals = len(cands)
+		sort.SliceStable(cands, func(i, j int) bool {
+			if derefInt(cands[i].Bar.ConsecutiveCount) != derefInt(cands[j].Bar.ConsecutiveCount) {
+				return derefInt(cands[i].Bar.ConsecutiveCount) > derefInt(cands[j].Bar.ConsecutiveCount)
+			}
+			if math.Abs(cands[i].Bar.OpenPct-cands[j].Bar.OpenPct) > 1e-9 {
+				return cands[i].Bar.OpenPct > cands[j].Bar.OpenPct
+			}
+			return cands[i].Bar.Code < cands[j].Bar.Code
+		})
+		for _, c := range cands {
+			if _, held := e.positions[c.Bar.Code]; held {
+				e.bump(daySkips, "already_held")
+				continue
+			}
+			if len(e.positions) >= e.cfg.Size.MaxPositions {
+				e.bump(daySkips, "max_positions")
+				continue
+			}
+			equity := e.equityAtOpen(input, idx)
+			shares, amount, fee := e.buyShares(equity, c.Limit)
+			if shares <= 0 {
+				e.bump(daySkips, "no_cash")
+				continue
+			}
+			e.cash -= amount + fee
+			pos := &btPosition{
+				Code: c.Bar.Code, Name: c.Bar.Name, Board: c.Bar.Board,
+				Shares: shares, Cost: amount + fee, Tranches: 1,
+				EntryDate: date, EntryIndex: idx, LastAddIndex: -1,
+				LastPrice: c.Limit,
+				Lots:      []btLot{{Date: date, Shares: shares, Cost: amount + fee}},
+				EntryCost: amount + fee,
+			}
+			e.positions[pos.Code] = pos
+			e.buys++
+			dayBuys++
+			e.orders = append(e.orders, model.BacktestOrder{
+				RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
+				Side: "buy", Tranche: 1, Price: c.Limit, Shares: shares,
+				Amount: amount, Fee: fee, Reason: "rule:" + c.RuleID,
+				CreatedAt: time.Now().UTC().Format(time.RFC3339),
+			})
+			if next := e.nextDate(idx); next != "" {
+				e.seal1Total++
+				e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: pos.Code, Stage: 1})
+			}
+		}
+	}
+
+	// 3. Marks, seal continuation checks and daily row.
 	for _, pos := range e.positions {
 		if bar, ok := input.Bars[pos.Code]; ok {
 			pos.LastPrice = bar.Close
@@ -362,61 +280,6 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 	_ = drawdown
 }
 
-func (e *backtestEngine) candidates(input *SelectionInput) []btCandidate {
-	out := make([]btCandidate, 0, 32)
-	date := e.lastDate
-	for _, bar := range input.Bars {
-		up, down, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
-		if !ok {
-			continue
-		}
-		touched := bar.High >= up-amountEpsilon
-		if !touched {
-			continue
-		}
-		tb := bar
-		tb.Close = up
-		tb.High = up
-		if tb.Open < up {
-			tb.Low = math.Min(tb.Open, up)
-		}
-		if bar.PreClose > 0 {
-			tb.PctChg = (up - bar.PreClose) / bar.PreClose * 100
-		}
-		if bar.FreeFloatMktcap != nil && bar.Close > 0 {
-			v := *bar.FreeFloatMktcap * up / bar.Close
-			tb.FreeFloatMktcap = &v
-		}
-		tb.IsLimitUp = true
-		okIR, _ := EvaluateIR(e.ir, tb)
-		if !okIR {
-			continue
-		}
-		fill := fillableSeal(bar, up)
-		ctx := tradeContext{
-			Price: up, LimitPrice: up, LimitDown: down,
-			Open: bar.Open, PrevClose: bar.PreClose,
-			PctChg: tb.PctChg, Tranche: 1, ConsecutiveCount: derefInt(bar.ConsecutiveCount),
-			Board: bar.Board, OpenLimit: openAtLimit(bar, up),
-			OneWord: oneWordUp(bar, up), OneWordDown: oneWordDown(bar, down),
-			TouchedLimit: true, AtLimitUp: true, IsST: bar.IsST,
-		}
-		if !evalTradeRule(e.cfg.Entry, ctx) {
-			continue
-		}
-		skip := ""
-		if !fill {
-			if ctx.OpenLimit {
-				skip = "open_limit"
-			} else {
-				skip = "no_fill"
-			}
-		}
-		out = append(out, btCandidate{Bar: tb, Limit: up, Fillable: fill, Skip: skip})
-	}
-	return out
-}
-
 func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, price float64, holding int) tradeContext {
 	avg := 0.0
 	if pos.Shares > 0 {
@@ -449,18 +312,6 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 		TouchedLimit: ok && bar.High >= up-amountEpsilon,
 		PrevSealed:   pos.PrevSealed, IsST: bar.IsST,
 	}
-}
-
-func (e *backtestEngine) exitMatches(ctx tradeContext, at string) bool {
-	for _, rule := range e.cfg.Exit {
-		if rule.At != at {
-			continue
-		}
-		if evalTradeRule(rule, ctx) {
-			return true
-		}
-	}
-	return false
 }
 
 func (e *backtestEngine) buyShares(equity, price float64) (int64, float64, float64) {
@@ -501,29 +352,6 @@ func (e *backtestEngine) sellFee(amount float64) float64 {
 		commission = e.cfg.Fees.MinCommission
 	}
 	return commission + amount*e.cfg.Fees.TransferRate + amount*e.cfg.Fees.StampRate
-}
-
-func (e *backtestEngine) sell(pos *btPosition, date string, price float64, reason string) {
-	if pos == nil || pos.Shares <= 0 || price <= 0 {
-		return
-	}
-	amount := float64(pos.Shares) * price
-	fee := e.sellFee(amount)
-	proceeds := amount - fee
-	pnl := proceeds - pos.Cost
-	e.cash += proceeds
-	e.sells++
-	e.trades = append(e.trades, btTrade{
-		Return: pnl / pos.Cost * 100, Pnl: pnl,
-		HoldingDays: e.dateIndex[date] - pos.EntryIndex,
-	})
-	e.orders = append(e.orders, model.BacktestOrder{
-		RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
-		Side: "sell", Tranche: pos.Tranches, Price: price, Shares: pos.Shares,
-		Amount: amount, Fee: fee, PnL: pnl, Reason: reason,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
-	})
-	delete(e.positions, pos.Code)
 }
 
 func (e *backtestEngine) equityAtOpen(input *SelectionInput, idx int) float64 {
@@ -584,7 +412,7 @@ func (e *backtestEngine) forceCloseLast(plan *backtestPlan) {
 		if !ok {
 			continue
 		}
-		e.sell(pos, e.lastDate, bar.Close, "range_end")
+		e.sellShares(pos, e.lastDate, bar.Close, pos.availableShares(e.lastDate), "clear", "range_end")
 	}
 }
 

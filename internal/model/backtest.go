@@ -52,17 +52,35 @@ type BacktestFill struct {
 	Mode string `json:"mode"`
 }
 
+// TradeActionRule is one ordered execution rule. Action is one of
+// open|add|reduce|clear. At is only meaningful for position rules: "open" or
+// "close" pin the evaluation to that price, empty means the intraday price
+// solver. Fraction is the share of the sellable position to reduce (reduce
+// only).
+type TradeActionRule struct {
+	ID       string    `json:"id"`
+	Action   string    `json:"action"`
+	At       string    `json:"at,omitempty"`
+	Trigger  TradeRule `json:"trigger"`
+	Fraction float64   `json:"fraction,omitempty"`
+}
+
 // BacktestConfig is the saved trading script. All percentages and conditions
 // are data, so the UI can change them without an engine release.
+//
+// Version 2 carries the ordered rule list. The version-1 fields (entry/add/
+// exit) are kept for reading old runs only; normalizeBacktestConfig migrates
+// them into Rules and clears them.
 type BacktestConfig struct {
-	Version int          `json:"version"`
-	Entry   TradeRule    `json:"entry"`
-	Add     TradeRule    `json:"add"`
-	Exit    []TradeRule  `json:"exit"`
-	Fill    BacktestFill `json:"fill"`
-	Size    BacktestSize `json:"size"`
-	Fees    BacktestFees `json:"fees"`
-	Data    BacktestData `json:"data"`
+	Version int               `json:"version"`
+	Rules   []TradeActionRule `json:"rules"`
+	Fill    BacktestFill      `json:"fill"`
+	Size    BacktestSize      `json:"size"`
+	Fees    BacktestFees      `json:"fees"`
+	Data    BacktestData      `json:"data"`
+	Entry   TradeRule         `json:"entry,omitempty"`
+	Add     TradeRule         `json:"add,omitempty"`
+	Exit    []TradeRule       `json:"exit,omitempty"`
 }
 
 // BacktestSummary is the run-level result. Per-order and per-day detail lives

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   AlertTriangle,
   ChartNoAxesCombined,
@@ -53,6 +53,9 @@ type RuleDraft = {
   conditions: TradeCondition[]
 }
 
+type ReduceDraft = { rule: RuleDraft; fraction: number }
+type ClearDraft = { rule: RuleDraft; at: "open" | "close" | "intraday" }
+
 type FieldMeta = {
   value: string
   label: string
@@ -64,12 +67,21 @@ const FIELDS: FieldMeta[] = [
   { value: "holding_days", label: "持有交易日", kind: "number" },
   { value: "prev_sealed", label: "前日封板", kind: "bool" },
   { value: "open_limit", label: "开盘涨停", kind: "bool" },
-  { value: "one_word", label: "一字板", kind: "bool" },
+  { value: "one_word", label: "一字板", kind: "bool", exitOnly: true },
   { value: "touched_limit", label: "触板", kind: "bool" },
   { value: "sealed", label: "收盘封板", kind: "bool", exitOnly: true },
   { value: "consecutive_count", label: "连板数", kind: "number" },
   { value: "price", label: "触发价", kind: "number" },
   { value: "limit_price", label: "涨停价", kind: "number" },
+  { value: "limit_up", label: "涨停价（同）", kind: "number" },
+  { value: "limit_down", label: "跌停价", kind: "number" },
+  { value: "dist_to_up_pct", label: "距涨停（点）", kind: "number" },
+  { value: "dist_to_down_pct", label: "距跌停（点）", kind: "number" },
+  { value: "at_limit_up", label: "触及涨停价", kind: "bool" },
+  { value: "at_limit_down", label: "触及跌停价", kind: "bool" },
+  { value: "one_word_up", label: "一字涨停", kind: "bool", exitOnly: true },
+  { value: "one_word_down", label: "一字跌停", kind: "bool", exitOnly: true },
+  { value: "opened_after_seal", label: "开过板", kind: "bool", exitOnly: true },
   { value: "open", label: "开盘价", kind: "number" },
   { value: "prev_close", label: "昨收", kind: "number" },
   { value: "pct_chg", label: "涨幅（%）", kind: "number" },
@@ -97,7 +109,10 @@ const BOARDS = [
   ["bse", "北交所"],
 ] as const
 
-const DEFAULT_ENTRY: RuleDraft = { logic: "and", conditions: [] }
+const DEFAULT_ENTRY: RuleDraft = {
+  logic: "and",
+  conditions: [{ field: "at_limit_up", op: "eq", value: true }],
+}
 const DEFAULT_ADD: RuleDraft = {
   logic: "and",
   conditions: [
@@ -120,6 +135,10 @@ const DEFAULT_EXIT_CLOSE: RuleDraft = {
   ],
 }
 
+function cloneRule(rule: RuleDraft): RuleDraft {
+  return { logic: rule.logic, conditions: rule.conditions.map((c) => ({ ...c })) }
+}
+
 function metaOf(field: string): FieldMeta {
   return FIELDS.find((f) => f.value === field) ?? FIELDS[0]
 }
@@ -137,12 +156,14 @@ function RuleEditor({
   value,
   onChange,
   allowSealed,
+  actions,
 }: {
   title: string
   hint?: string
   value: RuleDraft
   onChange: (next: RuleDraft) => void
   allowSealed?: boolean
+  actions?: ReactNode
 }) {
   const fields = FIELDS.filter((f) => allowSealed || !f.exitOnly)
   function update(index: number, patch: Partial<TradeCondition>) {
@@ -166,8 +187,9 @@ function RuleEditor({
     <div className="rounded-lg border border-border/60 bg-muted/10 p-2.5">
       <div className="mb-2 flex items-center gap-2">
         <span className="text-xs font-medium">{title}</span>
+        {actions ? <div className="ml-auto flex items-center gap-0.5">{actions}</div> : null}
         <select
-          className="app-control ml-auto h-6 px-1 text-[11px]"
+          className={`app-control h-6 px-1 text-[11px] ${actions ? "" : "ml-auto"}`}
           value={value.logic}
           onChange={(e) => onChange({ ...value, logic: e.target.value as "and" | "or" })}
           aria-label={`${title}逻辑`}
@@ -287,6 +309,103 @@ function RuleEditor({
   )
 }
 
+function RuleList({
+  title,
+  hint,
+  rules,
+  onChange,
+  allowSealed,
+  extra,
+  emptyText,
+}: {
+  title: string
+  hint?: string
+  rules: RuleDraft[]
+  onChange: (next: RuleDraft[]) => void
+  allowSealed?: boolean
+  extra?: (index: number) => ReactNode
+  emptyText?: string
+}) {
+  function move(index: number, delta: number) {
+    const next = rules.slice()
+    const target = index + delta
+    if (target < 0 || target >= next.length) return
+    ;[next[index], next[target]] = [next[target], next[index]]
+    onChange(next)
+  }
+  return (
+    <div className="space-y-2 rounded-lg border border-border/60 bg-muted/10 p-2.5">
+      <div className="flex items-center gap-2">
+        <span className="text-xs font-semibold">{title}</span>
+        {hint ? <span className="text-[10px] text-muted-foreground">{hint}</span> : null}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          className="ml-auto text-muted-foreground"
+          onClick={() => onChange([...rules, { logic: "and", conditions: [] }])}
+          title={`添加${title}`}
+          aria-label={`添加${title}`}
+        >
+          <Plus />
+        </Button>
+      </div>
+      {rules.length === 0 ? (
+        <p className="py-1 text-[11px] text-muted-foreground">{emptyText ?? "空：该动作不执行"}</p>
+      ) : (
+        rules.map((rule, index) => (
+          <div key={index}>
+            <RuleEditor
+              title={`规则 ${index + 1}`}
+              value={rule}
+              allowSealed={allowSealed}
+              onChange={(next) => onChange(rules.map((r, i) => (i === index ? next : r)))}
+              actions={
+                <>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={index === 0}
+                    onClick={() => move(index, -1)}
+                    aria-label="上移"
+                    title="上移"
+                  >
+                    ↑
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={index === rules.length - 1}
+                    onClick={() => move(index, 1)}
+                    aria-label="下移"
+                    title="下移"
+                  >
+                    ↓
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground"
+                    onClick={() => onChange(rules.filter((_, i) => i !== index))}
+                    aria-label="删除规则"
+                    title="删除规则"
+                  >
+                    <Trash2 />
+                  </Button>
+                </>
+              }
+            />
+            {extra ? <div className="mt-1 pl-1">{extra(index)}</div> : null}
+          </div>
+        ))
+      )}
+    </div>
+  )
+}
+
 const STATUS_LABEL: Record<BacktestRun["status"], string> = {
   pending: "排队中",
   running: "运行中",
@@ -302,12 +421,18 @@ const SKIP_LABEL: Record<string, string> = {
   add_no_cash: "加仓现金不足",
   already_held: "已持有",
   limit_down_sell: "跌停/停牌卖不出",
+  t1_locked: "T+1 锁定",
+  reduce_too_small: "可减不足一手",
+  max_tranches: "达到最大买入笔数",
+  no_fill: "未触及成交价",
   no_data: "缺少当日数据",
 }
 
 const SIDE_LABEL: Record<string, string> = {
   buy: "买入",
   add: "加仓",
+  reduce: "减仓",
+  clear: "清仓",
   sell: "卖出",
 }
 
@@ -331,20 +456,31 @@ function buildConfig(
     transfer: number
   },
   rules: {
-    entry: RuleDraft
-    add: RuleDraft
-    exitOpen: RuleDraft
-    exitClose: RuleDraft
+    entry: RuleDraft[]
+    add: RuleDraft[]
+    reduce: ReduceDraft[]
+    clear: ClearDraft[]
   }
 ): BacktestConfig {
+  const trigger = (r: RuleDraft) => ({ logic: r.logic, conditions: r.conditions })
   return {
-    version: 1,
+    version: 2,
     fill: { mode: form.fillMode },
-    entry: { logic: rules.entry.logic, conditions: rules.entry.conditions },
-    add: { logic: rules.add.logic, conditions: rules.add.conditions },
-    exit: [
-      { at: "open", logic: rules.exitOpen.logic, conditions: rules.exitOpen.conditions },
-      { at: "close", logic: rules.exitClose.logic, conditions: rules.exitClose.conditions },
+    rules: [
+      ...rules.entry.map((r, i) => ({ id: `entry_${i + 1}`, action: "open" as const, trigger: trigger(r) })),
+      ...rules.add.map((r, i) => ({ id: `add_${i + 1}`, action: "add" as const, trigger: trigger(r) })),
+      ...rules.reduce.map((r, i) => ({
+        id: `reduce_${i + 1}`,
+        action: "reduce" as const,
+        fraction: r.fraction,
+        trigger: trigger(r.rule),
+      })),
+      ...rules.clear.map((r, i) => ({
+        id: `clear_${i + 1}`,
+        action: "clear" as const,
+        at: r.at === "intraday" ? undefined : r.at,
+        trigger: trigger(r.rule),
+      })),
     ],
     size: {
       initial_capital: form.initialCapital,
@@ -448,10 +584,13 @@ export default function BacktestPage() {
   const [minCommission, setMinCommission] = useState(5)
   const [stamp, setStamp] = useState(0.05)
   const [transfer, setTransfer] = useState(0.001)
-  const [entryRule, setEntryRule] = useState<RuleDraft>(DEFAULT_ENTRY)
-  const [addRule, setAddRule] = useState<RuleDraft>(DEFAULT_ADD)
-  const [exitOpen, setExitOpen] = useState<RuleDraft>(DEFAULT_EXIT_OPEN)
-  const [exitClose, setExitClose] = useState<RuleDraft>(DEFAULT_EXIT_CLOSE)
+  const [entryRules, setEntryRules] = useState<RuleDraft[]>(() => [cloneRule(DEFAULT_ENTRY)])
+  const [addRules, setAddRules] = useState<RuleDraft[]>(() => [cloneRule(DEFAULT_ADD)])
+  const [reduceRules, setReduceRules] = useState<ReduceDraft[]>([])
+  const [clearRules, setClearRules] = useState<ClearDraft[]>(() => [
+    { rule: cloneRule(DEFAULT_EXIT_OPEN), at: "open" },
+    { rule: cloneRule(DEFAULT_EXIT_CLOSE), at: "close" },
+  ])
 
   const formConfig = useMemo(
     () =>
@@ -469,7 +608,7 @@ export default function BacktestPage() {
           stamp,
           transfer,
         },
-        { entry: entryRule, add: addRule, exitOpen, exitClose }
+        { entry: entryRules, add: addRules, reduce: reduceRules, clear: clearRules }
       ),
     [
       initialCapital,
@@ -483,10 +622,10 @@ export default function BacktestPage() {
       minCommission,
       stamp,
       transfer,
-      entryRule,
-      addRule,
-      exitOpen,
-      exitClose,
+      entryRules,
+      addRules,
+      reduceRules,
+      clearRules,
     ]
   )
 
@@ -581,10 +720,13 @@ export default function BacktestPage() {
   }, [run, loadRun])
 
   function resetRules() {
-    setEntryRule({ ...DEFAULT_ENTRY, conditions: [] })
-    setAddRule({ ...DEFAULT_ADD, conditions: DEFAULT_ADD.conditions.map((c) => ({ ...c })) })
-    setExitOpen({ ...DEFAULT_EXIT_OPEN, conditions: DEFAULT_EXIT_OPEN.conditions.map((c) => ({ ...c })) })
-    setExitClose({ ...DEFAULT_EXIT_CLOSE, conditions: DEFAULT_EXIT_CLOSE.conditions.map((c) => ({ ...c })) })
+    setEntryRules([cloneRule(DEFAULT_ENTRY)])
+    setAddRules([cloneRule(DEFAULT_ADD)])
+    setReduceRules([])
+    setClearRules([
+      { rule: cloneRule(DEFAULT_EXIT_OPEN), at: "open" },
+      { rule: cloneRule(DEFAULT_EXIT_CLOSE), at: "close" },
+    ])
   }
 
   async function submit() {
@@ -776,33 +918,82 @@ export default function BacktestPage() {
                     <RotateCcw />
                   </Button>
                 </div>
-                <RuleEditor
-                  title="入场附加条件"
-                  hint="触板、排除一字/开盘涨停与 T+1 是成交前提；这里只追加过滤。"
-                  value={entryRule}
-                  onChange={setEntryRule}
+                <RuleList
+                  title="建仓条件"
+                  hint="按顺序命中即建仓；打板用「触及涨停价」"
+                  rules={entryRules}
+                  onChange={setEntryRules}
                 />
-                <RuleEditor
+                <RuleList
                   title="加仓条件"
-                  hint={`在持有第 ${Math.max(1, maxTranches - 1)} 个交易日触板时判断；最多 ${maxTranches} 笔。`}
-                  value={addRule}
-                  onChange={setAddRule}
+                  hint={`最多 ${maxTranches} 笔`}
+                  rules={addRules}
+                  onChange={setAddRules}
                 />
-                <RuleEditor
-                  title="卖出条件 · 开盘"
-                  hint="持有满 2 个交易日后，开盘判断；不满足则留到收盘。"
-                  value={exitOpen}
-                  onChange={setExitOpen}
+                <RuleList
+                  title="减仓条件"
+                  hint="按比例卖出可卖份额"
+                  rules={reduceRules.map((r) => r.rule)}
+                  onChange={(next) =>
+                    setReduceRules(
+                      next.map((r, i) => ({ rule: r, fraction: reduceRules[i]?.fraction ?? 0.5 }))
+                    )
+                  }
+                  emptyText="空：不做减仓"
+                  extra={(i) => (
+                    <div className="flex items-center gap-1 text-[11px]">
+                      <span className="text-muted-foreground">减仓比例</span>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={Math.round((reduceRules[i]?.fraction ?? 0.5) * 100)}
+                        onChange={(e) =>
+                          setReduceRules(
+                            reduceRules.map((r, j) =>
+                              j === i ? { ...r, fraction: Number(e.target.value) / 100 } : r
+                            )
+                          )
+                        }
+                        className="h-6 w-16"
+                      />
+                      <span className="text-muted-foreground">%</span>
+                    </div>
+                  )}
                 />
-                <RuleEditor
-                  title="卖出条件 · 收盘"
-                  hint="开盘未卖出时，收盘再判断；空条件会在满足持有天数后立即卖出。"
-                  value={exitClose}
-                  onChange={setExitClose}
+                <RuleList
+                  title="清仓条件"
+                  hint="命中即清掉可卖份额"
+                  rules={clearRules.map((r) => r.rule)}
+                  onChange={(next) =>
+                    setClearRules(
+                      next.map((r, i) => ({ rule: r, at: clearRules[i]?.at ?? "intraday" }))
+                    )
+                  }
                   allowSealed
+                  extra={(i) => (
+                    <div className="flex items-center gap-1 text-[11px]">
+                      <span className="text-muted-foreground">判断时点</span>
+                      <select
+                        className="app-control h-6 px-1 text-[11px]"
+                        value={clearRules[i]?.at ?? "intraday"}
+                        onChange={(e) =>
+                          setClearRules(
+                            clearRules.map((r, j) =>
+                              j === i ? { ...r, at: e.target.value as ClearDraft["at"] } : r
+                            )
+                          )
+                        }
+                      >
+                        <option value="intraday">盘中（按条件反解价格）</option>
+                        <option value="open">开盘</option>
+                        <option value="close">收盘</option>
+                      </select>
+                    </div>
+                  )}
                 />
                 <p className="text-[10px] leading-4 text-muted-foreground">
-                  卖出规则任一满足即卖出；跌停或停牌卖不出时顺延到下一个交易日。
+                  组内按顺序首条命中生效；组间顺序：建仓 → 加仓 → 减仓 → 清仓。跌停或停牌卖不出时顺延。
                 </p>
               </div>
 

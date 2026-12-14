@@ -1,0 +1,421 @@
+package service
+
+import (
+	"math"
+	"time"
+
+	"github.com/whaeon/record/internal/model"
+)
+
+// runGroup evaluates one action group for a held position. Rules are checked in
+// config order; the first matching rule executes and stops the group. A matched
+// rule that cannot execute (T+1 lock, cash) also stops the group: the decision
+// was made, the rest of the group must not act on the same signal.
+func (e *backtestEngine) runGroup(
+	pos *btPosition,
+	bar model.SelectionBar,
+	date string,
+	idx, holding int,
+	up, down float64,
+	action string,
+	skips map[string]int,
+) bool {
+	for _, rule := range e.cfg.Rules {
+		if rule.Action != action {
+			continue
+		}
+		if action == "add" {
+			if holding < e.cfg.Size.MinHoldingDays ||
+				pos.Tranches >= e.cfg.Size.MaxTranches ||
+				pos.LastAddIndex == idx {
+				continue
+			}
+		}
+		price, ok := e.matchRule(pos, bar, holding, rule, up, down)
+		if !ok {
+			continue
+		}
+		switch action {
+		case "clear":
+			avail := pos.availableShares(date)
+			if avail <= 0 {
+				e.bump(skips, "t1_locked")
+				return true
+			}
+			e.sellShares(pos, date, price, avail, "clear", rule.ID)
+			return true
+		case "reduce":
+			avail := pos.availableShares(date)
+			if avail <= 0 {
+				e.bump(skips, "t1_locked")
+				return true
+			}
+			lot := int64(e.cfg.Size.Lot)
+			shares := int64(math.Floor(float64(avail)*rule.Fraction/float64(lot))) * lot
+			if shares <= 0 {
+				e.bump(skips, "reduce_too_small")
+				return true
+			}
+			if shares > avail {
+				shares = avail
+			}
+			e.sellShares(pos, date, price, shares, "reduce", rule.ID)
+			return true
+		case "add":
+			equity := e.equityAtOpen(e.lastInput, idx)
+			shares, amount, fee := e.buyShares(equity, price)
+			if shares <= 0 {
+				e.bump(skips, "add_no_cash")
+				return true
+			}
+			e.cash -= amount + fee
+			pos.Shares += shares
+			pos.Cost += amount + fee
+			pos.EntryCost += amount + fee
+			pos.Lots = append(pos.Lots, btLot{Date: date, Shares: shares, Cost: amount + fee})
+			pos.Tranches++
+			pos.LastAddIndex = idx
+			e.adds++
+			e.orders = append(e.orders, model.BacktestOrder{
+				RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
+				Side: "add", Tranche: pos.Tranches, Price: price, Shares: shares,
+				Amount: amount, Fee: fee, Reason: "rule:" + rule.ID,
+				CreatedAt: time.Now().UTC().Format(time.RFC3339),
+			})
+			if next := e.nextDate(idx); next != "" {
+				e.seal2Total++
+				e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: pos.Code, Stage: 2})
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// matchRule returns the fill price for one rule, or false when the rule does
+// not match on that day.
+func (e *backtestEngine) matchRule(
+	pos *btPosition,
+	bar model.SelectionBar,
+	holding int,
+	rule model.TradeActionRule,
+	up, down float64,
+) (float64, bool) {
+	switch rule.At {
+	case "open":
+		ctx := e.contextFor(pos, bar, bar.Open, holding)
+		ctx.SealedKnown = false
+		if !evalTradeRule(rule.Trigger, ctx) {
+			return 0, false
+		}
+		return bar.Open, true
+	case "close":
+		ctx := e.contextFor(pos, bar, bar.Close, holding)
+		ctx.Sealed = sealedAtLimit(bar, up)
+		ctx.SealedKnown = true
+		if !evalTradeRule(rule.Trigger, ctx) {
+			return 0, false
+		}
+		return bar.Close, true
+	default:
+		return e.solvePrice(pos, bar, holding, rule, up, down)
+	}
+}
+
+// solvePrice finds the first reachable price at which the rule matches. The
+// open price wins when it matches; otherwise the matching price closest to the
+// open is used (the boundary the market must cross first).
+func (e *backtestEngine) solvePrice(
+	pos *btPosition,
+	bar model.SelectionBar,
+	holding int,
+	rule model.TradeActionRule,
+	up, down float64,
+) (float64, bool) {
+	cands := priceCandidates(rule.Trigger, e.ir, bar, up, down)
+	best, bestDist, found := 0.0, math.Inf(1), false
+	for _, p := range cands {
+		if p < bar.Low-amountEpsilon || p > bar.High+amountEpsilon {
+			continue
+		}
+		if p < down-amountEpsilon || p > up+amountEpsilon {
+			continue
+		}
+		ctx := e.contextFor(pos, bar, p, holding)
+		ctx.Sealed = sealedAtLimit(bar, up)
+		ctx.SealedKnown = true
+		if !evalTradeRule(rule.Trigger, ctx) {
+			continue
+		}
+		if math.Abs(p-bar.Open) <= amountEpsilon {
+			return p, true
+		}
+		if d := math.Abs(p - bar.Open); d < bestDist {
+			bestDist, best, found = d, p, true
+		}
+	}
+	return best, found
+}
+
+// collectEntries returns one candidate per unheld stock, using the first
+// matching open rule in config order.
+func (e *backtestEngine) collectEntries(input *SelectionInput, date string, skips map[string]int) []btCandidate {
+	out := make([]btCandidate, 0, 64)
+	for code, bar := range input.Bars {
+		if _, held := e.positions[code]; held {
+			continue
+		}
+		up, down, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
+		if !ok {
+			continue
+		}
+		for _, rule := range e.cfg.Rules {
+			if rule.Action != "open" {
+				continue
+			}
+			price, ok, skip := e.solveEntry(bar, rule, up, down)
+			if !ok {
+				if skip != "" {
+					e.bump(skips, skip)
+				}
+				continue
+			}
+			out = append(out, btCandidate{Bar: bar, Limit: price, RuleID: rule.ID, Fillable: true})
+			break
+		}
+	}
+	return out
+}
+
+// solveEntry applies the strategy IR and the entry rule at each reachable
+// price. A limit-up price only fills when the board is not one-word/locked.
+func (e *backtestEngine) solveEntry(
+	bar model.SelectionBar,
+	rule model.TradeActionRule,
+	up, down float64,
+) (float64, bool, string) {
+	cands := priceCandidates(rule.Trigger, e.ir, bar, up, down)
+	best, bestDist, found := 0.0, math.Inf(1), false
+	blocked := false
+	for _, p := range cands {
+		if p < bar.Low-amountEpsilon || p > bar.High+amountEpsilon {
+			continue
+		}
+		if p < down-amountEpsilon || p > up+amountEpsilon {
+			continue
+		}
+		tb := barAt(bar, p, up)
+		if ok, _ := EvaluateIR(e.ir, tb); !ok {
+			continue
+		}
+		ctx := entryContext(bar, p, up, down)
+		if !evalTradeRule(rule.Trigger, ctx) {
+			continue
+		}
+		if p >= up-amountEpsilon && !fillableSeal(bar, up) {
+			blocked = true
+			continue
+		}
+		if math.Abs(p-bar.Open) <= amountEpsilon {
+			return p, true, ""
+		}
+		if d := math.Abs(p - bar.Open); d < bestDist {
+			bestDist, best, found = d, p, true
+		}
+	}
+	if found {
+		return best, true, ""
+	}
+	if blocked {
+		if openAtLimit(bar, up) {
+			return 0, false, "open_limit"
+		}
+		return 0, false, "no_fill"
+	}
+	return 0, false, ""
+}
+
+// priceCandidates lists the prices worth testing for a rule: the session's own
+// prices plus every threshold the rule or the strategy IR mentions on a
+// price-monotonic field.
+func priceCandidates(
+	trigger model.TradeRule,
+	ir model.StrategyIR,
+	bar model.SelectionBar,
+	up, down float64,
+) []float64 {
+	out := []float64{bar.Open, bar.High, bar.Low, bar.Close, up, down}
+	pre := bar.PreClose
+	addCond := func(field string, value any) {
+		values := make([]float64, 0, 2)
+		switch v := value.(type) {
+		case float64:
+			values = append(values, v)
+		case int:
+			values = append(values, float64(v))
+		case []any:
+			for _, item := range v {
+				if f, ok := toFloat(item); ok {
+					values = append(values, f)
+				}
+			}
+		}
+		for _, v := range values {
+			switch field {
+			case "price":
+				out = append(out, v)
+			case "pct_chg":
+				if pre > 0 {
+					out = append(out, pre*(1+v/100))
+				}
+			case "dist_to_up_pct":
+				if pre > 0 {
+					out = append(out, up-v/100*pre)
+				}
+			case "dist_to_down_pct":
+				if pre > 0 {
+					out = append(out, down+v/100*pre)
+				}
+			case "limit_up", "limit_price":
+				out = append(out, up)
+			case "limit_down":
+				out = append(out, down)
+			}
+		}
+	}
+	for _, c := range trigger.Conditions {
+		addCond(c.Field, c.Value)
+	}
+	for _, c := range ir.Conditions {
+		addCond(c.Field, c.Value)
+	}
+	seen := make(map[float64]bool, len(out))
+	dedup := out[:0]
+	for _, p := range out {
+		p = roundPrice(p)
+		if p <= 0 || seen[p] {
+			continue
+		}
+		seen[p] = true
+		dedup = append(dedup, p)
+	}
+	return dedup
+}
+
+func toFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+// barAt views the session as if the fill happened at the given price: close and
+// pct_chg move to that price, while high/low stay the session's real range.
+func barAt(bar model.SelectionBar, price, up float64) model.SelectionBar {
+	tb := bar
+	if bar.PreClose > 0 {
+		tb.PctChg = (price - bar.PreClose) / bar.PreClose * 100
+	}
+	tb.Close = price
+	tb.IsLimitUp = price >= up-amountEpsilon
+	if bar.FreeFloatMktcap != nil && bar.Close > 0 {
+		v := *bar.FreeFloatMktcap * price / bar.Close
+		tb.FreeFloatMktcap = &v
+	}
+	return tb
+}
+
+// entryContext is the trade context for a stock we do not hold yet.
+func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext {
+	pct := 0.0
+	distUp, distDown := 0.0, 0.0
+	if bar.PreClose > 0 {
+		pct = (price - bar.PreClose) / bar.PreClose * 100
+		distUp = (up - price) / bar.PreClose * 100
+		distDown = (price - down) / bar.PreClose * 100
+	}
+	return tradeContext{
+		Price: price, LimitPrice: up, LimitDown: down,
+		DistToUpPct: distUp, DistToDownPct: distDown,
+		AtLimitUp: price >= up-amountEpsilon, AtLimitDown: price <= down+amountEpsilon,
+		Open: bar.Open, PrevClose: bar.PreClose, PctChg: pct,
+		Tranche: 1, ConsecutiveCount: derefInt(bar.ConsecutiveCount),
+		Board: bar.Board, OpenLimit: openAtLimit(bar, up),
+		OneWord: oneWordUp(bar, up), OneWordDown: oneWordDown(bar, down),
+		TouchedLimit: bar.High >= up-amountEpsilon,
+		IsST:         bar.IsST,
+	}
+}
+
+// sellShares sells a number of shares with FIFO cost accounting. A partial sale
+// keeps the position and its remaining lots; a full sale closes it and records
+// the completed trade.
+func (e *backtestEngine) sellShares(
+	pos *btPosition,
+	date string,
+	price float64,
+	shares int64,
+	side, reason string,
+) {
+	if pos == nil || shares <= 0 || price <= 0 {
+		return
+	}
+	if shares > pos.Shares {
+		shares = pos.Shares
+	}
+	remaining := shares
+	cost := 0.0
+	next := make([]btLot, 0, len(pos.Lots))
+	for _, lot := range pos.Lots {
+		if remaining <= 0 {
+			next = append(next, lot)
+			continue
+		}
+		take := lot.Shares
+		if take > remaining {
+			take = remaining
+		}
+		unit := 0.0
+		if lot.Shares > 0 {
+			unit = lot.Cost / float64(lot.Shares)
+		}
+		cost += unit * float64(take)
+		remaining -= take
+		if take < lot.Shares {
+			next = append(next, btLot{Date: lot.Date, Shares: lot.Shares - take, Cost: lot.Cost - unit*float64(take)})
+		}
+	}
+	pos.Lots = next
+	amount := float64(shares) * price
+	fee := e.sellFee(amount)
+	proceeds := amount - fee
+	pnl := proceeds - cost
+	e.cash += proceeds
+	pos.Shares -= shares
+	pos.Cost -= cost
+	pos.Realized += pnl
+	e.sells++
+	e.orders = append(e.orders, model.BacktestOrder{
+		RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
+		Side: side, Tranche: pos.Tranches, Price: price, Shares: shares,
+		Amount: amount, Fee: fee, PnL: pnl, Reason: reason,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	if pos.Shares <= 0 {
+		base := pos.EntryCost
+		if base <= 0 {
+			base = pos.Cost + cost
+		}
+		e.trades = append(e.trades, btTrade{
+			Return:      pos.Realized / base * 100,
+			Pnl:         pos.Realized,
+			HoldingDays: e.dateIndex[date] - pos.EntryIndex,
+		})
+		delete(e.positions, pos.Code)
+	}
+}

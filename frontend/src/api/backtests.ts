@@ -30,11 +30,17 @@ export type BacktestFees = {
   slippage: number
 }
 
+export type TradeActionRule = {
+  id: string
+  action: "open" | "add" | "reduce" | "clear"
+  at?: "open" | "close"
+  trigger: TradeRule
+  fraction?: number
+}
+
 export type BacktestConfig = {
   version?: number
-  entry: TradeRule
-  add: TradeRule
-  exit: TradeRule[]
+  rules?: TradeActionRule[]
   fill?: {
     mode: string
   }

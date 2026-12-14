@@ -391,22 +391,25 @@ func tradingDaysBetween(from, to string) []string {
 
 func defaultBacktestConfig() model.BacktestConfig {
 	return model.BacktestConfig{
-		Version: 1,
+		Version: 2,
 		Fill:    model.BacktestFill{Mode: "touch"},
-		Entry:   model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{}},
-		Add: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
-			{Field: "holding_days", Op: "eq", Value: float64(1)},
-			{Field: "prev_sealed", Op: "eq", Value: true},
-		}},
-		Exit: []model.TradeRule{
-			{At: "open", Logic: "and", Conditions: []model.TradeCondition{
+		Rules: []model.TradeActionRule{
+			{ID: "entry", Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+				{Field: "at_limit_up", Op: "eq", Value: true},
+			}}},
+			{ID: "add", Action: "add", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+				{Field: "holding_days", Op: "eq", Value: float64(1)},
+				{Field: "prev_sealed", Op: "eq", Value: true},
+				{Field: "at_limit_up", Op: "eq", Value: true},
+			}}},
+			{ID: "exit_open", Action: "clear", At: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 				{Field: "holding_days", Op: "gte", Value: float64(2)},
 				{Field: "open_limit", Op: "eq", Value: false},
-			}},
-			{At: "close", Logic: "and", Conditions: []model.TradeCondition{
+			}}},
+			{ID: "exit_close", Action: "clear", At: "close", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 				{Field: "holding_days", Op: "gte", Value: float64(2)},
 				{Field: "sealed", Op: "eq", Value: false},
-			}},
+			}}},
 		},
 		Size: model.BacktestSize{
 			InitialCapital: 1_000_000, EquityPct: 0.33, Lot: 100,
@@ -417,14 +420,95 @@ func defaultBacktestConfig() model.BacktestConfig {
 	}
 }
 
+// migrateV1Rules converts the pre-T-104 entry/add/exit config into the ordered
+// rule list. The mapping is lossless: entry→open, add→add, exit→clear with the
+// original at.
+func migrateV1Rules(c model.BacktestConfig) []model.TradeActionRule {
+	def := defaultBacktestConfig()
+	rules := make([]model.TradeActionRule, 0, 4)
+	entry := c.Entry
+	if entry.Logic == "" {
+		entry.Logic = "and"
+	}
+	if entry.Conditions == nil {
+		entry.Conditions = []model.TradeCondition{}
+	}
+	// Version 1 always filled at the limit-up price; make that explicit.
+	hasLimit := false
+	for _, c := range entry.Conditions {
+		if c.Field == "at_limit_up" {
+			hasLimit = true
+			break
+		}
+	}
+	if !hasLimit {
+		entry.Conditions = append(entry.Conditions, model.TradeCondition{Field: "at_limit_up", Op: "eq", Value: true})
+	}
+	rules = append(rules, model.TradeActionRule{ID: "entry", Action: "open", Trigger: entry})
+	add := c.Add
+	if add.Logic == "" {
+		add.Logic = "and"
+	}
+	if len(add.Conditions) == 0 && len(c.Exit) == 0 && c.Entry.Conditions == nil {
+		// Empty payload: keep the canonical default script.
+		return def.Rules
+	}
+	// Version 1 added at the limit-up price; make that explicit too.
+	hasAddLimit := false
+	for _, c := range add.Conditions {
+		if c.Field == "at_limit_up" {
+			hasAddLimit = true
+			break
+		}
+	}
+	if !hasAddLimit {
+		add.Conditions = append(add.Conditions, model.TradeCondition{Field: "at_limit_up", Op: "eq", Value: true})
+	}
+	rules = append(rules, model.TradeActionRule{ID: "add", Action: "add", Trigger: add})
+	for i, ex := range c.Exit {
+		rule := model.TradeActionRule{
+			ID:      fmt.Sprintf("exit_%d", i+1),
+			Action:  "clear",
+			At:      ex.At,
+			Trigger: model.TradeRule{Logic: ex.Logic, Conditions: ex.Conditions},
+		}
+		if rule.Trigger.Logic == "" {
+			rule.Trigger.Logic = "and"
+		}
+		rules = append(rules, rule)
+	}
+	return rules
+}
+
 func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	def := defaultBacktestConfig()
-	if c.Version <= 0 {
-		c.Version = def.Version
-	}
 	if c.Fill.Mode == "" {
 		c.Fill.Mode = def.Fill.Mode
 	}
+	if c.Version >= 2 {
+		if c.Rules == nil {
+			c.Rules = def.Rules
+		}
+	} else {
+		c.Rules = migrateV1Rules(c)
+		c.Version = 2
+	}
+	for i := range c.Rules {
+		if c.Rules[i].ID == "" {
+			c.Rules[i].ID = fmt.Sprintf("rule_%d", i+1)
+		}
+		if c.Rules[i].Trigger.Logic == "" {
+			c.Rules[i].Trigger.Logic = "and"
+		}
+		if c.Rules[i].Action == "reduce" && c.Rules[i].Fraction <= 0 {
+			c.Rules[i].Fraction = 1
+		}
+	}
+	// Legacy fields are migration input only.
+	c.Entry = model.TradeRule{}
+	c.Add = model.TradeRule{}
+	c.Exit = nil
+
 	if c.Size.InitialCapital <= 0 {
 		c.Size.InitialCapital = def.Size.InitialCapital
 	}
@@ -464,25 +548,15 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	if c.Data.CompletenessRatio <= 0 {
 		c.Data.CompletenessRatio = def.Data.CompletenessRatio
 	}
-	if len(c.Exit) == 0 {
-		c.Exit = def.Exit
-	}
-	if c.Entry.Logic == "" {
-		c.Entry.Logic = "and"
-	}
-	if c.Add.Logic == "" {
-		if len(c.Add.Conditions) == 0 {
-			c.Add = def.Add
-		} else {
-			c.Add.Logic = "and"
-		}
-	}
 	return c
 }
 
 func validateBacktestConfig(c model.BacktestConfig) error {
 	if c.Fill.Mode != "touch" {
 		return fmt.Errorf("%w: fill.mode must be touch", ErrInvalidBacktest)
+	}
+	if c.Version != 2 {
+		return fmt.Errorf("%w: config version must be 2", ErrInvalidBacktest)
 	}
 	if c.Size.EquityPct <= 0 || c.Size.EquityPct > 1 {
 		return fmt.Errorf("%w: equity_pct must be in (0,1]", ErrInvalidBacktest)
@@ -496,17 +570,29 @@ func validateBacktestConfig(c model.BacktestConfig) error {
 	if c.Size.Lot < 1 {
 		return fmt.Errorf("%w: lot must be >= 1", ErrInvalidBacktest)
 	}
-	for _, rule := range []model.TradeRule{c.Entry, c.Add} {
-		if err := validateTradeRule(rule, false); err != nil {
-			return err
+	seen := make(map[string]bool, len(c.Rules))
+	for _, r := range c.Rules {
+		switch r.Action {
+		case "open", "add", "reduce", "clear":
+		default:
+			return fmt.Errorf("%w: unknown action %q", ErrInvalidBacktest, r.Action)
 		}
-	}
-	for _, rule := range c.Exit {
-		if err := validateTradeRule(rule, true); err != nil {
-			return err
+		if r.At != "" && r.At != "open" && r.At != "close" {
+			return fmt.Errorf("%w: at must be open, close or empty", ErrInvalidBacktest)
 		}
-		if rule.At != "open" && rule.At != "close" {
-			return fmt.Errorf("%w: exit rule at must be open or close", ErrInvalidBacktest)
+		if r.Action == "open" && r.At != "" {
+			return fmt.Errorf("%w: open rules are intraday only", ErrInvalidBacktest)
+		}
+		if r.Action == "reduce" && (r.Fraction <= 0 || r.Fraction > 1) {
+			return fmt.Errorf("%w: reduce fraction must be in (0,1]", ErrInvalidBacktest)
+		}
+		if seen[r.ID] {
+			return fmt.Errorf("%w: duplicate rule id %q", ErrInvalidBacktest, r.ID)
+		}
+		seen[r.ID] = true
+		exitSide := r.Action == "clear" || r.Action == "reduce"
+		if err := validateTradeRule(r.Trigger, exitSide); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -542,7 +628,13 @@ var tradeBoolFields = map[string]bool{
 	"opened_after_seal": true, "touched_limit": true,
 	"prev_sealed": true, "suspended": true, "is_st": true,
 }
-var triggerUnsafeFields = map[string]bool{"sealed": true}
+
+// Fields that are only known after the session closed. Using them in an
+// entry/add rule would be look-ahead, so they are exit-side only.
+var triggerUnsafeFields = map[string]bool{
+	"sealed": true, "one_word": true, "one_word_up": true,
+	"one_word_down": true, "opened_after_seal": true,
+}
 
 func validateTradeRule(rule model.TradeRule, exit bool) error {
 	logic := rule.Logic

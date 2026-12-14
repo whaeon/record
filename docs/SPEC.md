@@ -610,13 +610,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 ### 策略回测（backtest）［已实现·T-88］
 回测使用独立交易剧本，不复用手动/自动指标表。候选股票仍由选股 IR 产生，但买入/加仓/卖出由交易引擎按配置执行；主应用只读 `datasource` schema。
 - 请求 body：`{strategy_id, revision_id?, from, to, config?}`。`revision_id` 省略取最新修订；`config` 省略使用默认打板模板。
-- 默认剧本：T 日触板且非一字/非开盘涨停买入，按**当前账户权益 33%**、100 股整手；T+1 若持有满 1 个交易日、前一日收盘封板且再次触板，可加仓一次（仍 33% 当前权益）；T+2 开盘不涨停则开盘卖，开盘涨停则收盘判断，收盘未封板卖出，封板继续持有；最多持有 5 个交易日强制卖出；最多 3 个持仓 / 2 笔同票买入。
+- 默认剧本（配置 v2）：`rules` 为有序规则列表，按动作分四组——建仓（`open`）、加仓（`add`）、减仓（`reduce`）、清仓（`clear`）。组内按列表顺序首条命中即执行并停止该组；组间顺序为建仓 → 加仓 → 减仓 → 清仓；建仓只作用于未持仓票，清仓后跳过该票的减仓与加仓。默认模板：建仓 `at_limit_up=true`（打板），加仓 `holding_days=1 且 prev_sealed 且 at_limit_up`，清仓 `holding_days>=2 且 open_limit=false`（开盘）与 `holding_days>=2 且 sealed=false`（收盘）；按当前权益 33%、100 股整手；最多 3 个持仓 / 2 笔同票买入 / 持有 5 个交易日强制卖出。
+- 价格求解（T-104）：规则未指定 `at` 时按「盘中」求解——从规则与策略 IR 的价格类条件反解候选价（`price`/`pct_chg`/`dist_to_up_pct`/`dist_to_down_pct`/`limit_up`/`limit_down`），与当日 `[low,high]`、`[跌停价,涨停价]` 求交；开盘价在候选内按开盘价成交，否则按距开盘最近的候选价（最先触碰的边界）。`at=open|close` 时只在该时点判断，成交价取开盘/收盘价（跌停规则见下）。
+- 减仓（T-104）：`fraction` 为可卖份额的比例（0,1]，按 lot FIFO 扣减成本；可卖份额受 T+1 限制；不足一手记 `reduce_too_small`。清仓卖出全部可卖份额，剩余当日买入份额保留并记 `t1_locked`。
 - 涨跌停价（T-103）：`limitRatio(board, is_st, date)` —— 北交所 30%、创业板/科创板 20%、主板 ST 在 2026-07-06 前 5%、之后 10%、主板非 ST 10%；涨跌停价 = 前收 × (1 ± 比例) 四舍五入到分；前收 ≤ 0 不参与判定。成交与条件字段统一使用这组价格，不再用固定百分比近似。
 - 成交假设（T-103）：`config.fill.mode` 目前仅 `touch`（盘中触及涨停价即成交，要求 `high >= 涨停价`、`low < 涨停价`、`open < 涨停价`）；一字涨停、开盘即涨停不成交。卖出：开盘价高于跌停价按开盘价成交；收盘价等于跌停价但当日开过板（`high > 跌停价`）按跌停价成交；一字跌停不成交。T+1 按批次：可卖份额 = 买入日早于当日的股数；存在当日买入份额时本期整仓卖出跳过并记 `t1_locked`（部分卖出在 T-105）。停牌不成交。
-- 条件字段（T-103）：新增 `limit_up`、`limit_down`、`dist_to_up_pct`、`dist_to_down_pct`、`at_limit_up`、`at_limit_down`、`one_word_up`、`one_word_down`、`opened_after_seal`；`one_word` 等价于 `one_word_up`。买入/加仓仍只允许触发时点已知字段，禁止用当日 `sealed`、收盘价等未来数据；退出规则可用 `sealed`，按日线开盘/收盘近似。
+- 条件字段（T-103）：新增 `limit_up`、`limit_down`、`dist_to_up_pct`、`dist_to_down_pct`、`at_limit_up`、`at_limit_down`、`one_word_up`、`one_word_down`、`opened_after_seal`；`one_word` 等价于 `one_word_up`。买入/加仓仍只允许触发时点已知字段，`sealed`、`one_word`/`one_word_up`/`one_word_down`、`opened_after_seal` 属收盘后才确定的事实，只允许出现在清仓/减仓规则；退出规则可用 `sealed`，按日线开盘/收盘近似。
 - 回测输入（T-103）：`SelectionBar` 增加 `amount`、`turnover`（来自 `daily_bars`；自由流通换手仍由 `free_float` 派生），供成交额/换手类条件使用。
-- 条件引擎：`{logic: and|or, conditions:[{field, op, value}]}`，操作符 `eq/neq/gt/gte/lt/lte/in/between`；默认 `entry` 无额外过滤（由策略 IR + 触板决定），`add` 为 `holding_days=1 且 prev_sealed=true`，`exit` 为上述开盘/收盘两条。
-- 配置版本：`config.version`（缺省 1）与 `config.fill.mode`（缺省 `touch`，非法值 400）；旧配置不带这两个字段时按缺省处理。
+- 条件引擎：`{logic: and|or, conditions:[{field, op, value}]}`，操作符 `eq/neq/gt/gte/lt/lte/in/between`。规则结构 `{id, action, at?, trigger, fraction?}`；`action` 为 `open|add|reduce|clear`，`at` 为 `open|close` 或省略（盘中），`fraction` 仅减仓使用。
+- 配置版本：`config.version=2`，`config.fill.mode` 缺省 `touch`（非法值 400）。版本 1 的 `entry/add/exit` 在创建时迁移为 `rules`（`entry→open`、`add→add`、`exit→clear`，并给 entry/add 补 `at_limit_up=true` 以保持旧的打板语义），迁移后结果与 v1 一致；旧运行记录仍可读取。
 - 数据完整性：仅当 T、T+1、T+2 三个交易日的 `daily_bars` 行数 >= 当前活跃票数 × `completeness_ratio`（默认 0.9），且 T-1 的 `limit_pool` 为 success（默认要求）时才纳入；不足窗口跳过并在 summary.warnings 说明。开始日期前需预留给策略窗口使用的历史数据。
 - 费用：佣金（默认 0.00025，最低 5 元）、过户费（0.00001，双边）、印花税（0.0005，卖出）、滑点默认 0；费用按成交金额计入。
 - 资金：初始资金默认 1,000,000；每次买入/加仓按当时账户权益（现金 + 持仓按当日开盘价估值；当日新仓按买入价）的 `equity_pct`；股数向下取整到 `lot`；现金不足按可买整手成交，仍不足则记 `no_cash`。
