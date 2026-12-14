@@ -17,16 +17,29 @@ type TradeRule struct {
 	At         string           `json:"at,omitempty"`
 }
 
+// TradeSize is the per-action sizing. Type is pct (share of current equity) or
+// amount (fixed yuan).
+type TradeSize struct {
+	Type  string  `json:"type"`
+	Value float64 `json:"value"`
+}
+
 // BacktestSize controls capital and tranche sizing. EquityPct is applied to the
 // account equity at the moment of each buy/add, not to the initial capital.
 type BacktestSize struct {
 	InitialCapital float64 `json:"initial_capital"`
 	EquityPct      float64 `json:"equity_pct"`
-	Lot            int     `json:"lot"`
-	MaxTranches    int     `json:"max_tranches"`
-	MaxPositions   int     `json:"max_positions"`
-	MinHoldingDays int     `json:"min_holding_days"`
-	MaxHoldingDays int     `json:"max_holding_days"`
+	// DefaultPositionPct overrides EquityPct as the fallback size when a rule
+	// does not carry its own size. 0 means "use EquityPct".
+	DefaultPositionPct float64 `json:"default_position_pct"`
+	MaxPositionPct     float64 `json:"max_position_pct"`
+	MaxTotalPct        float64 `json:"max_total_pct"`
+	AllowAddOnEntryDay bool    `json:"allow_add_on_entry_day"`
+	Lot                int     `json:"lot"`
+	MaxTranches        int     `json:"max_tranches"`
+	MaxPositions       int     `json:"max_positions"`
+	MinHoldingDays     int     `json:"min_holding_days"`
+	MaxHoldingDays     int     `json:"max_holding_days"`
 }
 
 // BacktestFees uses decimal rates (0.00025 = 0.025%).
@@ -58,11 +71,12 @@ type BacktestFill struct {
 // solver. Fraction is the share of the sellable position to reduce (reduce
 // only).
 type TradeActionRule struct {
-	ID       string    `json:"id"`
-	Action   string    `json:"action"`
-	At       string    `json:"at,omitempty"`
-	Trigger  TradeRule `json:"trigger"`
-	Fraction float64   `json:"fraction,omitempty"`
+	ID       string     `json:"id"`
+	Action   string     `json:"action"`
+	At       string     `json:"at,omitempty"`
+	Trigger  TradeRule  `json:"trigger"`
+	Fraction float64    `json:"fraction,omitempty"`
+	Size     *TradeSize `json:"size,omitempty"`
 }
 
 // BacktestConfig is the saved trading script. All percentages and conditions

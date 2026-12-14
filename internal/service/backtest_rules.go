@@ -25,15 +25,25 @@ func (e *backtestEngine) runGroup(
 			continue
 		}
 		if action == "add" {
-			if holding < e.cfg.Size.MinHoldingDays ||
-				pos.Tranches >= e.cfg.Size.MaxTranches ||
-				pos.LastAddIndex == idx {
+			if pos.EntryIndex == idx {
+				if !e.cfg.Size.AllowAddOnEntryDay {
+					continue
+				}
+			} else if holding < e.cfg.Size.MinHoldingDays {
+				continue
+			}
+			if pos.Tranches >= e.cfg.Size.MaxTranches || pos.LastAddIndex == idx {
 				continue
 			}
 		}
 		price, ok := e.matchRule(pos, bar, holding, rule, up, down)
 		if !ok {
 			continue
+		}
+		if action == "add" {
+			price = e.buyFill(price, up, bar.High)
+		} else {
+			price = e.sellFill(price, down, bar.Low)
 		}
 		switch action {
 		case "clear":
@@ -63,9 +73,10 @@ func (e *backtestEngine) runGroup(
 			return true
 		case "add":
 			equity := e.equityAtOpen(e.lastInput, idx)
-			shares, amount, fee := e.buyShares(equity, price)
+			posValue := float64(pos.Shares) * price
+			shares, amount, fee, skip := e.buyShares(equity, price, rule.Size, posValue)
 			if shares <= 0 {
-				e.bump(skips, "add_no_cash")
+				e.bump(skips, skip)
 				return true
 			}
 			e.cash -= amount + fee
@@ -180,7 +191,8 @@ func (e *backtestEngine) collectEntries(input *SelectionInput, date string, skip
 				}
 				continue
 			}
-			out = append(out, btCandidate{Bar: bar, Limit: price, RuleID: rule.ID, Fillable: true})
+			price = e.buyFill(price, up, bar.High)
+			out = append(out, btCandidate{Bar: bar, Limit: price, RuleID: rule.ID, Fillable: true, Size: rule.Size})
 			break
 		}
 	}
@@ -300,6 +312,32 @@ func priceCandidates(
 		dedup = append(dedup, p)
 	}
 	return dedup
+}
+
+// buyFill applies slippage to a buy fill, capped by the limit-up price and the
+// session high (a fill above the day's high is impossible).
+func (e *backtestEngine) buyFill(price, up, high float64) float64 {
+	p := roundPrice(price * (1 + e.cfg.Fees.Slippage))
+	if up > 0 && p > up {
+		p = up
+	}
+	if high > 0 && p > high {
+		p = high
+	}
+	return p
+}
+
+// sellFill applies slippage to a sell fill, floored by the limit-down price and
+// the session low.
+func (e *backtestEngine) sellFill(price, down, low float64) float64 {
+	p := roundPrice(price * (1 - e.cfg.Fees.Slippage))
+	if down > 0 && p < down {
+		p = down
+	}
+	if low > 0 && p < low {
+		p = low
+	}
+	return p
 }
 
 func toFloat(v any) (float64, bool) {

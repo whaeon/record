@@ -413,6 +413,7 @@ func defaultBacktestConfig() model.BacktestConfig {
 		},
 		Size: model.BacktestSize{
 			InitialCapital: 1_000_000, EquityPct: 0.33, Lot: 100,
+			MaxPositionPct: 1, MaxTotalPct: 1,
 			MaxTranches: 2, MaxPositions: 3, MinHoldingDays: 1, MaxHoldingDays: 5,
 		},
 		Fees: model.BacktestFees{CommissionRate: 0.00025, MinCommission: 5, StampRate: 0.0005, TransferRate: 0.00001},
@@ -515,6 +516,15 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	if c.Size.EquityPct <= 0 {
 		c.Size.EquityPct = def.Size.EquityPct
 	}
+	if c.Size.DefaultPositionPct < 0 || c.Size.DefaultPositionPct > 1 {
+		c.Size.DefaultPositionPct = 0
+	}
+	if c.Size.MaxPositionPct <= 0 || c.Size.MaxPositionPct > 1 {
+		c.Size.MaxPositionPct = def.Size.MaxPositionPct
+	}
+	if c.Size.MaxTotalPct <= 0 || c.Size.MaxTotalPct > 1 {
+		c.Size.MaxTotalPct = def.Size.MaxTotalPct
+	}
 	if c.Size.Lot <= 0 {
 		c.Size.Lot = def.Size.Lot
 	}
@@ -570,6 +580,15 @@ func validateBacktestConfig(c model.BacktestConfig) error {
 	if c.Size.Lot < 1 {
 		return fmt.Errorf("%w: lot must be >= 1", ErrInvalidBacktest)
 	}
+	if c.Size.DefaultPositionPct < 0 || c.Size.DefaultPositionPct > 1 {
+		return fmt.Errorf("%w: default_position_pct must be in [0,1]", ErrInvalidBacktest)
+	}
+	if c.Size.MaxPositionPct <= 0 || c.Size.MaxPositionPct > 1 {
+		return fmt.Errorf("%w: max_position_pct must be in (0,1]", ErrInvalidBacktest)
+	}
+	if c.Size.MaxTotalPct <= 0 || c.Size.MaxTotalPct > 1 {
+		return fmt.Errorf("%w: max_total_pct must be in (0,1]", ErrInvalidBacktest)
+	}
 	seen := make(map[string]bool, len(c.Rules))
 	for _, r := range c.Rules {
 		switch r.Action {
@@ -585,6 +604,20 @@ func validateBacktestConfig(c model.BacktestConfig) error {
 		}
 		if r.Action == "reduce" && (r.Fraction <= 0 || r.Fraction > 1) {
 			return fmt.Errorf("%w: reduce fraction must be in (0,1]", ErrInvalidBacktest)
+		}
+		if r.Size != nil {
+			switch r.Size.Type {
+			case "pct":
+				if r.Size.Value <= 0 || r.Size.Value > 1 {
+					return fmt.Errorf("%w: pct size must be in (0,1]", ErrInvalidBacktest)
+				}
+			case "amount":
+				if r.Size.Value <= 0 {
+					return fmt.Errorf("%w: amount size must be > 0", ErrInvalidBacktest)
+				}
+			default:
+				return fmt.Errorf("%w: size type must be pct or amount", ErrInvalidBacktest)
+			}
 		}
 		if seen[r.ID] {
 			return fmt.Errorf("%w: duplicate rule id %q", ErrInvalidBacktest, r.ID)

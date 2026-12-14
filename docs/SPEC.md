@@ -620,8 +620,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 条件引擎：`{logic: and|or, conditions:[{field, op, value}]}`，操作符 `eq/neq/gt/gte/lt/lte/in/between`。规则结构 `{id, action, at?, trigger, fraction?}`；`action` 为 `open|add|reduce|clear`，`at` 为 `open|close` 或省略（盘中），`fraction` 仅减仓使用。
 - 配置版本：`config.version=2`，`config.fill.mode` 缺省 `touch`（非法值 400）。版本 1 的 `entry/add/exit` 在创建时迁移为 `rules`（`entry→open`、`add→add`、`exit→clear`，并给 entry/add 补 `at_limit_up=true` 以保持旧的打板语义），迁移后结果与 v1 一致；旧运行记录仍可读取。
 - 数据完整性：仅当 T、T+1、T+2 三个交易日的 `daily_bars` 行数 >= 当前活跃票数 × `completeness_ratio`（默认 0.9），且 T-1 的 `limit_pool` 为 success（默认要求）时才纳入；不足窗口跳过并在 summary.warnings 说明。开始日期前需预留给策略窗口使用的历史数据。
-- 费用：佣金（默认 0.00025，最低 5 元）、过户费（0.00001，双边）、印花税（0.0005，卖出）、滑点默认 0；费用按成交金额计入。
-- 资金：初始资金默认 1,000,000；每次买入/加仓按当时账户权益（现金 + 持仓按当日开盘价估值；当日新仓按买入价）的 `equity_pct`；股数向下取整到 `lot`；现金不足按可买整手成交，仍不足则记 `no_cash`。
+- 费用（T-105）：佣金（默认 0.00025，最低 5 元）、过户费（0.00001，双边）、印花税（0.0005，卖出）；`fees.slippage` 为成交价滑点比例（0.001 = 0.1%），买入价 ×(1+slippage)、卖出价 ×(1−slippage)，并分别以当日最高/最低价、涨停/跌停价封顶；费用按成交金额计入。
+- 资金与仓位（T-105）：初始资金默认 1,000,000。每笔建仓/加仓可用规则自带 `size`（`{type:"pct"|"amount", value}`，pct 相对当前权益、amount 为固定金额）；未配置时用 `size.default_position_pct`，再缺省回退 `size.equity_pct`。买入前依次受限于：单票市值 ≤ 权益 × `max_position_pct`、总持仓市值 ≤ 权益 × `max_total_pct`、可用现金；股数向下取整到 `lot`，不足一手不成交并记 `no_cash`/`max_position`/`max_total`。`allow_add_on_entry_day` 控制建仓当天是否允许加仓（默认 false）。减仓/清仓卖出可卖份额，T+1 约束不变。
 - 排名：同一天候选按连板数降序、开盘涨幅降序、代码升序，依次尝试，直到现金/最大持仓约束。
 - 结果：`summary` 含初始/期末权益、总收益、年化、最大回撤、交易数、胜负、胜率、平均/中位收益、盈亏比、平均持有天数、信号/买入/加仓/卖出数、T+1/T+2 封板延续计数、跳过原因；`backtest_daily` 为逐日权益/回撤，`backtest_orders` 为成交明细。
 - 前端 `/backtest`：左侧配置候选策略/修订/区间/资金/费用与可组合的入场、加仓、开盘卖出、收盘卖出条件；右侧展示运行进度、汇总、资金曲线、成交明细与跳过原因。桌面端页面固定、成交表独立滚动；窄屏退回页面滚动。顶部固定标注「回测 · 模拟」。

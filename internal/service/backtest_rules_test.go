@@ -138,3 +138,100 @@ func TestGroupOrderClearBeforeAdd(t *testing.T) {
 		t.Fatal("position should be cleared")
 	}
 }
+
+func TestBuySharesCaps(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Size.InitialCapital = 100_000
+	cfg.Size.DefaultPositionPct = 0.5
+	cfg.Size.MaxPositionPct = 0.3
+	cfg.Size.MaxTotalPct = 1
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
+	e.cash = 100_000
+
+	// Default 50% would be 50k, capped by the 30% per-stock limit.
+	shares, amount, _, skip := e.buyShares(100_000, 10, nil, 0)
+	if skip != "" || shares != 3000 || amount != 30_000 {
+		t.Fatalf("per-stock cap: shares=%d amount=%v skip=%s", shares, amount, skip)
+	}
+	// Already holding 25k of the stock: only 5k of room remains.
+	shares, _, _, _ = e.buyShares(100_000, 10, nil, 25_000)
+	if shares != 500 {
+		t.Fatalf("remaining room shares=%d, want 500", shares)
+	}
+	// Fixed amount sizing ignores the percentage.
+	shares, amount, _, _ = e.buyShares(100_000, 10, &model.TradeSize{Type: "amount", Value: 20_000}, 0)
+	if shares != 2000 || amount != 20_000 {
+		t.Fatalf("amount size: shares=%d amount=%v", shares, amount)
+	}
+	// Percentage sizing.
+	shares, _, _, _ = e.buyShares(100_000, 10, &model.TradeSize{Type: "pct", Value: 0.2}, 0)
+	if shares != 2000 {
+		t.Fatalf("pct size shares=%d, want 2000", shares)
+	}
+}
+
+func TestBuySharesTotalCap(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Size.InitialCapital = 100_000
+	cfg.Size.EquityPct = 0.5
+	cfg.Size.MaxTotalPct = 0.5
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
+	e.cash = 60_000 // 40k already invested
+
+	shares, _, _, skip := e.buyShares(100_000, 10, nil, 0)
+	if skip != "" || shares != 1000 {
+		t.Fatalf("total cap: shares=%d skip=%s", shares, skip)
+	}
+	e.cash = 50_000 // fully invested
+	shares, _, _, skip = e.buyShares(100_000, 10, nil, 0)
+	if shares != 0 || skip != "max_total" {
+		t.Fatalf("full exposure: shares=%d skip=%s", shares, skip)
+	}
+}
+
+func TestAddOnEntryDayFlag(t *testing.T) {
+	plan := &backtestPlan{dates: []string{"2026-12-10"}}
+	cfg := defaultBacktestConfig()
+	cfg.Rules = []model.TradeActionRule{
+		{ID: "add", Action: "add", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "at_limit_up", Op: "eq", Value: true},
+		}}},
+	}
+	bar := model.SelectionBar{Code: "000001", Board: "main", PreClose: 10, Open: 10.4, High: 11, Low: 10.3, Close: 11}
+	run := func(allow bool) int {
+		cfg.Size.AllowAddOnEntryDay = allow
+		e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
+		e.positions["000001"] = &btPosition{
+			Code: "000001", Shares: 1000, Cost: 10_000, EntryCost: 10_000,
+			Tranches: 1, EntryIndex: 0, LastAddIndex: -1,
+			Lots: []btLot{{Date: "2026-12-10", Shares: 1000, Cost: 10_000}},
+		}
+		input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
+		e.processDay("2026-12-10", 0, input, false)
+		return e.adds
+	}
+	if got := run(false); got != 0 {
+		t.Fatalf("adds on entry day = %d, want 0", got)
+	}
+	if got := run(true); got != 1 {
+		t.Fatalf("adds on entry day with flag = %d, want 1", got)
+	}
+}
+
+func TestSlippageCaps(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Fees.Slippage = 0.001
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
+	if p := e.buyFill(10, 11, 10.5); p != 10.01 {
+		t.Fatalf("buy fill = %v, want 10.01", p)
+	}
+	if p := e.buyFill(10, 11, 10.0); p != 10 {
+		t.Fatalf("buy fill above high = %v, want 10", p)
+	}
+	if p := e.sellFill(10, 9, 9.5); p != 9.99 {
+		t.Fatalf("sell fill = %v, want 9.99", p)
+	}
+	if p := e.sellFill(9, 9, 8.5); p != 9 {
+		t.Fatalf("sell fill below limit-down = %v, want 9", p)
+	}
+}

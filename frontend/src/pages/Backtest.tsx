@@ -51,6 +51,7 @@ import { cn } from "cn"
 type RuleDraft = {
   logic: "and" | "or"
   conditions: TradeCondition[]
+  size?: { type: "pct" | "amount"; value: number }
 }
 
 type ReduceDraft = { rule: RuleDraft; fraction: number }
@@ -136,7 +137,11 @@ const DEFAULT_EXIT_CLOSE: RuleDraft = {
 }
 
 function cloneRule(rule: RuleDraft): RuleDraft {
-  return { logic: rule.logic, conditions: rule.conditions.map((c) => ({ ...c })) }
+  return {
+    logic: rule.logic,
+    conditions: rule.conditions.map((c) => ({ ...c })),
+    size: rule.size ? { ...rule.size } : undefined,
+  }
 }
 
 function metaOf(field: string): FieldMeta {
@@ -406,6 +411,64 @@ function RuleList({
   )
 }
 
+function sizeExtra(
+  rules: RuleDraft[],
+  onChange: (next: RuleDraft[]) => void,
+  index: number
+): ReactNode {
+  const size = rules[index]?.size
+  return (
+    <div className="flex items-center gap-1 text-[11px]">
+      <span className="text-muted-foreground">仓位</span>
+      <select
+        className="app-control h-6 px-1 text-[11px]"
+        value={size?.type ?? "default"}
+        onChange={(e) => {
+          const t = e.target.value
+          onChange(
+            rules.map((r, j) =>
+              j === index
+                ? {
+                    ...r,
+                    size:
+                      t === "default"
+                        ? undefined
+                        : { type: t as "pct" | "amount", value: t === "pct" ? 0.2 : 20000 },
+                  }
+                : r
+            )
+          )
+        }}
+      >
+        <option value="default">默认</option>
+        <option value="pct">权益比例</option>
+        <option value="amount">固定金额</option>
+      </select>
+      {size ? (
+        <>
+          <Input
+            type="number"
+            min={1}
+            className="h-6 w-20"
+            value={size.type === "pct" ? Math.round(size.value * 100) : size.value}
+            onChange={(e) => {
+              const v = Number(e.target.value)
+              onChange(
+                rules.map((r, j) =>
+                  j === index
+                    ? { ...r, size: { type: size.type, value: size.type === "pct" ? v / 100 : v } }
+                    : r
+                )
+              )
+            }}
+          />
+          <span className="text-muted-foreground">{size.type === "pct" ? "%" : "元"}</span>
+        </>
+      ) : null}
+    </div>
+  )
+}
+
 const STATUS_LABEL: Record<BacktestRun["status"], string> = {
   pending: "排队中",
   running: "运行中",
@@ -424,6 +487,8 @@ const SKIP_LABEL: Record<string, string> = {
   t1_locked: "T+1 锁定",
   reduce_too_small: "可减不足一手",
   max_tranches: "达到最大买入笔数",
+  max_position: "达到单票上限",
+  max_total: "达到总仓上限",
   no_fill: "未触及成交价",
   no_data: "缺少当日数据",
 }
@@ -446,6 +511,10 @@ function buildConfig(
     fillMode: string
     initialCapital: number
     equityPct: number
+    maxPositionPct: number
+    maxTotalPct: number
+    allowAddOnEntryDay: boolean
+    slippage: number
     maxTranches: number
     maxPositions: number
     maxHoldingDays: number
@@ -467,8 +536,18 @@ function buildConfig(
     version: 2,
     fill: { mode: form.fillMode },
     rules: [
-      ...rules.entry.map((r, i) => ({ id: `entry_${i + 1}`, action: "open" as const, trigger: trigger(r) })),
-      ...rules.add.map((r, i) => ({ id: `add_${i + 1}`, action: "add" as const, trigger: trigger(r) })),
+      ...rules.entry.map((r, i) => ({
+        id: `entry_${i + 1}`,
+        action: "open" as const,
+        trigger: trigger(r),
+        size: r.size,
+      })),
+      ...rules.add.map((r, i) => ({
+        id: `add_${i + 1}`,
+        action: "add" as const,
+        trigger: trigger(r),
+        size: r.size,
+      })),
       ...rules.reduce.map((r, i) => ({
         id: `reduce_${i + 1}`,
         action: "reduce" as const,
@@ -485,6 +564,9 @@ function buildConfig(
     size: {
       initial_capital: form.initialCapital,
       equity_pct: form.equityPct / 100,
+      max_position_pct: form.maxPositionPct / 100,
+      max_total_pct: form.maxTotalPct / 100,
+      allow_add_on_entry_day: form.allowAddOnEntryDay,
       lot: 100,
       max_tranches: form.maxTranches,
       max_positions: form.maxPositions,
@@ -496,7 +578,7 @@ function buildConfig(
       min_commission: form.minCommission,
       stamp_rate: form.stamp / 100,
       transfer_rate: form.transfer / 100,
-      slippage: 0,
+      slippage: form.slippage / 100,
     },
     data: {
       completeness_ratio: form.completeness / 100,
@@ -579,6 +661,10 @@ export default function BacktestPage() {
   const [maxPositions, setMaxPositions] = useState(3)
   const [maxHoldingDays, setMaxHoldingDays] = useState(5)
   const [fillMode, setFillMode] = useState("touch")
+  const [maxPositionPct, setMaxPositionPct] = useState(100)
+  const [maxTotalPct, setMaxTotalPct] = useState(100)
+  const [allowAddOnEntryDay, setAllowAddOnEntryDay] = useState(false)
+  const [slippage, setSlippage] = useState(0)
   const [completeness, setCompleteness] = useState(90)
   const [commission, setCommission] = useState(0.025)
   const [minCommission, setMinCommission] = useState(5)
@@ -599,6 +685,10 @@ export default function BacktestPage() {
           fillMode,
           initialCapital,
           equityPct,
+          maxPositionPct,
+          maxTotalPct,
+          allowAddOnEntryDay,
+          slippage,
           maxTranches,
           maxPositions,
           maxHoldingDays,
@@ -617,6 +707,10 @@ export default function BacktestPage() {
       maxPositions,
       maxHoldingDays,
       fillMode,
+      maxPositionPct,
+      maxTotalPct,
+      allowAddOnEntryDay,
+      slippage,
       completeness,
       commission,
       minCommission,
@@ -923,12 +1017,14 @@ export default function BacktestPage() {
                   hint="按顺序命中即建仓；打板用「触及涨停价」"
                   rules={entryRules}
                   onChange={setEntryRules}
+                  extra={(i) => sizeExtra(entryRules, setEntryRules, i)}
                 />
                 <RuleList
                   title="加仓条件"
                   hint={`最多 ${maxTranches} 笔`}
                   rules={addRules}
                   onChange={setAddRules}
+                  extra={(i) => sizeExtra(addRules, setAddRules, i)}
                 />
                 <RuleList
                   title="减仓条件"
@@ -1087,6 +1183,51 @@ export default function BacktestPage() {
                       当前仅支持「触及即成交」；开板回封、排队成交等模式后续开放，参数已随回测配置保存。
                     </p>
                   </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="bt-max-pos" className="text-xs">单票上限 %</Label>
+                    <Input
+                      id="bt-max-pos"
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={maxPositionPct}
+                      onChange={(e) => setMaxPositionPct(Number(e.target.value))}
+                      className="h-8"
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="bt-max-total" className="text-xs">总仓上限 %</Label>
+                    <Input
+                      id="bt-max-total"
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={maxTotalPct}
+                      onChange={(e) => setMaxTotalPct(Number(e.target.value))}
+                      className="h-8"
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="bt-slippage" className="text-xs">滑点 %</Label>
+                    <Input
+                      id="bt-slippage"
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={slippage}
+                      onChange={(e) => setSlippage(Number(e.target.value))}
+                      className="h-8"
+                    />
+                  </div>
+                  <label className="col-span-2 flex items-center gap-2 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={allowAddOnEntryDay}
+                      onChange={(e) => setAllowAddOnEntryDay(e.target.checked)}
+                      className="size-3.5"
+                    />
+                    建仓当天允许加仓（默认关闭）
+                  </label>
                   <div className="grid gap-1.5">
                     <Label htmlFor="bt-commission" className="text-xs">佣金 %（双边）</Label>
                     <Input

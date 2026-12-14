@@ -15,6 +15,10 @@ export type TradeRule = {
 export type BacktestSize = {
   initial_capital: number
   equity_pct: number
+  default_position_pct?: number
+  max_position_pct?: number
+  max_total_pct?: number
+  allow_add_on_entry_day?: boolean
   lot: number
   max_tranches: number
   max_positions: number
@@ -30,12 +34,18 @@ export type BacktestFees = {
   slippage: number
 }
 
+export type TradeSize = {
+  type: "pct" | "amount"
+  value: number
+}
+
 export type TradeActionRule = {
   id: string
   action: "open" | "add" | "reduce" | "clear"
   at?: "open" | "close"
   trigger: TradeRule
   fraction?: number
+  size?: TradeSize
 }
 
 export type BacktestConfig = {

@@ -66,6 +66,7 @@ type btCandidate struct {
 	Bar      model.SelectionBar
 	Limit    float64
 	RuleID   string
+	Size     *model.TradeSize
 	Fillable bool
 	Skip     string
 }
@@ -211,9 +212,9 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 				continue
 			}
 			equity := e.equityAtOpen(input, idx)
-			shares, amount, fee := e.buyShares(equity, c.Limit)
+			shares, amount, fee, skip := e.buyShares(equity, c.Limit, c.Size, 0)
 			if shares <= 0 {
-				e.bump(daySkips, "no_cash")
+				e.bump(daySkips, skip)
 				continue
 			}
 			e.cash -= amount + fee
@@ -314,15 +315,56 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 	}
 }
 
-func (e *backtestEngine) buyShares(equity, price float64) (int64, float64, float64) {
+// buyShares sizes one buy/add: the rule's own size, else the default position
+// percentage. It then clamps by the per-stock cap, the total exposure cap and
+// available cash, and rounds down to whole lots. The returned skip reason is
+// recorded when nothing can be bought.
+func (e *backtestEngine) buyShares(
+	equity, price float64,
+	size *model.TradeSize,
+	posValue float64,
+) (int64, float64, float64, string) {
 	if equity <= 0 || price <= 0 {
-		return 0, 0, 0
+		return 0, 0, 0, "no_cash"
 	}
 	lot := int64(e.cfg.Size.Lot)
 	if lot < 1 {
 		lot = 100
 	}
-	target := equity * e.cfg.Size.EquityPct
+	pct := e.cfg.Size.DefaultPositionPct
+	if pct <= 0 {
+		pct = e.cfg.Size.EquityPct
+	}
+	target := equity * pct
+	if size != nil {
+		switch size.Type {
+		case "pct":
+			target = equity * size.Value
+		case "amount":
+			target = size.Value
+		}
+	}
+	maxPos := e.cfg.Size.MaxPositionPct
+	if maxPos <= 0 {
+		maxPos = 1
+	}
+	if room := equity*maxPos - posValue; target > room {
+		target = room
+	}
+	if target <= 0 {
+		return 0, 0, 0, "max_position"
+	}
+	maxTotal := e.cfg.Size.MaxTotalPct
+	if maxTotal <= 0 {
+		maxTotal = 1
+	}
+	totalValue := equity - e.cash
+	if room := equity*maxTotal - totalValue; target > room {
+		target = room
+	}
+	if target <= 0 {
+		return 0, 0, 0, "max_total"
+	}
 	if target > e.cash {
 		target = e.cash
 	}
@@ -331,11 +373,11 @@ func (e *backtestEngine) buyShares(equity, price float64) (int64, float64, float
 		amount := float64(shares) * price
 		fee := e.buyFee(amount)
 		if amount+fee <= e.cash+1e-9 {
-			return shares, amount, fee
+			return shares, amount, fee, ""
 		}
 		shares -= lot
 	}
-	return 0, 0, 0
+	return 0, 0, 0, "no_cash"
 }
 
 func (e *backtestEngine) buyFee(amount float64) float64 {
