@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from . import db
 from .api_datasets import router as datasets_router
+from .api_uploads import router as uploads_router
 from .config import load_settings
 from .contract import contract_payload
 from .ingestion import get_router
@@ -34,6 +35,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Datasource Service", version="0.1.0", lifespan=lifespan)
 app.state.settings = settings
 app.include_router(datasets_router)
+app.include_router(uploads_router)
 
 
 @app.get("/healthz")

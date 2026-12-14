@@ -36,6 +36,50 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.POST("/datasource/auto-backfill/pause", h.DatasourceAutoBackfillPause)
 	api.POST("/datasource/auto-backfill/resume", h.DatasourceAutoBackfillResume)
 	api.POST("/datasource/auto-backfill/run", h.DatasourceAutoBackfillRun)
+	api.POST("/datasource/uploads", h.DatasourceUpload)
+	api.GET("/datasource/uploads", h.DatasourceUploads)
+	api.GET("/datasource/uploads/:id", h.DatasourceUploadJob)
+}
+
+// DatasourceUpload proxies a multipart TDX upload to the datasource service.
+// The body is bounded here and the datasource validates extensions, ZIP limits
+// and file contents.
+func (h *Handler) DatasourceUpload(c *gin.Context) {
+	// Stream straight to the datasource service: a 500MB import must not be
+	// buffered in the API process. MaxBytesReader aborts the read once the cap
+	// is crossed, and the transport error is mapped back to 413 below.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 520<<20)
+	raw, status, err := h.svc.Datasource().Upload(c.Request.Context(), c.GetHeader("Content-Type"), c.Request.Body)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{
+				"error": "upload too large (max 500MB)", "code": "invalid_params",
+			})
+			return
+		}
+		writeDatasourceError(c, err)
+		return
+	}
+	c.Data(status, "application/json; charset=utf-8", raw)
+}
+
+func (h *Handler) DatasourceUploads(c *gin.Context) {
+	raw, status, err := h.svc.Datasource().Uploads(c.Request.Context(), c.Query("limit"))
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	c.Data(status, "application/json; charset=utf-8", raw)
+}
+
+func (h *Handler) DatasourceUploadJob(c *gin.Context) {
+	raw, status, err := h.svc.Datasource().UploadJob(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	c.Data(status, "application/json; charset=utf-8", raw)
 }
 
 func (h *Handler) DatasourceCapabilities(c *gin.Context) {

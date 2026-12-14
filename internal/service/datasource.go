@@ -134,6 +134,58 @@ func NewDatasourceService(baseURL string, runs *repository.DatasourceRepository)
 	}
 }
 
+// Upload forwards a multipart file-import request to the datasource service.
+// The datasource status code is returned unchanged so the handler can pass a
+// structured 4xx/5xx through instead of flattening it.
+func (s *DatasourceService) Upload(ctx context.Context, contentType string, body io.Reader) (json.RawMessage, int, error) {
+	if !s.Enabled() {
+		return nil, 0, ErrDatasourceUnavailable
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.baseURL+"/uploads", body)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		// Keep the wrapped error so the handler can still spot a MaxBytesError
+		// raised while streaming the request body.
+		return nil, 0, fmt.Errorf("%w: %w", ErrDatasourceUnavailable, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, 0, err
+	}
+	return json.RawMessage(raw), resp.StatusCode, nil
+}
+
+// Uploads lists recent import jobs. The status is passed through so a 4xx from
+// the datasource (e.g. bad limit) is not flattened into 503.
+func (s *DatasourceService) Uploads(ctx context.Context, limit string) (json.RawMessage, int, error) {
+	q := url.Values{}
+	if limit != "" {
+		q.Set("limit", limit)
+	}
+	return s.getStatus(ctx, "/uploads?"+q.Encode())
+}
+
+// UploadJob returns one import job by id, with the datasource status code.
+func (s *DatasourceService) UploadJob(ctx context.Context, id string) (json.RawMessage, int, error) {
+	return s.getStatus(ctx, "/uploads/"+url.PathEscape(id))
+}
+
+func (s *DatasourceService) getStatus(ctx context.Context, path string) (json.RawMessage, int, error) {
+	if !s.Enabled() {
+		return nil, 0, ErrDatasourceUnavailable
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+path, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.doStatus(req)
+}
+
 func (s *DatasourceService) Enabled() bool { return s.baseURL != "" }
 
 func (s *DatasourceService) get(ctx context.Context, path string) (json.RawMessage, error) {

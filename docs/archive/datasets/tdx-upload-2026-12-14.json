@@ -1,0 +1,65 @@
+{
+  "purpose": "T-107 通达信导入实测样本：用户提供的 sh600222 日线与 1 分钟线，用于确认二进制字段解读与成交量单位（股）。",
+  "files": {
+    "day": "vipdoc/sh/lday/sh600222.day（41,408 字节，1294 条，2021-08-02 ~ 2026-12-14）",
+    "minute": "vipdoc/sh/minline/sh600222.lc1（222,720 字节，6960 条，2026-09-07 ~ 2026-10-23，29 个交易日 × 240 根）"
+  },
+  "parse_check": {
+    "day_rows": 1294,
+    "day_invalid": 0,
+    "minute_rows": 6960,
+    "minute_invalid": 0,
+    "minute_bars_per_day": 240,
+    "minute_first_time": "09:31",
+    "minute_last_time": "15:00"
+  },
+  "first_daily_rows": [
+    {
+      "date": "2021-08-02",
+      "open": 7.04,
+      "high": 7.15,
+      "low": 6.86,
+      "close": 6.98,
+      "amount": 96418400.0,
+      "volume": 13834517
+    },
+    {
+      "date": "2021-08-03",
+      "open": 6.98,
+      "high": 7.14,
+      "low": 6.86,
+      "close": 6.99,
+      "amount": 86771552.0,
+      "volume": 12444888
+    }
+  ],
+  "volume_reconciliation": {
+    "method": "每个交易日 .lc1 成交量求和 vs 同 .day 成交量",
+    "days_compared": 29,
+    "ratio_min": 0.999999,
+    "ratio_max": 1.0,
+    "examples": [
+      {
+        "date": "2026-09-07",
+        "daily_volume": 12754708,
+        "minute_volume": 12754700
+      },
+      {
+        "date": "2026-09-08",
+        "daily_volume": 13010700,
+        "minute_volume": 13010700
+      },
+      {
+        "date": "2026-10-23",
+        "daily_volume": 14475100,
+        "minute_volume": 14475100
+      }
+    ],
+    "conclusion": "分钟成交量单位为股，与 daily_bars.volume 同单位，无需 ×100"
+  },
+  "notes": [
+    "成交额 float32 存在舍入，量级为元，单日差异在个位到十位元。",
+    "2021-08-02 为首行，库内无前一交易日收盘，按规则跳过（no_prev_close），因此日线入库 1293 行。",
+    "文件名市场前缀必须与代码区间一致；sh000010/sh000016 为指数，已拒绝（指数不在规范数据集范围内）。"
+  ]
+}

@@ -48,7 +48,7 @@
 - 数据访问：psycopg 3（参数化 SQL，禁止 ORM）
 - 行情数据源：akshare（证券名单、日线历史、涨停池、停复牌、东财分钟）+ 腾讯/新浪 HTTP 适配（当日批量日线、腾讯分钟 mkline）
 - 归档：`pyarrow`（日线冷归档 Parquet 读写，T-94）
-- 依赖锁定：`services/datasource/requirements.txt`（实时版本：fastapi 0.165.0 / uvicorn 0.55.0 / pydantic 2.14.4 / psycopg 3.3.9 / akshare 1.20.73）
+- 依赖锁定：`services/datasource/requirements.txt`（实时版本：fastapi 0.165.0 / uvicorn 0.55.0 / pydantic 2.14.4 / psycopg 3.3.9 / akshare 1.20.73 / python-multipart 0.0.20）
 - 端口：环境变量 `DATASOURCE_PORT`；缺省 `8090`
 - schema：环境变量 `DATASOURCE_SCHEMA`；缺省 `datasource`
 - 健康检查：`GET /healthz` 返回服务与数据库连通状态
@@ -438,6 +438,20 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PRIMARY KEY (date, code)；索引：idx_suspension_code_date (code, date)
 - 口径：仅保留「当日处于停牌中」的记录，使表成为按日的干净停牌快照。
 
+#### import_jobs（手动文件导入，T-107）
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+- source TEXT NOT NULL DEFAULT 'tdx_upload'
+- status TEXT NOT NULL　—— `pending` / `running` / `success` / `partial` / `failed`
+- overwrite BOOLEAN NOT NULL DEFAULT FALSE　—— 日线是否覆盖已有行（false=只补缺）
+- files_total / files_done INTEGER
+- rows_read / rows_written / rows_skipped BIGINT
+- min_date / max_date TEXT　—— 本次导入涉及的数据日期范围
+- detail TEXT　—— JSON：`files[]` 逐文件 `{file,code,kind,rows,added,updated,existing,no_prev_close,invalid,skipped,mapping_version,period,error}`，以及 `unknown_codes`
+- error TEXT　—— 顶层失败原因
+- created_at / started_at / finished_at TEXT
+- 索引：idx_import_jobs_status (status, id DESC)
+- 语义：上传请求只落地文件并创建作业；解析、校验、写库在 datasource 服务的后台单线程执行（同一时刻一个导入），前端按 id 轮询进度。
+
 #### fetch_runs（采集运行记录）
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - dataset TEXT NOT NULL
@@ -714,6 +728,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   - 查询参数：`date`（精确日）/ `start` / `end`（区间，含端点）；`code`（单码）/ `codes`（逗号分隔多码）；`board`（securities 专用）/ `status`（limit_pool 专用）；`limit`（默认 200，最大 5000）/ `offset`（默认 0）
   - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；minute_bars 按 date、code、ts；其余按 date、code 升序）
   - 日期参数须为合法 `YYYY-MM-DD`，否则 400
+- POST /uploads　［已实现·T-107］　multipart 上传通达信文件（`.day` / `.lc1` / `.lc5` / `.zip`），表单字段 `files`（可多个）、`overwrite`；单次请求上限 500MB，ZIP 解压上限 2GB / 2 万文件；创建 `import_jobs` 后台解析写库，返回 `{id, status, files_total, ignored}`
+- GET /uploads?limit=　［已实现·T-107］　最近导入作业（默认 20，上限 200，id 倒序）
+- GET /uploads/:id　［已实现·T-107］　单个导入作业的进度、统计与逐文件明细；不存在 404
 - POST /datasets/{name}/fetch　［已实现］　触发采集并写库，body 只含数据集参数（不含源名）
   - 采集前置校验（T-92）：带单日 `date`、无 `codes` 的整日请求先按 canonical 实际数据判断是否已齐（门槛 `max(min_rows, coverage_of 行数 × coverage_ratio)`；`minute_bars` 以「不同代码数」计），已齐直接返回 `{skipped:"already_complete", existing_rows, rows_written:0}`，**不请求上游、不写 `fetch_runs`**
   - 强制重采（T-92）：body 加 `"force": true` 跳过前置校验，先读旧范围数据、拉新、做完整性校验（整日请求要求达到完整性门槛，否则判 `invalid_data` 且**不删除旧行**），通过后在同一事务内替换该范围并返回 `diff:{added, updated, deleted}`（同时写入 `fetch_runs.diff_json`）；快照与变更点数据集（`securities`/`free_float`）不走替换，只做 upsert
@@ -741,6 +758,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /api/datasource/coverage/{dataset}/failures　［已实现］　返回该数据集全部失败日，按确认状态分组：`{dataset, cutoff, unresolved:[{date, error_code, last_attempt_at, acknowledged_at, ack_note, expired}], acknowledged:[...]}`；`cutoff` 为关注窗口起点，`date < cutoff` 的未确认失败 `expired=true`（视为历史）；未知数据集 400 `invalid_params`，服务不可达 503
 - POST /api/datasource/coverage/{dataset}/ack　［已实现］　body `{date?, note?}`；带 `date` 时确认该日失败，省略 `date` 时确认该数据集当前全部未解决失败；重复确认幂等。返回更新后的该数据集覆盖摘要（同 coverage 数组元素结构）；未知数据集/非法日期 400 `invalid_params`，该日不是失败台账 404 `not_found`，服务不可达 503
 - DELETE /api/datasource/coverage/{dataset}/ack/{date}　［已实现］　撤销该日的确认（`acknowledged_at`/`ack_note` 置空），返回更新后的覆盖摘要；该日不是失败台账 404 `not_found`，未知数据集/非法日期 400 `invalid_params`
+- POST /api/datasource/uploads　［已实现·T-107］　multipart 代理到 datasource `/uploads`；请求体上限 520MB，超过返回 413；数据源错误码与状态透传；服务不可达 503
+- GET /api/datasource/uploads　［已实现·T-107］　代理最近导入作业
+- GET /api/datasource/uploads/:id　［已实现·T-107］　代理单个导入作业
 - POST /api/datasource/test　［已实现］　body `{dataset, params}`，转发服务 `/datasets/{name}/fetch`，返回 `{dataset, ok, status, elapsed_ms, sample, count, schema_version, attempts, error, error_code, raw}`；上游非 200 作为结构化失败返回（`ok:false`），非桥接错误
 - POST /api/datasource/backfill　［已实现］　body `{dataset, from, to, params?}`；创建后台回填作业并**立即**返回 202 与作业对象 `{id, dataset, status, from, to, params, total_units, done_units, failed_units, rows_written, current_unit, failed_unit_keys, error, created_at, started_at, finished_at, updated_at}`；区间为 `YYYY-MM-DD`（最多 1095 天）。`daily_bars` 作业按「区间 + 代码批」规划：`params.codes` 缺省为 `securities` 全市场，`params.batch_size` 缺省 60（限定 10–100），`total_units` 为批数；`free_float` 为股本变更点模型，整段区间作为 1 个单元（`params={start,end}`），`total_units=1`；`limit_pool` / `suspension` 仅按交易日历展开交易日，`total_units` 为交易日数（区间内无交易日则 400 `invalid_params`）；其余数据集按自然日展开，`total_units` 为天数。作业在后台单 worker 串行执行，逐单元复用同一采集逻辑、每单元持久化进度，不与自动采集并发压上游；已有 pending/running 作业时返回 409 `backfill_in_progress`；区间/代码非法 400 `invalid_params`；`params` 中的内部键（`_` 前缀，如 `_codes`/`_batch_size`/`_retry_units`）不返回前端；`limit_pool` / `suspension` 单元遇到上游 `out_of_range` 视为「该日上游无数据」，记 `dataset_days.status=no_data` 并继续，不判作业失败
 - GET  /api/datasource/backfill　［已实现］　查询参数 `limit`（默认 20，上限 200）；返回最近作业数组，按 id 倒序

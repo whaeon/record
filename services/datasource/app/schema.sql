@@ -208,6 +208,30 @@ CREATE INDEX IF NOT EXISTS idx_fetch_runs_status ON __SCHEMA__.fetch_runs (statu
 -- Idempotent column add for existing deployments.
 ALTER TABLE __SCHEMA__.fetch_runs ADD COLUMN IF NOT EXISTS attempts TEXT NOT NULL DEFAULT '';
 
+-- Manual file imports (T-107): one row per upload job. Files are staged and
+-- parsed in a background thread; the row carries progress and the per-file
+-- summary so the UI can show what happened without keeping the raw files.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.import_jobs (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	source TEXT NOT NULL DEFAULT 'tdx_upload',
+	status TEXT NOT NULL DEFAULT 'pending'
+		CHECK (status IN ('pending', 'running', 'success', 'partial', 'failed')),
+	overwrite BOOLEAN NOT NULL DEFAULT FALSE,
+	files_total INTEGER NOT NULL DEFAULT 0,
+	files_done INTEGER NOT NULL DEFAULT 0,
+	rows_read BIGINT NOT NULL DEFAULT 0,
+	rows_written BIGINT NOT NULL DEFAULT 0,
+	rows_skipped BIGINT NOT NULL DEFAULT 0,
+	min_date TEXT NOT NULL DEFAULT '',
+	max_date TEXT NOT NULL DEFAULT '',
+	detail TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	started_at TEXT NOT NULL DEFAULT '',
+	finished_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_import_jobs_status ON __SCHEMA__.import_jobs (status, id DESC);
+
 -- One row per dataset per collection day. This is the authoritative coverage
 -- ledger: it distinguishes "collected and empty" (success, rows=0) from "never
 -- collected" (no row) and "last attempt failed". A day the upstream simply does

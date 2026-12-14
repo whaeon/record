@@ -32,6 +32,7 @@ from .provider import ProviderError, UnsupportedDataset
 from .provider.base import FetchResult
 from .providers import registry
 from .routing import AllSourcesFailed, SourceRouter
+from .write_lock import WRITE_LOCK
 
 log = logging.getLogger("datasource.ingestion")
 
@@ -852,9 +853,10 @@ def _upsert(settings: Settings, spec: WriteSpec, rows: list[dict[str, Any]]) -> 
 
         for day in {str(row.get("date")) for row in rows if row.get("date")}:
             ensure_partition_for_date(settings, day)
-    with connect(settings) as conn:
-        with conn.cursor() as cur:
-            cur.executemany(query, values)
+    with WRITE_LOCK:
+        with connect(settings) as conn:
+            with conn.cursor() as cur:
+                cur.executemany(query, values)
     return len(values)
 
 
