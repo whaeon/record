@@ -377,3 +377,75 @@ export async function testConnection(
   })
   return parseJson<TestResult>(res)
 }
+
+// ---- TDX file imports (T-108) ---------------------------------------------
+// A job is created immediately and processed in the datasource service; the
+// page polls getUpload until the status leaves pending/running.
+
+export type UploadFileKind = "day" | "lc1" | "lc5" | "zip" | "unknown"
+
+export type UploadFileDetail = {
+  file: string
+  code: string
+  kind: Exclude<UploadFileKind, "zip" | "unknown">
+  rows?: number
+  added?: number
+  updated?: number
+  existing?: number
+  no_prev_close?: number
+  invalid?: number
+  skipped?: number
+  mapping_version?: number
+  period?: number
+  error?: string
+}
+
+export type UploadJobStatus = "pending" | "running" | "success" | "partial" | "failed"
+
+export type UploadJob = {
+  id: number
+  source: string
+  status: UploadJobStatus
+  overwrite: boolean
+  files_total: number
+  files_done: number
+  rows_read: number
+  rows_written: number
+  rows_skipped: number
+  min_date: string
+  max_date: string
+  detail: {
+    files?: UploadFileDetail[]
+    unknown_codes?: string[]
+  }
+  error: string
+  created_at: string
+  started_at: string
+  finished_at: string
+}
+
+export type UploadCreated = {
+  id: number
+  status: string
+  files_total: number
+  ignored: number
+}
+
+export async function createUpload(files: File[], overwrite: boolean): Promise<UploadCreated> {
+  const form = new FormData()
+  form.set("overwrite", overwrite ? "true" : "false")
+  for (const file of files) form.append("files", file, file.name)
+  const res = await apiFetch("/api/datasource/uploads", { method: "POST", body: form })
+  return parseJson<UploadCreated>(res)
+}
+
+export async function getUpload(id: number): Promise<UploadJob> {
+  const res = await apiFetch(`/api/datasource/uploads/${id}`)
+  return parseJson<UploadJob>(res)
+}
+
+export async function listUploads(limit = 20): Promise<UploadJob[]> {
+  const res = await apiFetch(`/api/datasource/uploads?limit=${limit}`)
+  const body = await parseJson<{ jobs: UploadJob[] }>(res)
+  return body.jobs ?? []
+}

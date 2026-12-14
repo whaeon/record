@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { BookMarked, Database, FlaskConical, History, LineChart, LogOut, Menu, NotebookPen, Target } from "lucide-react"
+import { BookMarked, Database, FlaskConical, History, LineChart, LogOut, Menu, NotebookPen, Target, Upload } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { ExportMenu } from "@/components/export-menu"
@@ -24,6 +24,7 @@ import ParseLexiconPage from "@/pages/ParseLexicon"
 import DatasourcePage from "@/pages/Datasource"
 import DatasetDetailPage from "@/pages/DatasetDetail"
 import CollectionRecordsPage from "@/pages/CollectionRecords"
+import ImportPage from "@/pages/Import"
 
 const navGroups = [
   {
@@ -40,6 +41,7 @@ const navGroups = [
     items: [
       { to: "/datasource", label: "数据健康", icon: Database, end: true },
       { to: "/datasource/runs", label: "采集记录", icon: History, end: false },
+      { to: "/import", label: "数据导入", icon: Upload, end: true },
       { to: "/parse-lexicon", label: "解析词条", icon: BookMarked, end: false },
     ],
   },
@@ -201,6 +203,7 @@ function App() {
               <Route path="/notes" element={<ReviewNotes />} />
               <Route path="/datasource" element={<DatasourcePage />} />
               <Route path="/datasource/runs" element={<CollectionRecordsPage />} />
+              <Route path="/import" element={<ImportPage />} />
               <Route path="/datasource/data" element={<Navigate to="/datasource" replace />} />
               <Route path="/datasource/:dataset" element={<DatasetDetailPage />} />
               <Route path="/schedule" element={<Navigate to="/datasource/runs" replace />} />

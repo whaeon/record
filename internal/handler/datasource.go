@@ -45,16 +45,17 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 // The body is bounded here and the datasource validates extensions, ZIP limits
 // and file contents.
 func (h *Handler) DatasourceUpload(c *gin.Context) {
-	// Stream straight to the datasource service: a 500MB import must not be
+	// Stream straight to the datasource service: a multi-GB import must not be
 	// buffered in the API process. MaxBytesReader aborts the read once the cap
 	// is crossed, and the transport error is mapped back to 413 below.
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 520<<20)
+	const uploadLimit = 4 << 30
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, uploadLimit+16<<20)
 	raw, status, err := h.svc.Datasource().Upload(c.Request.Context(), c.GetHeader("Content-Type"), c.Request.Body)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			c.JSON(http.StatusRequestEntityTooLarge, gin.H{
-				"error": "upload too large (max 500MB)", "code": "invalid_params",
+				"error": "upload too large (max 4GB)", "code": "invalid_params",
 			})
 			return
 		}

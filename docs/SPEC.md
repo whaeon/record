@@ -67,6 +67,7 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 3. 全局：三主题切换（跟随系统/黑夜/白天，默认跟随系统）；导航两项：策略回顾 / 复盘记录；未登录进入登录页，业务页不可用；导航提供退出
 4. 数据源服务：独立进程，负责全市场行情数据的采集、规范化与写库（`datasource` schema）；对外按数据集提供通用 API，源差异封装在 Provider 适配层
 5. 策略回测：独立页面 `/backtest`，可选运行交易剧本；结果存在独立 `backtest_*` 表，不写 `strategy_metrics` / `selection_picks`，不加入定时调度
+6. 数据导入：独立页面 `/import`（数据分组），上传通达信日线（`.day`）与分钟线（`.lc1`/`.lc5`）文件、ZIP 或选择文件夹（`webkitdirectory`，递归收集通达信文件），创建后台导入作业并轮询进度；结果按文件展示新增/更新/跳过与失败原因，可查看最近导入记录。日线默认只补缺、可切覆盖；分钟线始终按 `(code, ts)` 覆盖
 
 ## 后端分层
 - 主应用：handler（路由与参数校验） / service（业务与计算） / repository（数据访问）
@@ -728,7 +729,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   - 查询参数：`date`（精确日）/ `start` / `end`（区间，含端点）；`code`（单码）/ `codes`（逗号分隔多码）；`board`（securities 专用）/ `status`（limit_pool 专用）；`limit`（默认 200，最大 5000）/ `offset`（默认 0）
   - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；minute_bars 按 date、code、ts；其余按 date、code 升序）
   - 日期参数须为合法 `YYYY-MM-DD`，否则 400
-- POST /uploads　［已实现·T-107］　multipart 上传通达信文件（`.day` / `.lc1` / `.lc5` / `.zip`），表单字段 `files`（可多个）、`overwrite`；单次请求上限 500MB，ZIP 解压上限 2GB / 2 万文件；创建 `import_jobs` 后台解析写库，返回 `{id, status, files_total, ignored}`
+- POST /uploads　［已实现·T-107］　multipart 上传通达信文件（`.day` / `.lc1` / `.lc5` / `.zip`），表单字段 `files`（可多个）、`overwrite`；单次请求上限 4GB，ZIP 解压上限 12GB / 3 万个文件；创建 `import_jobs` 后台解析写库，返回 `{id, status, files_total, ignored}`
 - GET /uploads?limit=　［已实现·T-107］　最近导入作业（默认 20，上限 200，id 倒序）
 - GET /uploads/:id　［已实现·T-107］　单个导入作业的进度、统计与逐文件明细；不存在 404
 - POST /datasets/{name}/fetch　［已实现］　触发采集并写库，body 只含数据集参数（不含源名）
@@ -758,7 +759,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /api/datasource/coverage/{dataset}/failures　［已实现］　返回该数据集全部失败日，按确认状态分组：`{dataset, cutoff, unresolved:[{date, error_code, last_attempt_at, acknowledged_at, ack_note, expired}], acknowledged:[...]}`；`cutoff` 为关注窗口起点，`date < cutoff` 的未确认失败 `expired=true`（视为历史）；未知数据集 400 `invalid_params`，服务不可达 503
 - POST /api/datasource/coverage/{dataset}/ack　［已实现］　body `{date?, note?}`；带 `date` 时确认该日失败，省略 `date` 时确认该数据集当前全部未解决失败；重复确认幂等。返回更新后的该数据集覆盖摘要（同 coverage 数组元素结构）；未知数据集/非法日期 400 `invalid_params`，该日不是失败台账 404 `not_found`，服务不可达 503
 - DELETE /api/datasource/coverage/{dataset}/ack/{date}　［已实现］　撤销该日的确认（`acknowledged_at`/`ack_note` 置空），返回更新后的覆盖摘要；该日不是失败台账 404 `not_found`，未知数据集/非法日期 400 `invalid_params`
-- POST /api/datasource/uploads　［已实现·T-107］　multipart 代理到 datasource `/uploads`；请求体上限 520MB，超过返回 413；数据源错误码与状态透传；服务不可达 503
+- POST /api/datasource/uploads　［已实现·T-107］　multipart 流式代理到 datasource `/uploads`；请求体上限 4GB，超过返回 413；数据源错误码与状态透传；服务不可达 503
 - GET /api/datasource/uploads　［已实现·T-107］　代理最近导入作业
 - GET /api/datasource/uploads/:id　［已实现·T-107］　代理单个导入作业
 - POST /api/datasource/test　［已实现］　body `{dataset, params}`，转发服务 `/datasets/{name}/fetch`，返回 `{dataset, ok, status, elapsed_ms, sample, count, schema_version, attempts, error, error_code, raw}`；上游非 200 作为结构化失败返回（`ok:false`），非桥接错误

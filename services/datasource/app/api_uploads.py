@@ -39,9 +39,11 @@ from .write_lock import WRITE_LOCK
 router = APIRouter(prefix="/uploads", tags=["uploads"])
 settings = load_settings()
 
-MAX_REQUEST_BYTES = 500 * 1024 * 1024
-MAX_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
-MAX_FILES = 20000
+# Sized for a full-exchange TDX export (a whole sh/sz lday + minline archive is
+# roughly 0.7-1GB compressed); uploads are streamed to disk, not held in memory.
+MAX_REQUEST_BYTES = 4 * 1024 * 1024 * 1024
+MAX_UNCOMPRESSED_BYTES = 12 * 1024 * 1024 * 1024
+MAX_FILES = 30000
 BATCH_SIZE = 1000
 # Only one import job runs at a time; individual write batches then take the
 # shared WRITE_LOCK so they never stack a bulk COPY on top of a collection write.
@@ -91,7 +93,7 @@ def _save_upload(upload: UploadFile, directory: str, index: int) -> tuple[str, s
                 break
             size += len(chunk)
             if size > MAX_REQUEST_BYTES:
-                raise ValueError("单个文件超过 500MB 上限")
+                raise ValueError("单个文件超过 4GB 上限")
             dst.write(chunk)
     return target, name, size
 
@@ -122,10 +124,10 @@ def _extract_zip(path: str, directory: str, start_index: int) -> list[tuple[str,
                     size += len(chunk)
                     total += len(chunk)
                     if total > MAX_UNCOMPRESSED_BYTES:
-                        raise ValueError("ZIP 解压后超过 2GB 上限")
+                        raise ValueError("ZIP 解压后超过 12GB 上限")
                     dst.write(chunk)
             if len(out) >= MAX_FILES:
-                raise ValueError("ZIP 内文件数超过 20000 上限")
+                raise ValueError("ZIP 内文件数超过 30000 上限")
             out.append((target, name))
     return out
 
