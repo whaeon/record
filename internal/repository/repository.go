@@ -155,6 +155,27 @@ func (r *StrategyRepository) List(ctx context.Context) ([]model.Strategy, error)
 	return list, rows.Err()
 }
 
+// RawStrategyParams returns each strategy's stored params JSON keyed by id.
+// The decoded model maps "{}" to the canonical defaults, which loses the
+// "never saved" marker the IR repair relies on.
+func (r *StrategyRepository) RawStrategyParams(ctx context.Context) (map[int64]string, error) {
+	rows, err := q(ctx, r.db).QueryContext(ctx, `SELECT id, COALESCE(params,'') FROM strategies`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64]string, 16)
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		out[id] = raw
+	}
+	return out, rows.Err()
+}
+
 func (r *StrategyRepository) Update(ctx context.Context, s *model.Strategy, revision *model.StrategyRevision) error {
 	tx, err := beginTx(ctx, r.db)
 	if err != nil {

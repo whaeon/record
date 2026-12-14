@@ -155,10 +155,16 @@ func (s *Service) ParseStrategy(ctx context.Context, detail, date string) (Parse
 // loadParseLexicon builds the runtime synonym/clause tables from the user
 // schema. Errors degrade to the built-in lexicon only.
 func (s *Service) loadParseLexicon(ctx context.Context) *ParseLexicon {
-	if s.metrics == nil {
+	return loadParseLexicon(ctx, s.metrics)
+}
+
+// loadParseLexicon is the repository-level variant, also used by the startup
+// IR repair where no Service value exists yet.
+func loadParseLexicon(ctx context.Context, metrics *repository.MetricRepository) *ParseLexicon {
+	if metrics == nil {
 		return nil
 	}
-	entries, err := s.metrics.ListParseLexicon(ctx)
+	entries, err := metrics.ListParseLexicon(ctx)
 	if err != nil {
 		return nil
 	}
@@ -192,10 +198,16 @@ func (s *Service) loadParseLexicon(ctx context.Context) *ParseLexicon {
 
 // recordParseUnknowns logs unrecognised fragments without affecting the save.
 func (s *Service) recordParseUnknowns(ctx context.Context, warnings []string, detail string) {
-	if len(warnings) == 0 || s.metrics == nil {
+	recordParseUnknowns(ctx, s.metrics, warnings, detail)
+}
+
+func recordParseUnknowns(
+	ctx context.Context, metrics *repository.MetricRepository, warnings []string, detail string,
+) {
+	if len(warnings) == 0 || metrics == nil {
 		return
 	}
-	_ = s.metrics.RecordParseUnknowns(ctx, warnings, detail, ParserVersion, nowISO())
+	_ = metrics.RecordParseUnknowns(ctx, warnings, detail, ParserVersion, nowISO())
 }
 
 // PreviewSelection screens a date against an IR without persisting anything.
