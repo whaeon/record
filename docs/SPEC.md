@@ -138,7 +138,7 @@ src/pages, src/components, src/api
 
 ### 策略 IR（条件树）［已实现·T-82］
 JSON：`{version, logic, conditions:[{field, op, value}]}`；`version=1`，`logic` 为 `and` / `or`，`conditions` 至少一条。
-- 字段（白名单）：`pct_chg`（当日涨幅%）、`amplitude`（振幅%）、`open_pct`（开盘涨幅%）、`high_ratio`（最高/昨收）、`close`（元）、`free_float_mktcap`（亿元）、`consecutive_count`、`list_days`（上市自然日）、`prev_limit_up`（上一交易日涨停）、`is_st`、`board`（main/gem/star/bse）、`open_limit`（开盘价=涨停价）、`window_range_pct`（近 N 个交易日区间振幅%，条件需带 `window`，1–250 个交易日，计算 `(区间最高-区间最低)/区间最低*100`）
+- 字段（白名单）：`pct_chg`（当日涨幅%）、`amplitude`（振幅%）、`open_pct`（开盘涨幅%）、`high_ratio`（最高/昨收）、`close`（元）、`free_float_mktcap`（亿元）、`consecutive_count`、`list_days`（上市自然日）、`prev_limit_up`（上一交易日涨停）、`is_st`、`board`（main/gem/star/bse）、`open_limit`（开盘价=涨停价）、`window_range_pct`（近 N 日区间高低差%，条件需带 `window`，1–250 个交易日，计算 `(区间最高-区间最低)/区间最低*100`；对应「最高价超过最低价 X%」的字面口径）、`window_amplitude_pct`（近 N 日区间振幅%，同花顺口径，计算 `(区间最高-区间最低)/区间前收*100`，区间前收 = 窗口前一交易日的收盘价）。两者都要求该股票在窗口内 N 个交易日都有日线；数据不齐时条件标记为缺失，不用不完整的窗口凑数
 - 操作符：数值字段 `gt/gte/lt/lte/eq/neq/between`（between 为 `[min,max]`）；布尔字段 `eq/neq`；`board` 为 `in`（数组）/`eq`/`neq`
 - 校验：未知字段/操作符/类型、非有限数值、`between` 区间倒置一律 400 `invalid_ir`；允许空条件（保存后不命中任何票，用于「全部未识别」的策略，页面会提示）；无法表达的条件不改写、不静默丢弃，由文本解析记录为未识别片段
 - 执行：引擎逐票计算上述字段并求值；需要但缺失的字段（如无自由流通市值）视为该条件不满足
@@ -617,14 +617,17 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 成交假设（T-103）：`config.fill.mode` 目前仅 `touch`（盘中触及涨停价即成交，要求 `high >= 涨停价`、`low < 涨停价`、`open < 涨停价`）；一字涨停、开盘即涨停不成交。卖出：开盘价高于跌停价按开盘价成交；收盘价等于跌停价但当日开过板（`high > 跌停价`）按跌停价成交；一字跌停不成交。T+1 按批次：可卖份额 = 买入日早于当日的股数；存在当日买入份额时本期整仓卖出跳过并记 `t1_locked`（部分卖出在 T-105）。停牌不成交。
 - 条件字段（T-103）：新增 `limit_up`、`limit_down`、`dist_to_up_pct`、`dist_to_down_pct`、`at_limit_up`、`at_limit_down`、`one_word_up`、`one_word_down`、`opened_after_seal`；`one_word` 等价于 `one_word_up`。买入/加仓仍只允许触发时点已知字段，`sealed`、`one_word`/`one_word_up`/`one_word_down`、`opened_after_seal` 属收盘后才确定的事实，只允许出现在清仓/减仓规则；退出规则可用 `sealed`，按日线开盘/收盘近似。
 - 回测输入（T-103）：`SelectionBar` 增加 `amount`、`turnover`（来自 `daily_bars`；自由流通换手仍由 `free_float` 派生），供成交额/换手类条件使用。
+- 执行字段（T-106）：交易条件新增 `open_pct`、`high_pct`、`low_pct`、`amplitude`、`high_ratio`、`turnover`、`amount`、`free_float_mktcap`；单位统一为「涨幅/振幅/换手率 = %，成交额与自由流通市值 = 亿元，最高/昨收 = 倍数」，`dist_to_up_pct`/`dist_to_down_pct` 也按 % 展示，不再使用「点」。`amount`/`turnover` 缺失时条件不成立。
 - 条件引擎：`{logic: and|or, conditions:[{field, op, value}]}`，操作符 `eq/neq/gt/gte/lt/lte/in/between`。规则结构 `{id, action, at?, trigger, fraction?}`；`action` 为 `open|add|reduce|clear`，`at` 为 `open|close` 或省略（盘中），`fraction` 仅减仓使用。
+- 撮合级别（T-106）：`config.execution.level` 为 `daily|minute|auto`，缺省 `daily`（旧配置不变；界面默认 `auto`）。`minute`/`auto` 按当日 `minute_bars` 逐分钟撮合：按时间顺序评估规则，`at=open` 只取第一分钟、`at=close` 只取最后一分钟；涨停封板（该分钟 `low >= 涨停价`）期间买单不成交，跌停封板（该分钟 `high <= 跌停价`）期间卖单不成交；某只票当日无分钟数据时回退日线近似，并在 `summary.warnings` 标注降级的交易日数；订单 `reason` 为 `rule:<id>@daily` 或 `rule:<id>@minute`，可追溯该笔成交走的哪条路径；前端按运行配置把规则还原成可读文字（如「建仓：触及涨停价 = 是（分钟）」）。回测运行记录保存完整 `config`（规则、仓位、费用、撮合级别），详情页可展开「本次配置（可回溯）」查看；成交明细行可点击打开该股当日 K 线。
 - 配置版本：`config.version=2`，`config.fill.mode` 缺省 `touch`（非法值 400）。版本 1 的 `entry/add/exit` 在创建时迁移为 `rules`（`entry→open`、`add→add`、`exit→clear`，并给 entry/add 补 `at_limit_up=true` 以保持旧的打板语义），迁移后结果与 v1 一致；旧运行记录仍可读取。
 - 数据完整性：仅当 T、T+1、T+2 三个交易日的 `daily_bars` 行数 >= 当前活跃票数 × `completeness_ratio`（默认 0.9），且 T-1 的 `limit_pool` 为 success（默认要求）时才纳入；不足窗口跳过并在 summary.warnings 说明。开始日期前需预留给策略窗口使用的历史数据。
 - 费用（T-105）：佣金（默认 0.00025，最低 5 元）、过户费（0.00001，双边）、印花税（0.0005，卖出）；`fees.slippage` 为成交价滑点比例（0.001 = 0.1%），买入价 ×(1+slippage)、卖出价 ×(1−slippage)，并分别以当日最高/最低价、涨停/跌停价封顶；费用按成交金额计入。
 - 资金与仓位（T-105）：初始资金默认 1,000,000。每笔建仓/加仓可用规则自带 `size`（`{type:"pct"|"amount", value}`，pct 相对当前权益、amount 为固定金额）；未配置时用 `size.default_position_pct`，再缺省回退 `size.equity_pct`。买入前依次受限于：单票市值 ≤ 权益 × `max_position_pct`、总持仓市值 ≤ 权益 × `max_total_pct`、可用现金；股数向下取整到 `lot`，不足一手不成交并记 `no_cash`/`max_position`/`max_total`。`allow_add_on_entry_day` 控制建仓当天是否允许加仓（默认 false）。减仓/清仓卖出可卖份额，T+1 约束不变。
 - 排名：同一天候选按连板数降序、开盘涨幅降序、代码升序，依次尝试，直到现金/最大持仓约束。
 - 结果：`summary` 含初始/期末权益、总收益、年化、最大回撤、交易数、胜负、胜率、平均/中位收益、盈亏比、平均持有天数、信号/买入/加仓/卖出数、T+1/T+2 封板延续计数、跳过原因；`backtest_daily` 为逐日权益/回撤，`backtest_orders` 为成交明细。
-- 前端 `/backtest`：左侧配置候选策略/修订/区间/资金/费用与可组合的入场、加仓、开盘卖出、收盘卖出条件；右侧展示运行进度、汇总、资金曲线、成交明细与跳过原因。桌面端页面固定、成交表独立滚动；窄屏退回页面滚动。顶部固定标注「回测 · 模拟」。
+- 前端 `/backtest`：左侧配置候选策略/修订/区间/资金/费用与四组买卖条件（建仓/加仓/减仓/清仓，组内可排序）；右侧展示运行进度、汇总、资金曲线、成交明细与跳过原因，并可展开「本次配置（可回溯）」查看该次运行的规则、仓位与费用。左侧配置列禁止横向溢出，规则行在窄宽度下换行。桌面端页面固定、成交表独立滚动；窄屏退回页面滚动。顶部固定标注「回测 · 模拟」。
+- 成交明细与 K 线（T-106）：成交行可点击打开该股当日个股详情（含日 K）；详情 K 线支持悬停读数（开盘/最高/最低/收盘/涨跌幅/成交量/成交额/涨停跌停状态），涨停、跌停、炸板分别用金/蓝/紫标记（普通涨跌仍为红绿）；从回测打开时按该股在该次运行的成交标注 `B`（买入）、`S`（卖出）、`T`（同日买卖）。
 - POST /api/backtests　［已实现·T-88］　创建并异步执行，返回 202 与 run；strategy_id 必填、revision 必须属于策略、日期/区间/config 非法 400；已有活动回测 409 `backtest_in_progress`；策略不存在 404。
 - GET /api/backtests?limit=　［已实现·T-88］　最近运行记录（默认 50，上限 200，id 倒序）。
 - GET /api/backtests/:id　［已实现·T-88］　运行状态、配置、IR、汇总、数据版本；不存在 404。
@@ -762,10 +765,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 #### 大盘全景（Go，`/api/market/*`）［已实现］
 主应用直接只读 `datasource` schema 聚合，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
-- GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, limit_down_from_pool, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}], limit_up_stocks:[{code,name,board,pct_chg,consecutive_count,industry,reason,limit_type}], limit_down_stocks:[...]}`；无当日 `daily_bars` 返回 422 `no_data`
+- GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, limit_down_from_pool, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}], limit_up_stocks:[{code,name,board,pct_chg,consecutive_count,industry,reason,limit_type}], limit_down_stocks:[...], coverage:{bars,expected,bars_ratio,limit_pool_rows,limit_pool_ready,suspension_rows,bars_fetched_at,pool_fetched_at,complete}}`；`coverage` 用于前端提示数据是否完整（日线覆盖不足或池未采集时只统计已采集个股）；无当日 `daily_bars` 返回 422 `no_data`
   - 涨跌停清单与计数同源：清单由统计涨跌停的同一根 `daily_bars` 循环产出，`limit_up_stocks.length === limit_up`、`limit_down_stocks.length === limit_down`；排序：涨跌幅档位（北交所 30% > 创业板/科创板 20% > 主板 10%）优先，同档位内按 `consecutive_count` 降序，最后才比精确涨跌幅（涨停降序、跌停升序）；`consecutive_count` 仅在涨停池/跌停池提供该行时有值，价格推算的跌停为 `null`；`industry` 优先取 `limit_pool.industry`（上游池自带），为空时回退 `securities_industry`；`reason` / `limit_type` 来自 `limit_reason`（无采集或上游无原因时为空串）
   - 涨跌家数：按 `daily_bars.pct_chg` 正/负/零统计；停牌股当日无行情，计入 `flat`，并单独计入 `suspended`
-  - 涨停家数：取 `limit_pool.status='limit_up'` 的代码集合
+  - 涨停家数：取 `limit_pool.status='limit_up'` 的代码集合（只统计当日有 `daily_bars` 的代码；日线未齐时 `coverage.complete=false`，前端提示涨跌停名单少于全市场）
+- 采集前置（T-106 修复）：`daily_bars`、`limit_pool`、`limit_reason` 的带 `date` 请求在当日 15:05（Asia/Shanghai）之前、或日期在未来时返回 `not_ready`，不请求上游、不写库；自动补齐只规划「已收盘」的交易日（15:05 前使用前一交易日），避免把上一交易日的池写入当天
   - 跌停家数：优先取 `limit_pool.status='limit_down'` 的代码集合（仅当该日池数据由含跌停池的 `schema_version >= 3` 写入时）；无池数据或仅有旧版池数据时回退按板块涨跌停比率（北交所 30%、创业板/科创板 20%、主板 10%，主板 ST 同样 10%）反推跌停价（四舍五入到分），收盘价触及即计，并以 `limit_down_from_pool=false` 说明是推算值
   - 涨跌幅分布：左闭右开分桶 `0-3/3-5/5-7/7-10/>10`，`>10` 含涨停；涨幅分布末位附「平」桶（= `flat` 家数）；跌幅分布用涨跌幅绝对值同规则分桶
   - 停牌判定复用 `suspension` 数据集，不从日线推断

@@ -130,7 +130,7 @@ function App() {
           <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm">
             <LineChart className="size-4" />
           </span>
-          <span className="font-heading text-[15px] font-semibold tracking-tight">交易复盘</span>
+          <span className="font-heading text-[15px] font-semibold tracking-tight">观澜</span>
         </div>
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
           {navGroups.map((group) => (
@@ -177,7 +177,7 @@ function App() {
             <span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground">
               <LineChart className="size-3.5" />
             </span>
-            交易复盘
+            观澜
           </span>
           <Button
             type="button"

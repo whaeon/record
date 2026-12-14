@@ -248,6 +248,21 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			engine.persist(ctx, s.runs)
 			return s.runs.Finalize(ctx, runID, "cancelled", summary, "", nowISO(), engine.done, len(plan.eligible))
 		}
+		if engine.minuteLevel != "daily" {
+			cache := map[string][]model.MinuteBar{}
+			engine.minuteLoader = func(code string) ([]model.MinuteBar, bool) {
+				if bars, ok := cache[code]; ok {
+					return bars, len(bars) > 0
+				}
+				bars, merr := s.ds.MinuteBars(ctx, date, code)
+				if merr != nil {
+					cache[code] = nil
+					return nil, false
+				}
+				cache[code] = bars
+				return bars, len(bars) > 0
+			}
+		}
 		input, ierr := s.selection.loadInput(ctx, date, plan.windows)
 		if ierr != nil {
 			if errors.Is(ierr, ErrNoSelectionData) {
@@ -273,6 +288,9 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	}
 	if plan.warning != "" {
 		summary.Warnings = append(summary.Warnings, plan.warning)
+	}
+	if engine.degradedDays > 0 {
+		summary.Warnings = append(summary.Warnings, fmt.Sprintf("%d 个交易日缺少分钟数据，已回退日线近似", engine.degradedDays))
 	}
 	engine.persist(ctx, s.runs)
 	return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), engine.done, len(plan.eligible))
@@ -391,8 +409,9 @@ func tradingDaysBetween(from, to string) []string {
 
 func defaultBacktestConfig() model.BacktestConfig {
 	return model.BacktestConfig{
-		Version: 2,
-		Fill:    model.BacktestFill{Mode: "touch"},
+		Version:   2,
+		Fill:      model.BacktestFill{Mode: "touch"},
+		Execution: model.BacktestExecution{Level: "daily"},
 		Rules: []model.TradeActionRule{
 			{ID: "entry", Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 				{Field: "at_limit_up", Op: "eq", Value: true},
@@ -486,6 +505,9 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	if c.Fill.Mode == "" {
 		c.Fill.Mode = def.Fill.Mode
 	}
+	if c.Execution.Level == "" {
+		c.Execution.Level = "daily"
+	}
 	if c.Version >= 2 {
 		if c.Rules == nil {
 			c.Rules = def.Rules
@@ -567,6 +589,11 @@ func validateBacktestConfig(c model.BacktestConfig) error {
 	}
 	if c.Version != 2 {
 		return fmt.Errorf("%w: config version must be 2", ErrInvalidBacktest)
+	}
+	switch c.Execution.Level {
+	case "daily", "minute", "auto":
+	default:
+		return fmt.Errorf("%w: execution.level must be daily, minute or auto", ErrInvalidBacktest)
 	}
 	if c.Size.EquityPct <= 0 || c.Size.EquityPct > 1 {
 		return fmt.Errorf("%w: equity_pct must be in (0,1]", ErrInvalidBacktest)
@@ -652,7 +679,10 @@ var tradeNumberFields = map[string]bool{
 	"price": true, "limit_price": true, "limit_up": true, "limit_down": true,
 	"dist_to_up_pct": true, "dist_to_down_pct": true,
 	"open": true, "prev_close": true,
-	"pct_chg": true, "holding_days": true, "tranche": true,
+	"pct_chg": true, "open_pct": true, "high_pct": true, "low_pct": true,
+	"amplitude": true, "high_ratio": true, "turnover": true, "amount": true,
+	"free_float_mktcap": true,
+	"holding_days":      true, "tranche": true,
 	"consecutive_count": true, "position_return": true,
 }
 var tradeBoolFields = map[string]bool{

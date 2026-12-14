@@ -259,25 +259,42 @@ func (r *DatasourceRepository) BarsByCode(ctx context.Context, code, from, to st
 	return list, rows.Err()
 }
 
-// WindowAggregates returns (max high - min low)/min low * 100 per code over
-// [from,to], used by windowed IR conditions (e.g. 近10日区间振幅 > 15%).
-func (r *DatasourceRepository) WindowAggregates(ctx context.Context, from, to string) (map[string]float64, error) {
+// WindowAgg is one code's aggregate over a trading-day window. Count is the
+// number of bars found in the window; callers use it to reject incomplete
+// windows instead of computing a range from partial data.
+type WindowAgg struct {
+	Hi, Lo   float64
+	Count    int
+	PreClose *float64
+}
+
+// WindowAggregates aggregates high/low over [from,to] per code and attaches the
+// close of the trading day before the window (preDate), which is the denominator
+// of the 同花顺-style 区间振幅.
+func (r *DatasourceRepository) WindowAggregates(ctx context.Context, from, preDate, to string) (map[string]WindowAgg, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT code, MAX(high), MIN(low) FROM datasource.daily_bars
-		 WHERE date >= $1 AND date <= $2 AND low > 0
-		 GROUP BY code`, from, to)
+		`SELECT b.code, MAX(b.high), MIN(b.low), COUNT(*), MAX(pc.close)
+		 FROM datasource.daily_bars b
+		 LEFT JOIN datasource.daily_bars pc ON pc.code = b.code AND pc.date = $2
+		 WHERE b.date >= $1 AND b.date <= $3 AND b.low > 0
+		 GROUP BY b.code`, from, preDate, to)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]float64{}
+	out := map[string]WindowAgg{}
 	for rows.Next() {
 		var code string
-		var hi, lo float64
-		if err := rows.Scan(&code, &hi, &lo); err != nil {
+		var agg WindowAgg
+		var pre sql.NullFloat64
+		if err := rows.Scan(&code, &agg.Hi, &agg.Lo, &agg.Count, &pre); err != nil {
 			return nil, err
 		}
-		out[code] = (hi - lo) / lo * 100
+		if pre.Valid {
+			v := pre.Float64
+			agg.PreClose = &v
+		}
+		out[code] = agg
 	}
 	return out, rows.Err()
 }
@@ -300,6 +317,60 @@ func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]Ba
 		list = append(list, b)
 	}
 	return list, rows.Err()
+}
+
+// MinuteBars returns one code's minute bars for a date, ordered by ts.
+func (r *DatasourceRepository) MinuteBars(ctx context.Context, date, code string) ([]model.MinuteBar, error) {
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT to_char(ts AT TIME ZONE 'Asia/Shanghai', 'HH24:MI'),
+		        open, high, low, close, volume
+		 FROM datasource.minute_bars
+		 WHERE date = $1 AND code = $2
+		 ORDER BY ts`, date, code)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]model.MinuteBar, 0, 240)
+	for rows.Next() {
+		var b model.MinuteBar
+		if err := rows.Scan(&b.TS, &b.Open, &b.High, &b.Low, &b.Close, &b.Volume); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// ActiveSecuritiesCount is the denominator for "is the day's bar coverage
+// complete".
+func (r *DatasourceRepository) ActiveSecuritiesCount(ctx context.Context) (int, error) {
+	var n int
+	err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM datasource.securities WHERE retired_date IS NULL`).Scan(&n)
+	return n, err
+}
+
+// DailyBarsFetchedAt returns the latest fetch time of a day's daily bars.
+func (r *DatasourceRepository) DailyBarsFetchedAt(ctx context.Context, date string) (string, error) {
+	var ts sql.NullString
+	err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT MAX(fetched_at) FROM datasource.daily_bars WHERE date = $1`, date).Scan(&ts)
+	if err != nil || !ts.Valid {
+		return "", err
+	}
+	return ts.String, nil
+}
+
+// LimitPoolFetchedAt returns the latest fetch time of a day's limit pool.
+func (r *DatasourceRepository) LimitPoolFetchedAt(ctx context.Context, date string) (string, error) {
+	var ts sql.NullString
+	err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT MAX(fetched_at) FROM datasource.limit_pool WHERE date = $1`, date).Scan(&ts)
+	if err != nil || !ts.Valid {
+		return "", err
+	}
+	return ts.String, nil
 }
 
 // LimitPool returns all limit_pool rows for a date.

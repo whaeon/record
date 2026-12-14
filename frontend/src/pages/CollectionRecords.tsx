@@ -44,6 +44,7 @@ import {
   toneClass,
 } from "@/components/collect-error"
 import { DatePicker } from "@/components/date-picker"
+import { Select } from "@/components/ui/select"
 import { EmptyState } from "@/components/empty-state"
 import { ListSkeleton } from "@/components/skeletons"
 import { PageHeader } from "@/components/page-header"
@@ -722,34 +723,33 @@ export default function CollectionRecordsPage() {
       <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card px-3 py-2.5">
         <div className="space-y-1">
           <div className="text-[11px] text-muted-foreground">状态</div>
-          <select
+          <Select
+            size="sm"
+            width="auto"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-8 rounded-lg border border-border bg-background px-2 text-sm max-md:h-11"
-          >
-            {STATUS_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-                {o.value === "attention" && problemCount > 0 ? `（${problemCount}）` : ""}
-              </option>
-            ))}
-          </select>
+            onChange={setStatusFilter}
+            options={STATUS_OPTIONS.map((o) => ({
+              value: o.value,
+              label:
+                o.value === "attention" && problemCount > 0
+                  ? `${o.label}（${problemCount}）`
+                  : o.label,
+            }))}
+          />
         </div>
         <div className="space-y-1">
           <div className="text-[11px] text-muted-foreground">数据集</div>
-          <select
+          <Select
+            size="sm"
+            width="auto"
             value={datasetFilter}
-            onChange={(e) => setDatasetFilter(e.target.value)}
-            className="h-8 rounded-lg border border-border bg-background px-2 text-sm max-md:h-11"
-          >
-            <option value="">全部数据集</option>
-            {datasetOptions.map((name) => (
-              <option key={name} value={name}>
-                {datasetShortLabel(name)}
-              </option>
-            ))}
-            <option value="selection">{STEP_EXTRA_LABELS.selection}</option>
-          </select>
+            onChange={setDatasetFilter}
+            options={[
+              { value: "", label: "全部数据集" },
+              ...datasetOptions.map((name) => ({ value: name, label: datasetShortLabel(name) })),
+              { value: "selection", label: STEP_EXTRA_LABELS.selection },
+            ]}
+          />
         </div>
         <div className="space-y-1">
           <div className="text-[11px] text-muted-foreground">起始日</div>
@@ -761,17 +761,13 @@ export default function CollectionRecordsPage() {
         </div>
         <div className="space-y-1">
           <div className="text-[11px] text-muted-foreground">条数</div>
-          <select
+          <Select
+            size="sm"
+            width="auto"
             value={limit}
-            onChange={(e) => setLimit(e.target.value)}
-            className="h-8 rounded-lg border border-border bg-background px-2 text-sm max-md:h-11"
-          >
-            {["50", "100", "200"].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
+            onChange={setLimit}
+            options={["50", "100", "200"].map((n) => ({ value: n, label: n }))}
+          />
         </div>
         {filtersActive ? (
           <Button

@@ -272,19 +272,32 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 			if start == "" {
 				continue
 			}
-			ranges, rerr := s.repo.WindowAggregates(ctx, start, date)
+			preDate := nthTradingDayBack(date, w)
+			ranges, rerr := s.repo.WindowAggregates(ctx, start, preDate, date)
 			if rerr != nil {
 				return nil, rerr
 			}
-			for code, rng := range ranges {
+			for code, agg := range ranges {
 				bar, ok := input.Bars[code]
 				if !ok {
+					continue
+				}
+				// A window computed from partially collected days is worse than
+				// no value: reject it so the condition is marked missing instead
+				// of silently screening on 3 of 10 days.
+				if agg.Count != w || agg.Lo <= 0 {
 					continue
 				}
 				if bar.WindowRange == nil {
 					bar.WindowRange = map[int]float64{}
 				}
-				bar.WindowRange[w] = rng
+				bar.WindowRange[w] = (agg.Hi - agg.Lo) / agg.Lo * 100
+				if agg.PreClose != nil && *agg.PreClose > 0 {
+					if bar.WindowAmplitude == nil {
+						bar.WindowAmplitude = map[int]float64{}
+					}
+					bar.WindowAmplitude[w] = (agg.Hi - agg.Lo) / *agg.PreClose * 100
+				}
 				input.Bars[code] = bar
 			}
 		}
@@ -433,9 +446,12 @@ func evaluateCondition(c model.StrategyCondition, b model.SelectionBar) model.Co
 	case "number":
 		var v float64
 		var ok bool
-		if c.Field == model.FieldWindowRangePct {
+		switch c.Field {
+		case model.FieldWindowRangePct:
 			v, ok = windowRange(b, c.Window)
-		} else {
+		case model.FieldWindowAmplitudePct:
+			v, ok = windowAmplitude(b, c.Window)
+		default:
 			v, ok = barNumber(c.Field, b)
 		}
 		if !ok {
@@ -524,6 +540,14 @@ func windowRange(b model.SelectionBar, window int) (float64, bool) {
 		return 0, false
 	}
 	v, ok := b.WindowRange[window]
+	return v, ok
+}
+
+func windowAmplitude(b model.SelectionBar, window int) (float64, bool) {
+	if b.WindowAmplitude == nil {
+		return 0, false
+	}
+	v, ok := b.WindowAmplitude[window]
 	return v, ok
 }
 

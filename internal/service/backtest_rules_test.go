@@ -235,3 +235,86 @@ func TestSlippageCaps(t *testing.T) {
 		t.Fatalf("sell fill below limit-down = %v, want 9", p)
 	}
 }
+
+func TestMinuteFillOrdering(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "auto"
+	ir := model.StrategyIR{Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	e := newBacktestEngine(1, ir, cfg, &backtestPlan{})
+	bar := model.SelectionBar{Code: "000001", Board: "main", PreClose: 10, Open: 10.1, High: 11, Low: 10, Close: 10.9}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 10.1, High: 10.2, Low: 10.0, Close: 10.1},
+		{TS: "10:00", Open: 10.1, High: 10.6, Low: 10.1, Close: 10.5},
+		{TS: "14:00", Open: 10.5, High: 10.9, Low: 10.5, Close: 10.9},
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "pct_chg", Op: "gte", Value: 5.0},
+	}}}
+	price, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
+	if degraded || !ok || price != 10.5 {
+		t.Fatalf("minute fill = %v/%v/%v, want 10.5/true/false", price, ok, degraded)
+	}
+}
+
+func TestMinuteLockedLimitUp(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "minute"
+	ir := model.StrategyIR{Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	e := newBacktestEngine(1, ir, cfg, &backtestPlan{})
+	bar := model.SelectionBar{Code: "000001", Board: "main", PreClose: 10, Open: 11, High: 11, Low: 10.9, Close: 11}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 11, High: 11, Low: 11, Close: 11},      // locked, cannot buy
+		{TS: "10:00", Open: 10.95, High: 11, Low: 10.9, Close: 11}, // opened, can buy at 11
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "at_limit_up", Op: "eq", Value: true},
+	}}}
+	price, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
+	if degraded || !ok || price != 11 {
+		t.Fatalf("locked limit-up fill = %v/%v/%v, want 11/true/false", price, ok, degraded)
+	}
+}
+
+func TestMinuteLockedLimitDown(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "minute"
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
+	pos := &btPosition{Code: "000001", Shares: 100, Cost: 1000, EntryCost: 1000, Tranches: 1, EntryIndex: 0}
+	e.positions[pos.Code] = pos
+	bar := model.SelectionBar{Code: "000001", Board: "main", PreClose: 10, Open: 9, High: 9.2, Low: 9, Close: 9.1}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 9, High: 9, Low: 9, Close: 9},           // locked at limit-down
+		{TS: "10:00", Open: 9.05, High: 9.2, Low: 9.05, Close: 9.1}, // opened
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	rule := model.TradeActionRule{Action: "clear", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "holding_days", Op: "gte", Value: 1.0},
+	}}}
+	price, ok, degraded := e.minuteFill(pos, bar, 1, rule, 11, 9, false)
+	if degraded || !ok || price != 9.1 {
+		t.Fatalf("locked limit-down fill = %v/%v/%v, want 9.1/true/false", price, ok, degraded)
+	}
+}
+
+func TestMinuteDegraded(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "auto"
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return nil, false }
+	bar := model.SelectionBar{Code: "000001", Board: "main", PreClose: 10, Open: 10.2, High: 10.5, Low: 10, Close: 10.4}
+	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "at_limit_up", Op: "eq", Value: true},
+	}}}
+	if _, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true); ok || !degraded {
+		t.Fatalf("degraded = %v/%v, want false/true", ok, degraded)
+	}
+	if !e.degradedCodes["000001"] {
+		t.Fatal("degraded code not recorded")
+	}
+}

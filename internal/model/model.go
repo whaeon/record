@@ -258,6 +258,18 @@ type SelectionBar struct {
 	OpenLimit   bool
 	// WindowRange maps lookback (trading days) -> (max high - min low)/min low *100.
 	WindowRange map[int]float64
+	// WindowAmplitude maps lookback -> (max high - min low)/pre-window close *100.
+	WindowAmplitude map[int]float64
+}
+
+// MinuteBar is one intraday minute used by minute-level backtest execution.
+type MinuteBar struct {
+	TS     string
+	Open   float64
+	High   float64
+	Low    float64
+	Close  float64
+	Volume float64
 }
 
 // ConditionResult records how one IR condition evaluated for one stock at
@@ -507,6 +519,21 @@ type LimitStock struct {
 	LimitType string `json:"limit_type"`
 }
 
+// MarketCoverage reports how complete the day's inputs are. The overview is
+// computed from whatever bars have been collected, so an incomplete day can
+// show fewer limit-ups than the pool actually contains.
+type MarketCoverage struct {
+	Bars           int     `json:"bars"`
+	Expected       int     `json:"expected"`
+	BarsRatio      float64 `json:"bars_ratio"`
+	LimitPoolRows  int     `json:"limit_pool_rows"`
+	LimitPoolReady bool    `json:"limit_pool_ready"`
+	SuspensionRows int     `json:"suspension_rows"`
+	BarsFetchedAt  string  `json:"bars_fetched_at"`
+	PoolFetchedAt  string  `json:"pool_fetched_at"`
+	Complete       bool    `json:"complete"`
+}
+
 // MarketOverview is the day's market breadth snapshot: up/down/flat counts,
 // limit-up/limit-down counts, the pct_chg distribution buckets (left-closed
 // right-open, >10 includes limit-ups) and the suspended-stock list. Flat
@@ -525,6 +552,7 @@ type MarketOverview struct {
 	SuspendedStocks   []SuspendedStock `json:"suspended_stocks"`
 	LimitUpStocks     []LimitStock     `json:"limit_up_stocks"`
 	LimitDownStocks   []LimitStock     `json:"limit_down_stocks"`
+	Coverage          MarketCoverage   `json:"coverage"`
 }
 
 // StockDetail is the individual-stock detail card payload. Price fields are

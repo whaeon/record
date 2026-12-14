@@ -75,7 +75,7 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
           <span className="grid size-8 place-items-center rounded-lg bg-white text-[#10141b]">
             <LineChart className="size-4" />
           </span>
-          <span className="text-[15px] font-semibold tracking-tight">交易复盘</span>
+          <span className="text-[15px] font-semibold tracking-tight">观澜</span>
           <span className="ml-2 rounded-full border border-white/15 px-2 py-0.5 text-[10px] font-medium tracking-wide text-white/50">
             SELF-HOSTED
           </span>
@@ -84,18 +84,18 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
         <div className="relative my-auto max-w-xl py-12">
           <div className="mb-5 flex items-center gap-2 text-[10px] font-semibold tracking-[0.18em] text-[#9fe8c8]">
             <span className="size-1.5 rounded-full bg-[#47d29b] shadow-[0_0_0_4px_rgba(71,210,155,.12)]" />
-            REVIEW · SYSTEM · LONG TERM
+            STRATEGY RESEARCH · SYSTEM BUILDING
           </div>
           <h1 className="text-[clamp(34px,4.2vw,58px)] leading-[1.08] font-bold tracking-[-0.055em] text-balance">
-            交易复盘，
+            研究策略，
             <br />
-            构建你的
+            构建
             <span className="bg-gradient-to-r from-[#ffd6ca] via-[#f16363] to-[#f2b45c] bg-clip-text text-transparent">
               交易系统
             </span>
           </h1>
           <p className="mt-6 max-w-lg text-[15px] leading-7 text-white/55">
-            把每天真实发生的盘面、判断与执行留下来；再把相信的规则变成可执行条件，用长期数据持续校准。
+            观澜是策略研究与交易系统构建平台：把策略文字变成可执行条件，用同一套引擎做选股、追踪、回测与复盘。
           </p>
           <ul className="mt-7 grid gap-3">
             {FEATURES.map((item) => (
@@ -169,7 +169,7 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
             <span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground">
               <LineChart className="size-3.5" />
             </span>
-            <span className="text-sm font-semibold tracking-tight">交易复盘</span>
+            <span className="text-sm font-semibold tracking-tight">观澜</span>
           </div>
           <div className="ml-auto flex items-center gap-4">
             <a
@@ -189,8 +189,8 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
               <div className="mb-2 text-[10px] font-semibold tracking-[0.18em] text-muted-foreground">
                 WELCOME BACK
               </div>
-              <h2 className="text-3xl font-semibold tracking-[-0.04em]">登录交易复盘</h2>
-              <p className="mt-2 text-sm text-muted-foreground">单用户门禁，数据保存在本地。</p>
+              <h2 className="text-3xl font-semibold tracking-[-0.04em]">登录观澜</h2>
+              <p className="mt-2 text-sm text-muted-foreground">观水有术，必观其澜。</p>
             </div>
 
             <form

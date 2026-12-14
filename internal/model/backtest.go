@@ -85,16 +85,23 @@ type TradeActionRule struct {
 // Version 2 carries the ordered rule list. The version-1 fields (entry/add/
 // exit) are kept for reading old runs only; normalizeBacktestConfig migrates
 // them into Rules and clears them.
+// BacktestExecution selects the fill path: daily bars only, minute bars, or
+// auto (minutes when the stock/day has them, daily otherwise).
+type BacktestExecution struct {
+	Level string `json:"level"`
+}
+
 type BacktestConfig struct {
-	Version int               `json:"version"`
-	Rules   []TradeActionRule `json:"rules"`
-	Fill    BacktestFill      `json:"fill"`
-	Size    BacktestSize      `json:"size"`
-	Fees    BacktestFees      `json:"fees"`
-	Data    BacktestData      `json:"data"`
-	Entry   TradeRule         `json:"entry,omitempty"`
-	Add     TradeRule         `json:"add,omitempty"`
-	Exit    []TradeRule       `json:"exit,omitempty"`
+	Version   int               `json:"version"`
+	Execution BacktestExecution `json:"execution"`
+	Rules     []TradeActionRule `json:"rules"`
+	Fill      BacktestFill      `json:"fill"`
+	Size      BacktestSize      `json:"size"`
+	Fees      BacktestFees      `json:"fees"`
+	Data      BacktestData      `json:"data"`
+	Entry     TradeRule         `json:"entry,omitempty"`
+	Add       TradeRule         `json:"add,omitempty"`
+	Exit      []TradeRule       `json:"exit,omitempty"`
 }
 
 // BacktestSummary is the run-level result. Per-order and per-day detail lives

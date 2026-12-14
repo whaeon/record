@@ -66,6 +66,7 @@ type btCandidate struct {
 	Bar      model.SelectionBar
 	Limit    float64
 	RuleID   string
+	Mode     string
 	Size     *model.TradeSize
 	Fillable bool
 	Skip     string
@@ -82,6 +83,15 @@ type tradeContext struct {
 	Open             float64
 	PrevClose        float64
 	PctChg           float64
+	OpenPct          float64
+	HighPct          float64
+	LowPct           float64
+	Amplitude        float64
+	HighRatio        float64
+	Turnover         float64
+	HasTurnover      bool
+	Amount           float64
+	FreeFloatMktcap  float64
 	HoldingDays      int
 	Tranche          int
 	ConsecutiveCount int
@@ -124,9 +134,18 @@ type backtestEngine struct {
 	lastInput *SelectionInput
 	lastDate  string
 	peak      float64
+
+	minuteLevel   string
+	minuteLoader  func(code string) ([]model.MinuteBar, bool)
+	degradedCodes map[string]bool
+	degradedDays  int
 }
 
 func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfig, plan *backtestPlan) *backtestEngine {
+	level := cfg.Execution.Level
+	if level == "" {
+		level = "daily"
+	}
 	idx := make(map[string]int, len(plan.dates))
 	for i, d := range plan.dates {
 		idx[d] = i
@@ -135,6 +154,7 @@ func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfi
 		runID: runID, ir: ir, cfg: cfg, plan: plan,
 		cash: cfg.Size.InitialCapital, positions: map[string]*btPosition{},
 		skipped: map[string]int{}, dateIndex: idx, peak: cfg.Size.InitialCapital,
+		minuteLevel: level, degradedCodes: map[string]bool{},
 	}
 }
 
@@ -143,6 +163,7 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 	e.lastDate = date
 	daySignals, dayBuys, dayAdds, daySells := 0, 0, 0, 0
 	daySkips := map[string]int{}
+	e.degradedCodes = map[string]bool{}
 	if input == nil {
 		e.appendDaily(date, e.cash, 0, 0, 0, 0, 0, 0, map[string]int{"no_data": 1})
 		return
@@ -232,7 +253,7 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 			e.orders = append(e.orders, model.BacktestOrder{
 				RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
 				Side: "buy", Tranche: 1, Price: c.Limit, Shares: shares,
-				Amount: amount, Fee: fee, Reason: "rule:" + c.RuleID,
+				Amount: amount, Fee: fee, Reason: "rule:" + c.RuleID + "@" + c.Mode,
 				CreatedAt: time.Now().UTC().Format(time.RFC3339),
 			})
 			if next := e.nextDate(idx); next != "" {
@@ -277,6 +298,9 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		drawdown = (e.peak - equity) / e.peak
 	}
 	e.appendDaily(date, e.cash, market, len(e.positions), daySignals, dayBuys, dayAdds, daySells, daySkips)
+	if len(e.degradedCodes) > 0 {
+		e.degradedDays++
+	}
 	_ = equity
 	_ = drawdown
 }
@@ -291,8 +315,22 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 		ret = (price - avg) / avg * 100
 	}
 	pct := 0.0
+	openPct, highPct, lowPct, amplitude, highRatio := 0.0, 0.0, 0.0, 0.0, 0.0
 	if bar.PreClose > 0 {
 		pct = (price - bar.PreClose) / bar.PreClose * 100
+		openPct = (bar.Open - bar.PreClose) / bar.PreClose * 100
+		highPct = (bar.High - bar.PreClose) / bar.PreClose * 100
+		lowPct = (bar.Low - bar.PreClose) / bar.PreClose * 100
+		amplitude = (bar.High - bar.Low) / bar.PreClose * 100
+		highRatio = bar.High / bar.PreClose
+	}
+	turnover, hasTurnover := 0.0, false
+	if bar.Turnover != nil {
+		turnover, hasTurnover = *bar.Turnover, true
+	}
+	capYi := 0.0
+	if bar.FreeFloatMktcap != nil && bar.Close > 0 {
+		capYi = *bar.FreeFloatMktcap * price / bar.Close / yi
 	}
 	up, down, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, e.lastDate))
 	distUp, distDown := 0.0, 0.0
@@ -306,7 +344,11 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 		AtLimitUp:   ok && price >= up-amountEpsilon,
 		AtLimitDown: ok && price <= down+amountEpsilon,
 		Open:        bar.Open, PrevClose: bar.PreClose,
-		PctChg: pct, HoldingDays: holding, Tranche: pos.Tranches,
+		PctChg: pct, OpenPct: openPct, HighPct: highPct, LowPct: lowPct,
+		Amplitude: amplitude, HighRatio: highRatio,
+		Turnover: turnover, HasTurnover: hasTurnover, Amount: bar.Amount / yi,
+		FreeFloatMktcap: capYi,
+		HoldingDays:     holding, Tranche: pos.Tranches,
 		ConsecutiveCount: derefInt(bar.ConsecutiveCount), PositionReturn: ret,
 		Board: bar.Board, OpenLimit: ok && openAtLimit(bar, up),
 		OneWord: ok && oneWordUp(bar, up), OneWordDown: ok && oneWordDown(bar, down),
@@ -684,6 +726,22 @@ func tradeNumberValue(field string, c tradeContext) (float64, bool) {
 		return c.PrevClose, c.PrevClose > 0
 	case "pct_chg":
 		return c.PctChg, true
+	case "open_pct":
+		return c.OpenPct, c.PrevClose > 0
+	case "high_pct":
+		return c.HighPct, c.PrevClose > 0
+	case "low_pct":
+		return c.LowPct, c.PrevClose > 0
+	case "amplitude":
+		return c.Amplitude, c.PrevClose > 0
+	case "high_ratio":
+		return c.HighRatio, c.PrevClose > 0
+	case "turnover":
+		return c.Turnover, c.HasTurnover
+	case "amount":
+		return c.Amount, c.Amount > 0
+	case "free_float_mktcap":
+		return c.FreeFloatMktcap, c.FreeFloatMktcap > 0
 	case "holding_days":
 		return float64(c.HoldingDays), true
 	case "tranche":

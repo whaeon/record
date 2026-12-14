@@ -36,7 +36,20 @@ func (e *backtestEngine) runGroup(
 				continue
 			}
 		}
-		price, ok := e.matchRule(pos, bar, holding, rule, up, down)
+		price, ok := 0.0, false
+		mode := "daily"
+		if e.minuteLevel != "daily" {
+			p, filled, degraded := e.minuteFill(pos, bar, holding, rule, up, down, false)
+			if filled {
+				price, ok, mode = p, true, "minute"
+			} else if !degraded {
+				continue // matched nothing intraday
+			} else {
+				price, ok = e.matchRule(pos, bar, holding, rule, up, down)
+			}
+		} else {
+			price, ok = e.matchRule(pos, bar, holding, rule, up, down)
+		}
 		if !ok {
 			continue
 		}
@@ -52,7 +65,7 @@ func (e *backtestEngine) runGroup(
 				e.bump(skips, "t1_locked")
 				return true
 			}
-			e.sellShares(pos, date, price, avail, "clear", rule.ID)
+			e.sellShares(pos, date, price, avail, "clear", rule.ID+"@"+mode)
 			return true
 		case "reduce":
 			avail := pos.availableShares(date)
@@ -69,7 +82,7 @@ func (e *backtestEngine) runGroup(
 			if shares > avail {
 				shares = avail
 			}
-			e.sellShares(pos, date, price, shares, "reduce", rule.ID)
+			e.sellShares(pos, date, price, shares, "reduce", rule.ID+"@"+mode)
 			return true
 		case "add":
 			equity := e.equityAtOpen(e.lastInput, idx)
@@ -90,7 +103,7 @@ func (e *backtestEngine) runGroup(
 			e.orders = append(e.orders, model.BacktestOrder{
 				RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
 				Side: "add", Tranche: pos.Tranches, Price: price, Shares: shares,
-				Amount: amount, Fee: fee, Reason: "rule:" + rule.ID,
+				Amount: amount, Fee: fee, Reason: "rule:" + rule.ID + "@" + mode,
 				CreatedAt: time.Now().UTC().Format(time.RFC3339),
 			})
 			if next := e.nextDate(idx); next != "" {
@@ -168,6 +181,71 @@ func (e *backtestEngine) solvePrice(
 	return best, found
 }
 
+// minuteFill walks the day's minute bars and returns the first price at which
+// the rule matches. degraded means the stock has no minute data for the day and
+// the caller should fall back to the daily approximation.
+func (e *backtestEngine) minuteFill(
+	pos *btPosition,
+	bar model.SelectionBar,
+	holding int,
+	rule model.TradeActionRule,
+	up, down float64,
+	entry bool,
+) (float64, bool, bool) {
+	if e.minuteLevel == "daily" || e.minuteLoader == nil {
+		return 0, false, false
+	}
+	minutes, ok := e.minuteLoader(bar.Code)
+	if !ok || len(minutes) == 0 {
+		e.degradedCodes[bar.Code] = true
+		return 0, false, true
+	}
+	buySide := entry || rule.Action == "add"
+	for i, m := range minutes {
+		if rule.At == "open" && i != 0 {
+			break
+		}
+		if rule.At == "close" && i != len(minutes)-1 {
+			continue
+		}
+		price := m.Close
+		if rule.At == "open" {
+			price = m.Open
+		}
+		if price <= 0 {
+			continue
+		}
+		if buySide {
+			// A minute locked at limit-up cannot be bought.
+			if up > 0 && price >= up-amountEpsilon && m.Low >= up-amountEpsilon {
+				continue
+			}
+		} else {
+			// A minute locked at limit-down cannot be sold.
+			if down > 0 && price <= down+amountEpsilon && m.High <= down+amountEpsilon {
+				continue
+			}
+		}
+		if entry {
+			tb := barAt(bar, price, up)
+			if ok, _ := EvaluateIR(e.ir, tb); !ok {
+				continue
+			}
+			ctx := entryContext(bar, price, up, down)
+			if !evalTradeRule(rule.Trigger, ctx) {
+				continue
+			}
+		} else {
+			ctx := e.contextFor(pos, bar, price, holding)
+			if !evalTradeRule(rule.Trigger, ctx) {
+				continue
+			}
+		}
+		return price, true, false
+	}
+	return 0, false, false
+}
+
 // collectEntries returns one candidate per unheld stock, using the first
 // matching open rule in config order.
 func (e *backtestEngine) collectEntries(input *SelectionInput, date string, skips map[string]int) []btCandidate {
@@ -191,8 +269,16 @@ func (e *backtestEngine) collectEntries(input *SelectionInput, date string, skip
 				}
 				continue
 			}
+			mode := "daily"
+			if e.minuteLevel != "daily" {
+				if p, filled, degraded := e.minuteFill(nil, bar, 0, rule, up, down, true); filled {
+					price, mode = p, "minute"
+				} else if !degraded {
+					continue // daily range matched but no minute did
+				}
+			}
 			price = e.buyFill(price, up, bar.High)
-			out = append(out, btCandidate{Bar: bar, Limit: price, RuleID: rule.ID, Fillable: true, Size: rule.Size})
+			out = append(out, btCandidate{Bar: bar, Limit: price, RuleID: rule.ID, Mode: mode, Fillable: true, Size: rule.Size})
 			break
 		}
 	}
@@ -372,17 +458,35 @@ func barAt(bar model.SelectionBar, price, up float64) model.SelectionBar {
 func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext {
 	pct := 0.0
 	distUp, distDown := 0.0, 0.0
+	openPct, highPct, lowPct, amplitude, highRatio := 0.0, 0.0, 0.0, 0.0, 0.0
 	if bar.PreClose > 0 {
 		pct = (price - bar.PreClose) / bar.PreClose * 100
 		distUp = (up - price) / bar.PreClose * 100
 		distDown = (price - down) / bar.PreClose * 100
+		openPct = (bar.Open - bar.PreClose) / bar.PreClose * 100
+		highPct = (bar.High - bar.PreClose) / bar.PreClose * 100
+		lowPct = (bar.Low - bar.PreClose) / bar.PreClose * 100
+		amplitude = (bar.High - bar.Low) / bar.PreClose * 100
+		highRatio = bar.High / bar.PreClose
+	}
+	turnover, hasTurnover := 0.0, false
+	if bar.Turnover != nil {
+		turnover, hasTurnover = *bar.Turnover, true
+	}
+	capYi := 0.0
+	if bar.FreeFloatMktcap != nil && bar.Close > 0 {
+		capYi = *bar.FreeFloatMktcap * price / bar.Close / yi
 	}
 	return tradeContext{
 		Price: price, LimitPrice: up, LimitDown: down,
 		DistToUpPct: distUp, DistToDownPct: distDown,
 		AtLimitUp: price >= up-amountEpsilon, AtLimitDown: price <= down+amountEpsilon,
 		Open: bar.Open, PrevClose: bar.PreClose, PctChg: pct,
-		Tranche: 1, ConsecutiveCount: derefInt(bar.ConsecutiveCount),
+		OpenPct: openPct, HighPct: highPct, LowPct: lowPct,
+		Amplitude: amplitude, HighRatio: highRatio,
+		Turnover: turnover, HasTurnover: hasTurnover, Amount: bar.Amount / yi,
+		FreeFloatMktcap: capYi,
+		Tranche:         1, ConsecutiveCount: derefInt(bar.ConsecutiveCount),
 		Board: bar.Board, OpenLimit: openAtLimit(bar, up),
 		OneWord: oneWordUp(bar, up), OneWordDown: oneWordDown(bar, down),
 		TouchedLimit: bar.High >= up-amountEpsilon,

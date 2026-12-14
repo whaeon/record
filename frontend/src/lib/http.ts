@@ -61,7 +61,7 @@ function notifyUnauthorized(input: RequestInfo | URL) {
 
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   try {
-    const res = await fetch(input, { credentials: "include", ...init })
+    const res = await fetch(input, { credentials: "include", cache: "no-store", ...init })
     if (res.status === 401) {
       notifyUnauthorized(input)
     }

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { PauseCircle } from "lucide-react"
 import { getStock, type StockDetail } from "@/api/stocks"
-import { StockKline } from "@/components/stock-kline"
+import { StockKline, type KlineMarker } from "@/components/stock-kline"
 import { ListSkeleton } from "@/components/skeletons"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { toastApiError } from "@/lib/notify"
@@ -98,11 +98,13 @@ export function StockDetailCard({
   date,
   showHeader = true,
   bare = false,
+  markers,
 }: {
   code: string
   date?: string
   showHeader?: boolean
   bare?: boolean
+  markers?: KlineMarker[]
 }) {
   const [detail, setDetail] = useState<StockDetail | null>(null)
   const [loading, setLoading] = useState(false)
@@ -138,7 +140,14 @@ export function StockDetailCard({
 
       <div className="border-t pt-3">
         {detail ? (
-          <StockKline key={`${detail.code}:${detail.date}`} code={detail.code} to={detail.date} />
+          <StockKline
+            key={`${detail.code}:${detail.date}`}
+            code={detail.code}
+            to={detail.date}
+            markers={markers}
+            board={detail.board}
+            isSt={detail.is_st}
+          />
         ) : (
           <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">
             暂无数据

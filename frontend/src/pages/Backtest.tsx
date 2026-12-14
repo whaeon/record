@@ -33,16 +33,20 @@ import {
   type BacktestDaily,
   type BacktestOrder,
   type BacktestRun,
+  type TradeActionRule,
   type TradeCondition,
+  type TradeRule,
 } from "@/api/backtests"
 import { listRevisions, listStrategies, type Strategy, type StrategyRevision } from "@/api/strategies"
 import { DatePicker } from "@/components/date-picker"
 import { EmptyState } from "@/components/empty-state"
+import { StockDetailDialog } from "@/components/stock-detail-dialog"
 import { PageHeader } from "@/components/page-header"
 import { ListSkeleton } from "@/components/skeletons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select } from "@/components/ui/select"
 import { daysAgoISO, lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 import { toastApiError } from "@/lib/notify"
 import { toast } from "sonner"
@@ -76,8 +80,16 @@ const FIELDS: FieldMeta[] = [
   { value: "limit_price", label: "涨停价", kind: "number" },
   { value: "limit_up", label: "涨停价（同）", kind: "number" },
   { value: "limit_down", label: "跌停价", kind: "number" },
-  { value: "dist_to_up_pct", label: "距涨停（点）", kind: "number" },
-  { value: "dist_to_down_pct", label: "距跌停（点）", kind: "number" },
+  { value: "dist_to_up_pct", label: "距涨停（%）", kind: "number" },
+  { value: "dist_to_down_pct", label: "距跌停（%）", kind: "number" },
+  { value: "open_pct", label: "开盘涨幅（%）", kind: "number" },
+  { value: "high_pct", label: "最高涨幅（%）", kind: "number" },
+  { value: "low_pct", label: "最低涨幅（%）", kind: "number" },
+  { value: "amplitude", label: "振幅（%）", kind: "number" },
+  { value: "high_ratio", label: "最高/昨收", kind: "number" },
+  { value: "turnover", label: "换手率（%）", kind: "number" },
+  { value: "amount", label: "成交额（亿元）", kind: "number" },
+  { value: "free_float_mktcap", label: "自由流通市值（亿元）", kind: "number" },
   { value: "at_limit_up", label: "触及涨停价", kind: "bool" },
   { value: "at_limit_down", label: "触及跌停价", kind: "bool" },
   { value: "one_word_up", label: "一字涨停", kind: "bool", exitOnly: true },
@@ -119,6 +131,7 @@ const DEFAULT_ADD: RuleDraft = {
   conditions: [
     { field: "holding_days", op: "eq", value: 1 },
     { field: "prev_sealed", op: "eq", value: true },
+    { field: "at_limit_up", op: "eq", value: true },
   ],
 }
 const DEFAULT_EXIT_OPEN: RuleDraft = {
@@ -145,7 +158,13 @@ function cloneRule(rule: RuleDraft): RuleDraft {
 }
 
 function metaOf(field: string): FieldMeta {
-  return FIELDS.find((f) => f.value === field) ?? FIELDS[0]
+  return (
+    FIELDS.find((f) => f.value === field) ?? {
+      value: field,
+      label: field,
+      kind: "number",
+    }
+  )
 }
 
 function defaultValue(meta: FieldMeta): unknown {
@@ -190,18 +209,21 @@ function RuleEditor({
   }
   return (
     <div className="rounded-lg border border-border/60 bg-muted/10 p-2.5">
-      <div className="mb-2 flex items-center gap-2">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium">{title}</span>
         {actions ? <div className="ml-auto flex items-center gap-0.5">{actions}</div> : null}
-        <select
-          className={`app-control h-6 px-1 text-[11px] ${actions ? "" : "ml-auto"}`}
+        <Select
+          size="xs"
+          width="auto"
+          className={actions ? "" : "ml-auto"}
           value={value.logic}
-          onChange={(e) => onChange({ ...value, logic: e.target.value as "and" | "or" })}
+          onChange={(v) => onChange({ ...value, logic: v as "and" | "or" })}
+          options={[
+            { value: "and", label: "全部满足" },
+            { value: "or", label: "任一满足" },
+          ]}
           aria-label={`${title}逻辑`}
-        >
-          <option value="and">全部满足</option>
-          <option value="or">任一满足</option>
-        </select>
+        />
         <Button type="button" variant="ghost" size="icon-xs" onClick={add} aria-label={`添加${title}条件`}>
           <Plus />
         </Button>
@@ -215,51 +237,51 @@ function RuleEditor({
             const meta = metaOf(cond.field)
             const opOptions = meta.kind === "board" ? ["eq", "neq"] : meta.kind === "bool" ? ["eq", "neq"] : ["eq", "neq", "gt", "gte", "lt", "lte", "between"]
             return (
-              <div key={index} className="flex items-center gap-1">
-                <select
-                  className="app-control h-6 min-w-0 flex-1 px-1 text-[11px]"
+              <div key={index} className="flex flex-wrap items-center gap-1">
+                <Select
+                  size="xs"
+                  width="auto"
+                  className="min-w-0 flex-1"
                   value={cond.field}
-                  onChange={(e) => {
-                    const next = metaOf(e.target.value)
+                  onChange={(v) => {
+                    const next = metaOf(v)
                     update(index, { field: next.value, op: "eq", value: defaultValue(next) })
                   }}
+                  options={fields.map((f) => ({ value: f.value, label: f.label }))}
                   aria-label={`${title}字段`}
-                >
-                  {fields.map((f) => (
-                    <option key={f.value} value={f.value}>{f.label}</option>
-                  ))}
-                </select>
-                <select
-                  className="app-control h-6 w-16 shrink-0 px-0.5 text-[11px]"
+                />
+                <Select
+                  size="xs"
+                  width="auto"
+                  className="w-16 shrink-0"
                   value={cond.op}
-                  onChange={(e) => update(index, { op: e.target.value })}
+                  onChange={(v) => update(index, { op: v })}
+                  options={opOptions.map((op) => ({ value: op, label: OPS[op] ?? op }))}
                   aria-label={`${title}操作符`}
-                >
-                  {opOptions.map((op) => (
-                    <option key={op} value={op}>{OPS[op] ?? op}</option>
-                  ))}
-                </select>
+                />
                 {meta.kind === "bool" ? (
-                  <select
-                    className="app-control h-6 w-14 shrink-0 px-0.5 text-[11px]"
+                  <Select
+                    size="xs"
+                    width="auto"
+                    className="w-14 shrink-0"
                     value={String(cond.value)}
-                    onChange={(e) => update(index, { value: e.target.value === "true" })}
+                    onChange={(v) => update(index, { value: v === "true" })}
+                    options={[
+                      { value: "true", label: "是" },
+                      { value: "false", label: "否" },
+                    ]}
                     aria-label={`${title}值`}
-                  >
-                    <option value="true">是</option>
-                    <option value="false">否</option>
-                  </select>
+                  />
                 ) : meta.kind === "board" ? (
-                  <select
-                    className="app-control h-6 w-16 shrink-0 px-0.5 text-[11px]"
+                  <Select
+                    size="xs"
+                    width="auto"
+                    className="w-16 shrink-0"
                     value={typeof cond.value === "string" ? cond.value : "main"}
-                    onChange={(e) => update(index, { value: e.target.value })}
+                    onChange={(v) => update(index, { value: v })}
+                    options={BOARDS.map(([v, label]) => ({ value: v, label }))}
                     aria-label={`${title}板块`}
-                  >
-                    {BOARDS.map(([v, label]) => (
-                      <option key={v} value={v}>{label}</option>
-                    ))}
-                  </select>
+                  />
                 ) : cond.op === "between" ? (
                   <div className="flex min-w-0 items-center gap-0.5">
                     <input
@@ -341,13 +363,17 @@ function RuleList({
   return (
     <div className="space-y-2 rounded-lg border border-border/60 bg-muted/10 p-2.5">
       <div className="flex items-center gap-2">
-        <span className="text-xs font-semibold">{title}</span>
-        {hint ? <span className="text-[10px] text-muted-foreground">{hint}</span> : null}
+        <span className="shrink-0 text-xs font-semibold">{title}</span>
+        {hint ? (
+          <span className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground" title={hint}>
+            {hint}
+          </span>
+        ) : null}
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
-          className="ml-auto text-muted-foreground"
+          className="ml-auto shrink-0 text-muted-foreground"
           onClick={() => onChange([...rules, { logic: "and", conditions: [] }])}
           title={`添加${title}`}
           aria-label={`添加${title}`}
@@ -420,11 +446,11 @@ function sizeExtra(
   return (
     <div className="flex items-center gap-1 text-[11px]">
       <span className="text-muted-foreground">仓位</span>
-      <select
-        className="app-control h-6 px-1 text-[11px]"
+      <Select
+        size="xs"
+        width="auto"
         value={size?.type ?? "default"}
-        onChange={(e) => {
-          const t = e.target.value
+        onChange={(t) => {
           onChange(
             rules.map((r, j) =>
               j === index
@@ -439,11 +465,12 @@ function sizeExtra(
             )
           )
         }}
-      >
-        <option value="default">默认</option>
-        <option value="pct">权益比例</option>
-        <option value="amount">固定金额</option>
-      </select>
+        options={[
+          { value: "default", label: "默认" },
+          { value: "pct", label: "权益比例" },
+          { value: "amount", label: "固定金额" },
+        ]}
+      />
       {size ? (
         <>
           <Input
@@ -467,6 +494,76 @@ function sizeExtra(
       ) : null}
     </div>
   )
+}
+
+const ACTION_LABEL: Record<string, string> = {
+  open: "建仓",
+  add: "加仓",
+  reduce: "减仓",
+  clear: "清仓",
+}
+
+const AT_LABEL: Record<string, string> = {
+  open: "开盘",
+  close: "收盘",
+}
+
+const OPS_SHORT: Record<string, string> = {
+  eq: "=",
+  neq: "≠",
+  gt: ">",
+  gte: "≥",
+  lt: "<",
+  lte: "≤",
+  between: "介于",
+  in: "属于",
+}
+
+function fmtCondValue(meta: FieldMeta, value: unknown): string {
+  if (meta.kind === "bool") return value ? "是" : "否"
+  if (meta.kind === "board") {
+    const hit = BOARDS.find(([v]) => v === value)
+    return hit ? hit[1] : String(value)
+  }
+  return String(value)
+}
+
+// describeTrigger renders a rule's conditions in the same words the editor
+// uses, so the order list reads like a sentence instead of a rule id.
+function describeTrigger(trigger: TradeRule | undefined): string {
+  const conditions = trigger?.conditions ?? []
+  if (conditions.length === 0) return "无额外条件"
+  const parts = conditions.map((c) => {
+    const meta = metaOf(c.field)
+    const op = OPS_SHORT[c.op] ?? OPS[c.op] ?? c.op
+    if (c.op === "between" && Array.isArray(c.value)) {
+      return `${meta.label} ${op} ${c.value[0]}~${c.value[1]}`
+    }
+    if (c.op === "in" && Array.isArray(c.value)) {
+      return `${meta.label} ${op} ${c.value.map((v) => fmtCondValue(meta, v)).join("/")}`
+    }
+    return `${meta.label} ${op} ${fmtCondValue(meta, c.value)}`
+  })
+  return parts.join(trigger?.logic === "or" ? " 或 " : " 且 ")
+}
+
+function describeOrderReason(reason: string, rules: TradeActionRule[]): string {
+  const legacy: Record<string, string> = {
+    entry_limit: "打板建仓",
+    add_limit: "涨停加仓",
+    exit_open: "开盘卖出",
+    exit_close: "收盘卖出",
+    range_end: "回测结束平仓",
+    max_holding: "超过最长持有天数",
+  }
+  if (legacy[reason]) return legacy[reason]
+  const m = /^rule:(.+?)(?:@(daily|minute))?$/.exec(reason)
+  if (!m) return reason
+  const rule = rules.find((r) => r.id === m[1])
+  if (!rule) return reason
+  const mode = m[2] === "minute" ? "（分钟）" : m[2] === "daily" ? "（日线）" : ""
+  const at = rule.at ? ` · ${AT_LABEL[rule.at] ?? rule.at}` : ""
+  return `${ACTION_LABEL[rule.action] ?? rule.action}${at}：${describeTrigger(rule.trigger)}${mode}`
 }
 
 const STATUS_LABEL: Record<BacktestRun["status"], string> = {
@@ -509,6 +606,7 @@ function defaultDateRange() {
 function buildConfig(
   form: {
     fillMode: string
+    execLevel: "daily" | "minute" | "auto"
     initialCapital: number
     equityPct: number
     maxPositionPct: number
@@ -535,6 +633,7 @@ function buildConfig(
   return {
     version: 2,
     fill: { mode: form.fillMode },
+    execution: { level: form.execLevel },
     rules: [
       ...rules.entry.map((r, i) => ({
         id: `entry_${i + 1}`,
@@ -654,6 +753,7 @@ export default function BacktestPage() {
   const [loadingRun, setLoadingRun] = useState(false)
   const [running, setRunning] = useState(false)
   const [loadError, setLoadError] = useState("")
+  const [stock, setStock] = useState<{ code: string; date: string } | null>(null)
 
   const [initialCapital, setInitialCapital] = useState(1_000_000)
   const [equityPct, setEquityPct] = useState(33)
@@ -661,6 +761,7 @@ export default function BacktestPage() {
   const [maxPositions, setMaxPositions] = useState(3)
   const [maxHoldingDays, setMaxHoldingDays] = useState(5)
   const [fillMode, setFillMode] = useState("touch")
+  const [execLevel, setExecLevel] = useState<"daily" | "minute" | "auto">("auto")
   const [maxPositionPct, setMaxPositionPct] = useState(100)
   const [maxTotalPct, setMaxTotalPct] = useState(100)
   const [allowAddOnEntryDay, setAllowAddOnEntryDay] = useState(false)
@@ -678,11 +779,32 @@ export default function BacktestPage() {
     { rule: cloneRule(DEFAULT_EXIT_CLOSE), at: "close" },
   ])
 
+  const runRules = useMemo<TradeActionRule[]>(() => run?.config?.rules ?? [], [run])
+
+  // B/S/T marks for the stock opened from the order list: buy-only → B,
+  // sell-only → S, both on the same day → T.
+  const stockMarkers = useMemo(() => {
+    if (!stock) return []
+    const byDate = new Map<string, { buy: boolean; sell: boolean }>()
+    for (const o of orders) {
+      if (o.code !== stock.code) continue
+      const hit = byDate.get(o.date) ?? { buy: false, sell: false }
+      if (o.side === "buy" || o.side === "add") hit.buy = true
+      if (o.side === "sell" || o.side === "reduce" || o.side === "clear") hit.sell = true
+      byDate.set(o.date, hit)
+    }
+    return Array.from(byDate.entries()).map(([date, v]) => ({
+      date,
+      label: v.buy && v.sell ? ("T" as const) : v.buy ? ("B" as const) : ("S" as const),
+    }))
+  }, [stock, orders])
+
   const formConfig = useMemo(
     () =>
       buildConfig(
         {
           fillMode,
+          execLevel,
           initialCapital,
           equityPct,
           maxPositionPct,
@@ -707,6 +829,7 @@ export default function BacktestPage() {
       maxPositions,
       maxHoldingDays,
       fillMode,
+      execLevel,
       maxPositionPct,
       maxTotalPct,
       allowAddOnEntryDay,
@@ -938,7 +1061,7 @@ export default function BacktestPage() {
       />
 
       <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)] xl:overflow-hidden max-xl:block max-xl:space-y-4">
-        <div className="min-h-0 space-y-4 xl:overflow-y-auto xl:pr-1">
+        <div className="min-h-0 min-w-0 space-y-4 xl:overflow-x-hidden xl:overflow-y-auto xl:pr-1">
           <div className="rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
             <div className="mb-3 flex items-center gap-2">
               <span className="grid size-7 place-items-center rounded-lg bg-muted text-muted-foreground">
@@ -953,36 +1076,32 @@ export default function BacktestPage() {
             <div className="grid gap-3">
               <div className="grid gap-1.5">
                 <Label htmlFor="backtest-strategy">候选策略</Label>
-                <select
+                <Select
                   id="backtest-strategy"
-                  className="app-control w-full"
-                  value={strategyID ?? ""}
-                  onChange={(e) => setStrategyID(Number(e.target.value))}
-                >
-                  {strategies.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                      {s.is_active ? "" : "（停用）"}
-                    </option>
-                  ))}
-                </select>
+                  value={strategyID == null ? "" : String(strategyID)}
+                  onChange={(v) => setStrategyID(Number(v))}
+                  placeholder="选择策略"
+                  options={strategies.map((s) => ({
+                    value: String(s.id),
+                    label: `${s.name}${s.is_active ? "" : "（停用）"}`,
+                  }))}
+                />
               </div>
 
               <div className="grid gap-1.5">
                 <Label htmlFor="backtest-revision">策略版本</Label>
-                <select
+                <Select
                   id="backtest-revision"
-                  className="app-control w-full"
-                  value={revisionID}
-                  onChange={(e) => setRevisionID(Number(e.target.value))}
-                >
-                  <option value={0}>当前最新 IR</option>
-                  {revisions.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      #{r.id} · {r.changed_at.slice(0, 10)}
-                    </option>
-                  ))}
-                </select>
+                  value={String(revisionID)}
+                  onChange={(v) => setRevisionID(Number(v))}
+                  options={[
+                    { value: "0", label: "当前最新 IR" },
+                    ...revisions.map((r) => ({
+                      value: String(r.id),
+                      label: `#${r.id} · ${r.changed_at.slice(0, 10)}`,
+                    })),
+                  ]}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -1070,21 +1189,23 @@ export default function BacktestPage() {
                   extra={(i) => (
                     <div className="flex items-center gap-1 text-[11px]">
                       <span className="text-muted-foreground">判断时点</span>
-                      <select
-                        className="app-control h-6 px-1 text-[11px]"
+                      <Select
+                        size="xs"
+                        width="auto"
                         value={clearRules[i]?.at ?? "intraday"}
-                        onChange={(e) =>
+                        onChange={(v) =>
                           setClearRules(
                             clearRules.map((r, j) =>
-                              j === i ? { ...r, at: e.target.value as ClearDraft["at"] } : r
+                              j === i ? { ...r, at: v as ClearDraft["at"] } : r
                             )
                           )
                         }
-                      >
-                        <option value="intraday">盘中（按条件反解价格）</option>
-                        <option value="open">开盘</option>
-                        <option value="close">收盘</option>
-                      </select>
+                        options={[
+                          { value: "intraday", label: "盘中（按条件反解价格）" },
+                          { value: "open", label: "开盘" },
+                          { value: "close", label: "收盘" },
+                        ]}
+                      />
                     </div>
                   )}
                 />
@@ -1170,15 +1291,29 @@ export default function BacktestPage() {
                     />
                   </div>
                   <div className="col-span-2 grid gap-1.5">
+                    <Label htmlFor="bt-exec" className="text-xs">撮合级别</Label>
+                    <Select
+                      id="bt-exec"
+                      value={execLevel}
+                      onChange={(v) => setExecLevel(v as "daily" | "minute" | "auto")}
+                      options={[
+                        { value: "auto", label: "自动（有分钟数据用分钟，否则日线）" },
+                        { value: "minute", label: "分钟（缺数据回退日线并标注）" },
+                        { value: "daily", label: "日线" },
+                      ]}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      分钟级按当日逐分钟路径判断触发顺序与封板；缺少分钟数据时回退日线，结果会标注降级。
+                    </p>
+                  </div>
+                  <div className="col-span-2 grid gap-1.5">
                     <Label htmlFor="bt-fill" className="text-xs">成交假设（打板）</Label>
-                    <select
+                    <Select
                       id="bt-fill"
                       value={fillMode}
-                      onChange={(e) => setFillMode(e.target.value)}
-                      className="app-control h-8"
-                    >
-                      <option value="touch">触及涨停价即成交</option>
-                    </select>
+                      onChange={setFillMode}
+                      options={[{ value: "touch", label: "触及涨停价即成交" }]}
+                    />
                     <p className="text-[11px] text-muted-foreground">
                       当前仅支持「触及即成交」；开板回封、排队成交等模式后续开放，参数已随回测配置保存。
                     </p>
@@ -1450,6 +1585,49 @@ export default function BacktestPage() {
                   />
                 </div>
 
+                {run ? (
+                  <details className="mt-3 rounded-lg border border-border/60 bg-muted/10 px-3 py-2">
+                    <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                      本次配置（可回溯）
+                    </summary>
+                    <div className="mt-2 grid gap-1 text-[11px] text-muted-foreground">
+                      <div>
+                        撮合{" "}
+                        {({ daily: "日线", minute: "分钟", auto: "自动" } as Record<string, string>)[
+                          run.config?.execution?.level ?? "daily"
+                        ] ?? run.config?.execution?.level}{" "}
+                        · 成交假设{" "}
+                        {run.config?.fill?.mode ?? "touch"} · 初始资金{" "}
+                        {run.config?.size?.initial_capital != null
+                          ? `¥${fmtMoney(run.config.size.initial_capital)}`
+                          : "—"}
+                        {run.config?.size?.max_position_pct != null
+                          ? ` · 单票上限 ${Math.round(run.config.size.max_position_pct * 100)}%`
+                          : ""}
+                        {run.config?.size?.max_total_pct != null
+                          ? ` · 总仓上限 ${Math.round(run.config.size.max_total_pct * 100)}%`
+                          : ""}
+                      </div>
+                      {runRules.length > 0 ? (
+                        <ul className="mt-1 space-y-0.5">
+                          {runRules.map((r) => (
+                            <li key={r.id}>
+                              <span className="text-foreground">{ACTION_LABEL[r.action] ?? r.action}</span>
+                              {r.at ? ` · ${AT_LABEL[r.at] ?? r.at}` : ""}
+                              {r.action === "reduce" && r.fraction
+                                ? ` · 减 ${Math.round(r.fraction * 100)}%`
+                                : ""}
+                              ：{describeTrigger(r.trigger)}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <div>旧版配置（无规则列表）</div>
+                      )}
+                    </div>
+                  </details>
+                ) : null}
+
                 {summary ? (
                   <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
                     <span>买入 {summary.buy_count}</span>
@@ -1535,7 +1713,12 @@ export default function BacktestPage() {
                       </thead>
                       <tbody>
                         {orders.map((o) => (
-                          <tr key={o.id} className="border-b border-border/40 last:border-0">
+                          <tr
+                            key={o.id}
+                            className="cursor-pointer border-b border-border/40 transition-colors last:border-0 hover:bg-muted/40"
+                            onClick={() => setStock({ code: o.code, date: o.date })}
+                            title="点击查看该日 K 线"
+                          >
                             <td className="px-2.5 py-2 tabular-nums text-muted-foreground">{o.date}</td>
                             <td className="px-2.5 py-2">
                               <span className="font-medium tabular-nums">{o.code}</span>
@@ -1557,10 +1740,21 @@ export default function BacktestPage() {
                             </td>
                             <td className="px-2.5 py-2 text-right tabular-nums">{o.price.toFixed(2)}</td>
                             <td className="px-2.5 py-2 text-right tabular-nums">{o.shares}</td>
-                            <td className={cn("px-2.5 py-2 text-right tabular-nums", o.side === "sell" ? toneClass(o.pnl) : "text-muted-foreground")}>
-                              {o.side === "sell" ? `${o.pnl >= 0 ? "+" : ""}${fmtMoney(o.pnl)}` : "—"}
+                            <td
+                              className={cn(
+                                "px-2.5 py-2 text-right tabular-nums",
+                                o.side === "sell" || o.side === "reduce" || o.side === "clear"
+                                  ? toneClass(o.pnl)
+                                  : "text-muted-foreground"
+                              )}
+                            >
+                              {o.side === "sell" || o.side === "reduce" || o.side === "clear"
+                                ? `${o.pnl >= 0 ? "+" : ""}${fmtMoney(o.pnl)}`
+                                : "—"}
                             </td>
-                            <td className="px-2.5 py-2 text-[11px] text-muted-foreground">{o.reason}</td>
+                            <td className="px-2.5 py-2 text-[11px] text-muted-foreground">
+                              {describeOrderReason(o.reason, runRules)}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -1582,6 +1776,13 @@ export default function BacktestPage() {
           )}
         </div>
       </div>
+
+      <StockDetailDialog
+        code={stock?.code ?? null}
+        date={stock?.date}
+        markers={stockMarkers}
+        onClose={() => setStock(null)}
+      />
     </div>
   )
 }

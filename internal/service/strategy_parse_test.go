@@ -119,8 +119,9 @@ func TestParseWindowRange(t *testing.T) {
 	if err != nil || len(warnings) > 0 {
 		t.Fatalf("err=%v warnings=%v", err, warnings)
 	}
+	// 同花顺口径：文本里的「最高价超过最低价」折算为区间振幅。
 	want := wantSet(model.StrategyCondition{
-		Field: model.FieldWindowRangePct, Op: "gt", Window: 10, Value: 15.0,
+		Field: model.FieldWindowAmplitudePct, Op: "gt", Window: 10, Value: 15.0,
 	})
 	if !reflect.DeepEqual(conditionSet(ir), want) {
 		t.Fatalf("got %v", conditionSet(ir))
@@ -172,5 +173,30 @@ func TestParseAllUnknownSavesEmptyIR(t *testing.T) {
 	}
 	if len(warnings) != 1 {
 		t.Fatalf("expected warning, got %v", warnings)
+	}
+}
+
+func TestParseWindowRangeVsAmplitude(t *testing.T) {
+	// 同花顺口径的「区间振幅」：分母是区间前收。
+	ir, _, warnings, err := ParseStrategyText("近10个交易日区间振幅(%) > 15", nil)
+	if err != nil || len(warnings) > 0 {
+		t.Fatalf("amplitude parse: %v %v", err, warnings)
+	}
+	if len(ir.Conditions) != 1 {
+		t.Fatalf("amplitude conditions = %d", len(ir.Conditions))
+	}
+	c := ir.Conditions[0]
+	if c.Field != model.FieldWindowAmplitudePct || c.Window != 10 || c.Value != 15.0 {
+		t.Fatalf("amplitude condition = %+v", c)
+	}
+
+	// 「最高价超过最低价」也按同花顺口径解析为区间振幅。
+	ir2, _, warnings2, err := ParseStrategyText("最近10个交易日内区间最高价超过区间最低价15%", nil)
+	if err != nil || len(warnings2) > 0 {
+		t.Fatalf("range parse: %v %v", err, warnings2)
+	}
+	c2 := ir2.Conditions[0]
+	if c2.Field != model.FieldWindowAmplitudePct || c2.Window != 10 || c2.Value != 15.0 {
+		t.Fatalf("range condition = %+v", c2)
 	}
 }

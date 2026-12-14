@@ -902,7 +902,39 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 	overview.Flat += len(suspended)
 	// The "平" bucket (last in the up distribution) mirrors the flat count.
 	overview.UpBuckets[len(overview.UpBuckets)-1].Count = overview.Flat
+	overview.Coverage = s.marketCoverage(ctx, date, len(bars), len(limits), len(suspended), poolVersion.SchemaVersion)
 	return overview, nil
+}
+
+// marketCoverage reports whether the day's inputs are complete. A day whose
+// daily bars were only partially collected (or whose limit pool is still
+// missing) produces misleading breadth numbers, so the UI shows this instead
+// of silently presenting a subset as the whole market.
+func (s *DatasourceService) marketCoverage(
+	ctx context.Context,
+	date string,
+	bars, poolRows, suspended, poolVersion int,
+) model.MarketCoverage {
+	cov := model.MarketCoverage{
+		Bars: bars, LimitPoolRows: poolRows, SuspensionRows: suspended,
+		LimitPoolReady: poolVersion >= 3,
+	}
+	if n, err := s.runs.ActiveSecuritiesCount(ctx); err == nil {
+		cov.Expected = n
+	}
+	if cov.Expected > 0 {
+		cov.BarsRatio = float64(bars) / float64(cov.Expected)
+	}
+	if ts, err := s.runs.DailyBarsFetchedAt(ctx, date); err == nil {
+		cov.BarsFetchedAt = ts
+	}
+	if ts, err := s.runs.LimitPoolFetchedAt(ctx, date); err == nil {
+		cov.PoolFetchedAt = ts
+	}
+	cov.Complete = cov.Expected > 0 &&
+		float64(bars) >= float64(cov.Expected)*0.9 &&
+		cov.LimitPoolReady && poolRows > 0
+	return cov
 }
 
 // upBucketLabels / downBucketLabels are the distribution bucket labels in

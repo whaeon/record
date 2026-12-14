@@ -16,6 +16,7 @@ import {
   type ScreeningJob,
 } from "@/api/screening"
 import { DatePicker } from "@/components/date-picker"
+import { Select } from "@/components/ui/select"
 import { EmptyState } from "@/components/empty-state"
 import { ListSkeleton } from "@/components/skeletons"
 import { PageHeader } from "@/components/page-header"
@@ -392,19 +393,18 @@ export default function TrackingPage() {
           <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={strategyID ?? ""}
-              onChange={(e) => setStrategyID(Number(e.target.value))}
-              className="app-control max-w-48"
+            <Select
+              size="sm"
+              width="auto"
+              className="max-w-48"
+              value={strategyID == null ? "" : String(strategyID)}
+              onChange={(v) => setStrategyID(Number(v))}
               aria-label="选择策略"
-            >
-              {strategies.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                  {s.is_active ? "" : "（停用）"}
-                </option>
-              ))}
-            </select>
+              options={strategies.map((s) => ({
+                value: String(s.id),
+                label: `${s.name}${s.is_active ? "" : "（停用）"}`,
+              }))}
+            />
             <Button type="button" variant="outline" size="sm" onClick={openHistory}>
               <History />
               历史

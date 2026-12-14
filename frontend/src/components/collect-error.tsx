@@ -60,6 +60,12 @@ const KINDS = {
     hint: "等当前轮结束再操作，不要重复触发。",
     tone: "amber",
   },
+  not_ready: {
+    key: "not_ready",
+    label: "该日尚未收盘",
+    hint: "日线/涨跌停池只能在收盘后采集；系统会自动跳过未收盘的交易日。",
+    tone: "amber",
+  },
   out_of_range: {
     key: "out_of_range",
     label: "上游无该日数据",

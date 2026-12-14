@@ -98,6 +98,7 @@ const ERROR_LABELS: Record<string, string> = {
   upstream_timeout: "上游超时",
   upstream_error: "上游错误",
   all_sources_failed: "全部数据源失败",
+  not_ready: "该日尚未收盘",
   circuit_open: "数据源熔断",
   out_of_range: "上游无该日数据",
   invalid_params: "参数错误",

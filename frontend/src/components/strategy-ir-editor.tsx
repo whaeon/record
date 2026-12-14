@@ -8,6 +8,7 @@ import {
 } from "@/api/strategies"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Select } from "@/components/ui/select"
 import { toastApiError } from "@/lib/notify"
 
 type FieldKind = "number" | "bool" | "board"
@@ -23,7 +24,8 @@ const FIELDS: FieldOption[] = [
   { field: "free_float_mktcap", label: "自由流通市值(亿)", kind: "number" },
   { field: "consecutive_count", label: "连板数", kind: "number" },
   { field: "list_days", label: "上市天数", kind: "number" },
-  { field: "window_range_pct", label: "区间振幅(%)", kind: "number" },
+  { field: "window_range_pct", label: "区间高低差(%)", kind: "number" },
+  { field: "window_amplitude_pct", label: "区间振幅(%)", kind: "number" },
   { field: "prev_limit_up", label: "昨日涨停", kind: "bool" },
   { field: "is_st", label: "ST", kind: "bool" },
   { field: "open_limit", label: "开盘涨停", kind: "bool" },
@@ -116,14 +118,16 @@ export function StrategyIREditor({
     const kind = kindOf(c.field)
     if (kind === "bool") {
       return (
-        <select
+        <Select
+          size="sm"
+          width="auto"
           value={String(c.value)}
-          onChange={(e) => update(index, { value: e.target.value === "true" })}
-          className="h-8 rounded-lg border border-border bg-background px-2 text-sm"
-        >
-          <option value="true">是（满足）</option>
-          <option value="false">否（不满足）</option>
-        </select>
+          onChange={(v) => update(index, { value: v === "true" })}
+          options={[
+            { value: "true", label: "是（满足）" },
+            { value: "false", label: "否（不满足）" },
+          ]}
+        />
       )
     }
     if (kind === "board") {
@@ -152,7 +156,7 @@ export function StrategyIREditor({
         </div>
       )
     }
-    if (c.field === "window_range_pct") {
+    if (c.field === "window_range_pct" || c.field === "window_amplitude_pct") {
       return (
         <div className="flex items-center gap-2">
           <span className="text-xs text-muted-foreground">近</span>
@@ -170,6 +174,9 @@ export function StrategyIREditor({
             className="h-8 w-24"
           />
           <span className="text-xs text-muted-foreground">%</span>
+          <span className="text-[10px] text-muted-foreground">
+            {c.field === "window_amplitude_pct" ? "（最高-最低）/区间前收" : "（最高-最低）/最低"}
+          </span>
         </div>
       )
     }
@@ -237,28 +244,20 @@ export function StrategyIREditor({
           const kind = kindOf(c.field)
           return (
             <div key={i} className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/20 px-2 py-1.5">
-              <select
+              <Select
+                size="sm"
+                width="auto"
                 value={c.field}
-                onChange={(e) => changeField(i, e.target.value)}
-                className="h-8 rounded-lg border border-border bg-background px-2 text-sm"
-              >
-                {FIELDS.map((f) => (
-                  <option key={f.field} value={f.field}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-              <select
+                onChange={(v) => changeField(i, v)}
+                options={FIELDS.map((f) => ({ value: f.field, label: f.label }))}
+              />
+              <Select
+                size="sm"
+                width="auto"
                 value={c.op}
-                onChange={(e) => changeOp(i, e.target.value)}
-                className="h-8 rounded-lg border border-border bg-background px-2 text-sm"
-              >
-                {OPS[kind].map((o) => (
-                  <option key={o.op} value={o.op}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => changeOp(i, v)}
+                options={OPS[kind].map((o) => ({ value: o.op, label: o.label }))}
+              />
               {renderValue(c, i)}
               <div className="flex-1" />
               <Button

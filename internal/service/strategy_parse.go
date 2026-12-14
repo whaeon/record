@@ -82,12 +82,24 @@ type parseRule struct {
 
 var parseRules = []parseRule{
 	{
+		// 近10个交易日区间振幅(%) > 15 / 区间振幅大于15%
+		// 同花顺口径：(区间最高-区间最低)/区间前收*100。
+		re: regexp.MustCompile(`(?:最近|近)?\s*(\d+)\s*个?(?:交易)?日.{0,8}?区间振幅.{0,8}?(?:>=|≥|>|大于|超过|高于)\s*(\d+(?:\.\d+)?)`),
+		build: func(m []string) []model.StrategyCondition {
+			n, _ := strconv.Atoi(m[1])
+			return []model.StrategyCondition{{
+				Field: model.FieldWindowAmplitudePct, Op: "gt", Value: atof(m[2]), Window: n,
+			}}
+		},
+	},
+	{
 		// 最近10个交易日/日 区间最高价超过区间最低价15%
+		// 同花顺口径：折算为区间振幅（分母为区间前收），保证与同花顺选股一致。
 		re: regexp.MustCompile(`(?:最近|近)?\s*(\d+)\s*个?(?:交易)?日.*?(?:区间)?(?:最高|高点).*?(?:区间)?(?:最低|低点).*?(\d+(?:\.\d+)?)\s*%`),
 		build: func(m []string) []model.StrategyCondition {
 			n, _ := strconv.Atoi(m[1])
 			return []model.StrategyCondition{{
-				Field: model.FieldWindowRangePct, Op: "gt", Value: atof(m[2]), Window: n,
+				Field: model.FieldWindowAmplitudePct, Op: "gt", Value: atof(m[2]), Window: n,
 			}}
 		},
 	},

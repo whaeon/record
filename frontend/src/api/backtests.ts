@@ -54,6 +54,9 @@ export type BacktestConfig = {
   fill?: {
     mode: string
   }
+  execution?: {
+    level: "daily" | "minute" | "auto"
+  }
   size: BacktestSize
   fees: BacktestFees
   data: {
@@ -114,7 +117,7 @@ export type BacktestOrder = {
   date: string
   code: string
   name: string
-  side: "buy" | "add" | "sell" | "skip"
+  side: "buy" | "add" | "sell" | "reduce" | "clear" | "skip"
   tranche: number
   price: number
   shares: number

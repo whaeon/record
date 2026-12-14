@@ -240,7 +240,7 @@ func isAutoJob(job *model.BackfillJob) bool {
 }
 
 func (s *SchedulerService) planAutoBackfill(ctx context.Context, now time.Time, jobs []model.BackfillJob) (*autoPlan, error) {
-	to := lastTradingDayOnOrBefore(now.Format("2006-01-02"))
+	to := lastClosedTradingDay(now)
 	from := now.AddDate(0, 0, -s.autoLookbackDays).Format("2006-01-02")
 	if from > to {
 		return nil, nil
@@ -430,6 +430,19 @@ func lastTradingDayOnOrBefore(iso string) string {
 		d = d.AddDate(0, 0, -1)
 	}
 	return iso
+}
+
+// lastClosedTradingDay is the most recent trading day whose session has closed.
+// Before 15:05 Asia/Shanghai the previous session is used, so a planner running
+// overnight never targets a day that has not traded yet (the upstream would
+// return the previous day's payload and it would be stored under the new date).
+func lastClosedTradingDay(now time.Time) string {
+	local := now.In(marketLocation)
+	day := local.Format("2006-01-02")
+	if local.Hour() < 15 || (local.Hour() == 15 && local.Minute() < 5) {
+		day = local.AddDate(0, 0, -1).Format("2006-01-02")
+	}
+	return lastTradingDayOnOrBefore(day)
 }
 
 func missingTradingDays(from, to string, covered map[string]bool) []string {

@@ -13,7 +13,8 @@ const FIELD_LABELS: Record<string, string> = {
   prev_limit_up: "昨日涨停",
   is_st: "ST",
   open_limit: "开盘涨停",
-  window_range_pct: "区间振幅(%)",
+  window_range_pct: "区间高低差(%)",
+  window_amplitude_pct: "区间振幅(%)",
   board: "板块",
 }
 
@@ -41,7 +42,10 @@ function fmtNumber(v: unknown): string {
 export function explainCondition(c: StrategyCondition): string {
   let field = FIELD_LABELS[c.field] ?? c.field
   if (c.field === "window_range_pct" && c.window) {
-    field = `近${c.window}个交易日区间振幅(%)`
+    field = `近${c.window}日区间高低差(%)`
+  }
+  if (c.field === "window_amplitude_pct" && c.window) {
+    field = `近${c.window}日区间振幅(%)`
   }
   if (c.op === "between") {
     const pair = Array.isArray(c.value) ? (c.value as unknown[]) : []

@@ -64,6 +64,28 @@ RAW_PAYLOAD_LIMIT = 4000
 # backfill can walk over uncovered days without being marked failed.
 NO_DATA_DATASETS = frozenset({"limit_pool", "suspension"})
 
+# Daily datasets must only be fetched after the session closes; a pre-close
+# request makes the upstream return the previous trading day's payload, which
+# would be stored under the requested date.
+CLOSE_CHECK_DATASETS = frozenset({"daily_bars", "limit_pool", "limit_reason"})
+MARKET_CLOSE_HOUR = 15
+MARKET_CLOSE_MINUTE = 5
+
+
+def _session_closed(day: str) -> bool:
+    """True when the given trading day's session has already closed."""
+    try:
+        target = datetime.strptime(day[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return True
+    now = datetime.now(timezone(timedelta(hours=8)))
+    today = now.date()
+    if target > today:
+        return False
+    if target < today:
+        return True
+    return (now.hour, now.minute) >= (MARKET_CLOSE_HOUR, MARKET_CLOSE_MINUTE)
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -908,6 +930,14 @@ def _run_fetch(
     raises ``invalid_data`` (mapped to 502).
     """
     spec = WRITE_SPECS[dataset]
+    if dataset in CLOSE_CHECK_DATASETS:
+        day = params.get("date")
+        if day and not _session_closed(str(day)):
+            raise ProviderError(
+                "not_ready",
+                f"market session for {day} has not closed yet; retry after 15:05 Asia/Shanghai",
+                dataset=dataset,
+            )
     day_date = _dataset_day_date(dataset, params)
     if not force:
         skipped = _skip_if_complete(settings, dataset, params)

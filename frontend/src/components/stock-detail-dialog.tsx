@@ -8,10 +8,12 @@ export function StockDetailDialog({
   code,
   date,
   onClose,
+  markers,
 }: {
   code: string | null
   date?: string
   onClose: () => void
+  markers?: import("@/components/stock-kline").KlineMarker[]
 }) {
   return (
     <Dialog open={code != null} onOpenChange={(open) => (!open ? onClose() : null)}>
@@ -23,7 +25,7 @@ export function StockDetailDialog({
           </DialogTitle>
         </DialogHeader>
         <div className="max-h-[76vh] overflow-y-auto pr-1">
-          {code ? <StockDetailCard code={code} date={date} bare /> : null}
+          {code ? <StockDetailCard code={code} date={date} bare markers={markers} /> : null}
         </div>
       </DialogContent>
     </Dialog>

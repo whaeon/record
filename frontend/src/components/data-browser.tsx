@@ -5,6 +5,7 @@ import { DatePicker } from "@/components/date-picker"
 import { ListSkeleton } from "@/components/skeletons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Select } from "@/components/ui/select"
 import {
   Table,
   TableBody,
@@ -128,16 +129,16 @@ export function DataBrowser({ dataset, summary, initialDate }: DataBrowserProps)
         {hasStatus ? (
           <div className="space-y-1.5">
             <div className="text-xs font-medium text-muted-foreground">状态</div>
-            <select
+            <Select
               value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              className="h-8 rounded-lg border border-border bg-background px-2 text-sm max-md:h-11"
-            >
-              <option value="">全部</option>
-              <option value="limit_up">涨停</option>
-              <option value="failed">炸板</option>
-              <option value="limit_down">跌停</option>
-            </select>
+              onChange={setStatus}
+              options={[
+                { value: "", label: "全部" },
+                { value: "limit_up", label: "涨停" },
+                { value: "failed", label: "炸板" },
+                { value: "limit_down", label: "跌停" },
+              ]}
+            />
           </div>
         ) : null}
         {hasCode ? (

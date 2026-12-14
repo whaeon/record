@@ -42,6 +42,17 @@ export type MarketOverview = {
   suspended_stocks: SuspendedStock[]
   limit_up_stocks: LimitStock[]
   limit_down_stocks: LimitStock[]
+  coverage: {
+    bars: number
+    expected: number
+    bars_ratio: number
+    limit_pool_rows: number
+    limit_pool_ready: boolean
+    suspension_rows: number
+    bars_fetched_at: string
+    pool_fetched_at: string
+    complete: boolean
+  }
 }
 
 export async function getMarketOverview(date?: string): Promise<MarketOverview> {

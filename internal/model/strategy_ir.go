@@ -27,12 +27,15 @@ const (
 	FieldOpenLimit    = "open_limit"        // 开盘价是否等于涨停价
 	// Windowed: (max high - min low)/min low *100 over `window` trading days.
 	FieldWindowRangePct = "window_range_pct"
+	// Windowed: (max high - min low)/close before the window *100 (同花顺 区间振幅).
+	FieldWindowAmplitudePct = "window_amplitude_pct"
 )
 
 var numericFields = map[string]bool{
 	FieldPctChg: true, FieldAmplitude: true, FieldOpenPct: true,
 	FieldHighRatio: true, FieldClose: true, FieldFreeFloatCap: true,
 	FieldConsecutive: true, FieldListDays: true, FieldWindowRangePct: true,
+	FieldWindowAmplitudePct: true,
 }
 
 var boolFields = map[string]bool{
@@ -163,7 +166,7 @@ func ValidateIR(ir StrategyIR) error {
 		}
 		switch kind {
 		case "number":
-			if c.Field == FieldWindowRangePct {
+			if c.Field == FieldWindowRangePct || c.Field == FieldWindowAmplitudePct {
 				if c.Window < 1 || c.Window > 250 {
 					return fmt.Errorf("condition %d: window must be 1-250 trading days", i+1)
 				}
@@ -217,7 +220,10 @@ func ExplainIR(ir StrategyIR) []string {
 func explainCondition(c StrategyCondition) string {
 	name := fieldChinese(c.Field)
 	if c.Field == FieldWindowRangePct && c.Window > 0 {
-		name = fmt.Sprintf("近%d个交易日区间振幅(%%)", c.Window)
+		name = fmt.Sprintf("近%d日区间高低差(%%)", c.Window)
+	}
+	if c.Field == FieldWindowAmplitudePct && c.Window > 0 {
+		name = fmt.Sprintf("近%d日区间振幅(%%)", c.Window)
 	}
 	opText := map[string]string{
 		"gt": ">", "gte": "≥", "lt": "<", "lte": "≤", "eq": "=", "neq": "≠",
@@ -291,6 +297,8 @@ func fieldChinese(field string) string {
 	case FieldOpenLimit:
 		return "开盘涨停"
 	case FieldWindowRangePct:
+		return "区间高低差(%)"
+	case FieldWindowAmplitudePct:
 		return "区间振幅(%)"
 	default:
 		return field

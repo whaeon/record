@@ -4,19 +4,32 @@ import {
   CandlestickSeries,
   ColorType,
   createChart,
+  createSeriesMarkers,
   HistogramSeries,
   LineSeries,
   type IChartApi,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type MouseEventParams,
+  type SeriesMarker,
   type Time,
 } from "lightweight-charts"
 import { getStockBars, type StockBar } from "@/api/stocks"
 import { Button } from "@/components/ui/button"
 import { toastApiError } from "@/lib/notify"
+import {
+  formatAmount,
+  formatPct,
+  formatVolumeLots,
+  pctToneClass,
+} from "@/lib/stock-format"
 import { cn } from "cn"
 
 const UP = "#ef4444"
 const DOWN = "#22c55e"
+const LIMIT_UP = "#f59e0b"
+const LIMIT_DOWN = "#3b82f6"
+const FAILED = "#a855f7"
 
 const RANGES = [
   { key: "1m", label: "1月", months: 1 },
@@ -27,6 +40,11 @@ const RANGES = [
 ] as const
 
 type RangeKey = (typeof RANGES)[number]["key"]
+
+// KlineMarker is a backtest trade marker: buy, sell, or both on one day.
+export type KlineMarker = { date: string; label: "B" | "S" | "T" }
+
+type LimitStatus = "" | "up" | "down" | "failed"
 
 function shiftMonths(iso: string, months: number): string {
   const y = Number(iso.slice(0, 4))
@@ -52,11 +70,64 @@ function sma(bars: StockBar[], period: number): Array<{ time: Time; value: numbe
   return out
 }
 
+// limitRatio mirrors the backend price-limit rules, including the main-board
+// ST change on 2026-07-06.
+function limitRatio(board: string, isSt: boolean, date: string): number {
+  if (board === "bse") return 0.3
+  if (board === "gem" || board === "star") return 0.2
+  if (isSt && date < "2026-07-06") return 0.05
+  return 0.1
+}
+
+function roundPrice(v: number): number {
+  return Math.round((v + 1e-9) * 100) / 100
+}
+
+function limitStatusOf(bar: StockBar, board: string, isSt: boolean): LimitStatus {
+  if (!(bar.pre_close > 0)) return ""
+  const ratio = limitRatio(board, isSt, bar.date)
+  const up = roundPrice(bar.pre_close * (1 + ratio))
+  const down = roundPrice(bar.pre_close * (1 - ratio))
+  const eps = 0.005
+  if (bar.close >= up - eps) return "up"
+  if (bar.close <= down + eps) return "down"
+  if (bar.high >= up - eps && bar.close < up - eps) return "failed"
+  return ""
+}
+
+const STATUS_LABEL: Record<LimitStatus, string> = {
+  up: "涨停",
+  down: "跌停",
+  failed: "炸板",
+  "": "",
+}
+
+const STATUS_COLOR: Record<LimitStatus, string> = {
+  up: LIMIT_UP,
+  down: LIMIT_DOWN,
+  failed: FAILED,
+  "": "",
+}
+
 // StockKline renders a daily candlestick chart with volume and MA5/10/20.
 // `to` anchors the range window (normally the selected trading day) but the
 // data is loaded through the latest available bar, so historical picks can be
-// followed forward.
-export function StockKline({ code, to }: { code: string; to: string }) {
+// followed forward. Limit-up / limit-down / failed-limit days are coloured
+// separately from the ordinary red/green candles, and `markers` adds backtest
+// B/S/T trade marks.
+export function StockKline({
+  code,
+  to,
+  markers,
+  board = "",
+  isSt = false,
+}: {
+  code: string
+  to: string
+  markers?: KlineMarker[]
+  board?: string
+  isSt?: boolean
+}) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null)
@@ -64,10 +135,12 @@ export function StockKline({ code, to }: { code: string; to: string }) {
   const ma5Ref = useRef<ISeriesApi<"Line"> | null>(null)
   const ma10Ref = useRef<ISeriesApi<"Line"> | null>(null)
   const ma20Ref = useRef<ISeriesApi<"Line"> | null>(null)
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   const [range, setRange] = useState<RangeKey>("6m")
   const [bars, setBars] = useState<StockBar[]>([])
   const [loading, setLoading] = useState(true)
   const [loaded, setLoaded] = useState(false)
+  const [hover, setHover] = useState<{ bar: StockBar; status: LimitStatus } | null>(null)
 
   const anchor = to
   const from = useMemo(() => {
@@ -135,6 +208,7 @@ export function StockKline({ code, to }: { code: string; to: string }) {
       ma5Ref.current = null
       ma10Ref.current = null
       ma20Ref.current = null
+      markersRef.current = null
     }
   }, [])
 
@@ -162,13 +236,20 @@ export function StockKline({ code, to }: { code: string; to: string }) {
   useEffect(() => {
     if (!candleRef.current || !volumeRef.current) return
     candleRef.current.setData(
-      bars.map((b) => ({
-        time: b.date as Time,
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-      }))
+      bars.map((b) => {
+        const status = limitStatusOf(b, board, isSt)
+        const color = STATUS_COLOR[status]
+        return {
+          time: b.date as Time,
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+          ...(color
+            ? { color, borderColor: color, wickColor: color }
+            : {}),
+        }
+      })
     )
     volumeRef.current.setData(
       bars.map((b) => ({
@@ -181,7 +262,42 @@ export function StockKline({ code, to }: { code: string; to: string }) {
     ma10Ref.current?.setData(sma(bars, 10))
     ma20Ref.current?.setData(sma(bars, 20))
     chartRef.current?.timeScale().fitContent()
-  }, [bars])
+  }, [bars, board, isSt])
+
+  // Trade markers (B/S/T) on top of the candles.
+  useEffect(() => {
+    if (!candleRef.current) return
+    const list: SeriesMarker<Time>[] = (markers ?? []).map((m) => ({
+      time: m.date as Time,
+      position: m.label === "S" ? "aboveBar" : "belowBar",
+      color: m.label === "B" ? UP : m.label === "S" ? DOWN : "#a855f7",
+      shape: m.label === "S" ? "arrowDown" : "arrowUp",
+      text: m.label,
+      size: 2,
+    }))
+    if (!markersRef.current) {
+      markersRef.current = createSeriesMarkers(candleRef.current, list)
+    } else {
+      markersRef.current.setMarkers(list)
+    }
+  }, [markers, bars])
+
+  // Crosshair readout: the hovered bar's OHLC / pct / volume / limit status.
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart) return
+    const handler = (param: MouseEventParams<Time>) => {
+      if (!param.time) {
+        setHover(null)
+        return
+      }
+      const date = String(param.time)
+      const bar = bars.find((b) => b.date === date)
+      setHover(bar ? { bar, status: limitStatusOf(bar, board, isSt) } : null)
+    }
+    chart.subscribeCrosshairMove(handler)
+    return () => chart.unsubscribeCrosshairMove(handler)
+  }, [bars, board, isSt])
 
   const coverage = bars.length
     ? `数据覆盖 ${bars[0].date} ~ ${bars[bars.length - 1].date}，共 ${bars.length} 根`
@@ -214,6 +330,29 @@ export function StockKline({ code, to }: { code: string; to: string }) {
           </span>
         ) : null}
       </div>
+
+      <div className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/50 bg-muted/20 px-2 py-1 text-[11px] tabular-nums">
+        {hover ? (
+          <>
+            <span className="text-muted-foreground">{hover.bar.date}</span>
+            <span>开 {hover.bar.open.toFixed(2)}</span>
+            <span>高 {hover.bar.high.toFixed(2)}</span>
+            <span>低 {hover.bar.low.toFixed(2)}</span>
+            <span>收 {hover.bar.close.toFixed(2)}</span>
+            <span className={pctToneClass(hover.bar.pct_chg)}>{formatPct(hover.bar.pct_chg)}</span>
+            <span className="text-muted-foreground">量 {formatVolumeLots(hover.bar.volume)}</span>
+            <span className="text-muted-foreground">额 {formatAmount(hover.bar.amount)}</span>
+            {hover.status ? (
+              <span className="font-medium" style={{ color: STATUS_COLOR[hover.status] }}>
+                {STATUS_LABEL[hover.status]}
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <span className="text-muted-foreground">把鼠标移到 K 线上查看当日数据</span>
+        )}
+      </div>
+
       <div className="relative">
         <div ref={containerRef} className="w-full" />
         {loaded && bars.length === 0 && !loading ? (
@@ -222,6 +361,7 @@ export function StockKline({ code, to }: { code: string; to: string }) {
           </div>
         ) : null}
       </div>
+
       <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground")}>
         {coverage ? <span>{coverage}</span> : null}
         {from && bars.length > 0 && bars[0].date > from ? (
@@ -234,7 +374,19 @@ export function StockKline({ code, to }: { code: string; to: string }) {
           <span className="ml-2 size-1.5 rounded-full" style={{ background: "#3b82f6" }} /> MA10
           <span className="ml-2 size-1.5 rounded-full" style={{ background: "#a855f7" }} /> MA20
         </span>
-        <span className="ml-auto">红涨绿跌 · 成交量在下</span>
+        <span className="inline-flex items-center gap-1">
+          <span className="size-1.5 rounded-full" style={{ background: LIMIT_UP }} /> 涨停
+          <span className="ml-2 size-1.5 rounded-full" style={{ background: LIMIT_DOWN }} /> 跌停
+          <span className="ml-2 size-1.5 rounded-full" style={{ background: FAILED }} /> 炸板
+        </span>
+        {markers && markers.length > 0 ? (
+          <span className="inline-flex items-center gap-1">
+            <span className="font-medium text-red-500">B</span> 买入
+            <span className="ml-2 font-medium text-green-500">S</span> 卖出
+            <span className="ml-2 font-medium text-purple-500">T</span> 同日买卖
+          </span>
+        ) : null}
+        <span className="ml-auto">普通K线红涨绿跌 · 成交量在下</span>
       </div>
     </div>
   )

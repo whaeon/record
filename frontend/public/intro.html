@@ -3,16 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>交易复盘 | 自托管策略复盘与 A 股数据平台</title>
+    <title>观澜 | 策略研究与交易系统构建平台</title>
     <meta
       name="description"
-      content="交易复盘是一套自托管的单用户交易复盘系统：策略文字解析、选股追踪、条件漏斗、每日指标、大盘全景、个股 K 线、复盘记录与自动数据补齐，全部数据保存在本地 PostgreSQL。"
+      content="观澜是一套自托管、开源的 A 股策略研究平台：数据采集、策略解析、每日选股与追踪、四组条件回测与复盘记录，把交易规则变成可执行、可验证的系统，数据留在本地 PostgreSQL。"
     />
     <meta
       name="keywords"
-      content="交易复盘,策略复盘,选股策略,涨停池,打板,连板,自托管,交易记录,A股数据,PostgreSQL,Go,React"
+      content="观澜,策略研究,交易系统,回测,选股,涨停池,打板,连板,自托管,开源,A股数据,PostgreSQL,Go,React"
     />
-    <meta name="author" content="交易复盘" />
+    <meta name="author" content="观澜" />
     <meta name="robots" content="index,follow" />
     <meta name="theme-color" content="#0c0f14" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -22,25 +22,25 @@
 
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
-    <meta property="og:site_name" content="交易复盘" />
-    <meta property="og:title" content="交易复盘 | 自托管策略复盘与 A 股数据平台" />
+    <meta property="og:site_name" content="观澜" />
+    <meta property="og:title" content="观澜 | 策略研究与交易系统构建平台" />
     <meta
       property="og:description"
-      content="策略文字解析、选股追踪、条件漏斗、每日指标、大盘全景、个股 K 线、复盘记录与自动数据补齐；自托管，数据留在本地。"
+      content="策略文字解析、选股追踪、条件漏斗、四组条件回测、复盘记录与自动数据补齐；自托管、开源，数据留在本地。"
     />
     <meta property="og:url" content="/intro.html" />
     <meta property="og:image" content="/og-cover.jpg" />
-    <meta property="og:image:width" content="1500" />
-    <meta property="og:image:height" content="788" />
-    <meta property="og:image:alt" content="交易复盘产品介绍：策略解析、选股追踪、每日指标与数据自动补齐" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="观澜产品介绍：策略研究、选股追踪、回测与数据平台" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="交易复盘 | 自托管策略复盘与 A 股数据平台" />
+    <meta name="twitter:title" content="观澜 | 策略研究与交易系统构建平台" />
     <meta
       name="twitter:description"
-      content="自托管交易复盘：策略解析、选股追踪、数据自动补齐、复盘记录与本地数据。"
+      content="观澜：策略研究、选股追踪、四组条件回测、复盘记录与本地数据。"
     />
     <meta name="twitter:image" content="/og-cover.jpg" />
-    <meta name="twitter:image:alt" content="交易复盘产品介绍：策略解析、选股追踪、每日指标与数据自动补齐" />
+    <meta name="twitter:image:alt" content="观澜产品介绍：策略研究、选股追踪、回测与数据平台" />
 
     <style>
       :root {
@@ -317,13 +317,13 @@
       {
         "@context": "https://schema.org",
         "@graph": [
-          { "@type": "WebSite", "name": "交易复盘", "url": "/intro.html", "description": "自托管的单用户交易复盘系统" },
+          { "@type": "WebSite", "name": "观澜", "url": "/intro.html", "description": "策略研究与交易系统构建平台" },
           {
             "@type": "SoftwareApplication",
-            "name": "交易复盘",
+            "name": "观澜",
             "applicationCategory": "FinanceApplication",
             "operatingSystem": "Docker, Linux",
-            "description": "自托管的单用户交易复盘系统：策略解析、选股追踪、条件漏斗、每日指标、大盘全景、个股 K 线、复盘记录与自动数据补齐。",
+            "description": "自托管、开源的策略研究与交易系统构建平台：策略解析、选股追踪、条件漏斗、四组条件回测、复盘记录与自动数据补齐。",
             "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" },
             "featureList": [
               "策略文字解析为条件树",
@@ -362,7 +362,7 @@
   <body>
     <header class="top">
       <div class="wrap">
-        <a class="brand" href="/intro.html" aria-label="交易复盘介绍页">
+        <a class="brand" href="/intro.html" aria-label="观澜介绍页">
           <span class="logo" aria-hidden="true">
             <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
               <g fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
@@ -371,7 +371,7 @@
               </g>
             </svg>
           </span>
-          交易复盘
+          观澜
         </a>
         <nav class="nav" aria-label="页面导航">
           <a href="#pillars">主线</a>
@@ -387,22 +387,22 @@
       <section class="hero">
         <div class="wrap hero-grid">
           <div class="reveal">
-            <span class="kicker"><i aria-hidden="true"></i>SELF-HOSTED · SINGLE USER</span>
-            <h1>交易复盘，<br />构建你的<span class="grad">交易系统</span></h1>
+            <span class="kicker"><i aria-hidden="true"></i>OPEN SOURCE · SELF-HOSTED · STRATEGY RESEARCH</span>
+            <h1>研究策略，<br />构建<span class="grad">交易系统</span></h1>
             <p class="lead">
-              记录每天真实发生的盘面、判断与执行；再把相信的规则变成可执行条件，用长期数据持续校准。复盘与系统构建放在同一个自托管工作台里。
+              观澜是一套自托管、开源的 A 股策略研究平台。把策略文字解析成可执行条件，用同一套引擎做每日选股、命中追踪与四组条件回测，再用复盘持续校准——让研究沉淀成一套能执行、能验证的交易系统。
             </p>
             <div class="hero-actions">
               <a class="btn btn-primary" href="/">进入系统登录</a>
               <a class="btn btn-ghost" href="#features">查看功能</a>
             </div>
             <div class="hero-meta">
-              <span>自托管</span><span>本地 PostgreSQL</span><span>无第三方 SaaS</span><span>单用户</span>
+              <span>开源</span><span>自托管</span><span>本地 PostgreSQL</span><span>单用户</span>
             </div>
             <div class="stats" aria-label="项目数据">
-              <div class="stat"><b>59</b><span>当前覆盖交易日</span></div>
+              <div class="stat"><b>60</b><span>当前覆盖交易日</span></div>
               <div class="stat"><b>5,583</b><span>全市场股票池</span></div>
-              <div class="stat"><b>13</b><span>可执行条件字段</span></div>
+              <div class="stat"><b>14</b><span>可执行条件字段</span></div>
             </div>
           </div>
 
@@ -453,29 +453,30 @@
         <div class="wrap">
           <div class="section-head">
             <span class="kicker">TWO THREADS</span>
-            <h2>只围绕两件事</h2>
-            <p>其他的数据、指标、K 线、采集与调度，都是为这两条主线服务的基础设施。</p>
+            <h2>策略研究，与系统构建</h2>
+            <p>研究负责提出假设并验证，系统负责把验证过的规则执行下去；数据、指标、K 线、采集与调度都是支撑这两件事的基础设施。</p>
           </div>
           <div class="pillars">
-            <article class="pillar">
-              <span class="num">01 / REVIEW</span>
-              <h3>交易复盘</h3>
-              <p>把每天真实发生的盘面、策略判断、执行结果和情绪记录下来。历史指标、命中票与复盘记录固定留存，回看时不随策略修改而漂移。</p>
-              <ul>
-                <li>按日写 Markdown 复盘，编辑与预览同屏</li>
-                <li>手动指标与自动指标分开标记、留痕可追溯</li>
-                <li>从大盘、命中票、K 线回到当天的判断现场</li>
-              </ul>
-            </article>
             <article class="pillar system">
-              <span class="num">02 / SYSTEM</span>
-              <h3>构建交易系统</h3>
-              <p>把相信的规则写成策略，解析为可执行条件；用每天的选股与长期数据验证它，再根据结果逐步迭代，而不是停留在感觉。</p>
+              <span class="num">01 / RESEARCH</span>
+              <h3>策略研究</h3>
+              <p>把交易想法写成可执行条件，放进全市场数据里检验；命中票、条件漏斗与历史快照，让每一次研究都有据可查。</p>
               <ul>
                 <li>策略文字 → 条件树 → 命中票与条件漏斗</li>
                 <li>同一套引擎执行预览、盘后选股与历史快照</li>
-                <li>用完整数据窗口回测打板、加仓与卖出剧本</li>
-                <li>数据覆盖、自动补齐与调度保证验证有据可依</li>
+                <li>四组买卖条件回测：建仓 / 加仓 / 减仓 / 清仓</li>
+                <li>历史快照不随策略修改而漂移</li>
+              </ul>
+            </article>
+            <article class="pillar">
+              <span class="num">02 / SYSTEM</span>
+              <h3>交易系统构建</h3>
+              <p>把验证过的规则固化成一套能执行的交易系统：仓位、T+1、成交假设、撮合级别与费用都可以配置，并且可回溯。</p>
+              <ul>
+                <li>逐笔仓位、单票上限与总仓上限</li>
+                <li>日线或分钟级撮合，涨跌停与 T+1 约束</li>
+                <li>复盘记录与指标留痕，持续校准规则</li>
+                <li>数据覆盖、自动补齐与调度保证长期运行</li>
               </ul>
             </article>
           </div>
@@ -487,7 +488,7 @@
         <div class="wrap">
           <div class="section-head">
             <span class="kicker">CAPABILITIES</span>
-            <h2>为复盘与系统服务的能力</h2>
+            <h2>为策略研究与系统构建服务的能力</h2>
             <p>每项能力都对应一个具体环节：收集数据、形成规则、执行验证、留下记录。</p>
           </div>
           <div class="bento">
@@ -515,7 +516,7 @@
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
               </div>
               <h3>数据健康与自动补齐</h3>
-              <p>按日记录覆盖台账，盘后采集、空闲窗口渐进补齐；失败单元可单独重试。</p>
+              <p>按日记录覆盖台账，盘后采集、空闲窗口渐进补齐；未收盘日期不采集，覆盖不足时页面明确提示。</p>
               <div class="mini"><span class="tag green">success</span><span class="tag">no_data</span><span class="tag red">retry</span></div>
             </article>
             <article class="card">
@@ -531,8 +532,8 @@
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5M4 19h16"/><path d="m7 15 4-4 3 3 6-7"/></svg>
               </div>
               <h3>个股行情</h3>
-              <p>搜索、命中票、涨跌停清单统一打开个股弹窗，带日 K 线与区间切换。</p>
-              <div class="mini"><span class="tag red">涨停</span><span class="tag">K 线</span><span class="tag">连板</span></div>
+              <p>搜索、命中票、涨跌停清单统一打开个股弹窗；日 K 线悬停读数，涨停/跌停/炸板异色，回测成交标注 B/S/T。</p>
+              <div class="mini"><span class="tag red">涨停</span><span class="tag">悬停读数</span><span class="tag">B/S/T</span></div>
             </article>
             <article class="card">
               <div class="icon" aria-hidden="true">
@@ -541,6 +542,14 @@
               <h3>手动 / 自动指标</h3>
               <p>人工录入与自动计算分开标记，修正前的自动值与时间保留可追溯。</p>
               <div class="mini"><span class="tag">manual</span><span class="tag green">auto</span></div>
+            </article>
+            <article class="card wide">
+              <div class="icon" aria-hidden="true">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 3 5-7 4 4"/><path d="M3 21h18"/></svg>
+              </div>
+              <h3>策略回测</h3>
+              <p>四组买卖条件（建仓/加仓/减仓/清仓）按优先级执行，打板、半路、低吸都由条件表达；支持逐笔仓位、T+1、日线或分钟级撮合。成交明细可直接打开 K 线并标注 B/S/T。</p>
+              <div class="mini"><span class="tag red">打板</span><span class="tag">半路 / 低吸</span><span class="tag green">分钟撮合</span><span class="tag">B 买 S 卖 T</span></div>
             </article>
             <article class="card wide">
               <div class="icon" aria-hidden="true">
@@ -558,14 +567,14 @@
         <div class="wrap">
           <div class="section-head">
             <span class="kicker">WORKFLOW</span>
-            <h2>每天，让复盘和系统一起前进</h2>
-            <p>把重复的数据采集和筛选交给系统，把时间留给判断、记录和迭代。</p>
+            <h2>从研究，到可执行的系统</h2>
+            <p>把重复的数据采集和筛选交给系统，把时间留给策略、验证和迭代。</p>
           </div>
           <div class="step-grid">
             <div class="step"><h3>写策略</h3><p>用自然语言描述条件，系统解析并试算，失败片段留痕。</p></div>
             <div class="step"><h3>等数据</h3><p>交易日盘后自动采集，覆盖不足时自动补齐。</p></div>
-            <div class="step"><h3>看结果</h3><p>命中票、条件漏斗、涨停/炸板与历史快照。</p></div>
-            <div class="step"><h3>记复盘</h3><p>把当天的判断、执行和情绪写下来，形成长期样本。</p></div>
+            <div class="step"><h3>做研究</h3><p>命中票、条件漏斗、历史快照，把假设放进全市场验证。</p></div>
+            <div class="step"><h3>建系统</h3><p>四组条件回测 + 仓位与 T+1，把验证过的规则固化成可执行剧本。</p></div>
           </div>
         </div>
       </section>
@@ -582,7 +591,7 @@
               <div class="node"><span class="dot"></span><div><h3>web · React + Vite</h3><p>页面与 SPA 路由，nginx 反代 /api。</p></div></div>
               <div class="node"><span class="dot"></span><div><h3>api · Go</h3><p>策略、指标、复盘、选股、调度与业务规则。</p></div></div>
               <div class="node"><span class="dot"></span><div><h3>datasource · Python + FastAPI + akshare</h3><p>独立采集进程，独占写 datasource schema。</p></div></div>
-              <div class="node"><span class="dot"></span><div><h3>db · PostgreSQL 16</h3><p>业务表按用户 schema 隔离，采集数据独立。</p></div></div>
+              <div class="node"><span class="dot"></span><div><h3>db · TimescaleDB（PostgreSQL 16）</h3><p>日线按年分区、分钟线 hypertable；业务表按用户 schema 隔离。</p></div></div>
             </div>
           </div>
           <div class="terminal" aria-label="策略执行链示例">
@@ -605,8 +614,8 @@
         <div class="wrap">
           <div class="cta">
             <div>
-              <h2>把每天的判断，变成系统的证据。</h2>
-              <p>复盘留下现场，规则接受验证。本地数据、单用户，适合长期运行。</p>
+              <h2>把策略研究，变成可执行的交易系统。</h2>
+              <p>研究提出假设，回测给出证据，复盘持续校准。本地数据、单用户，适合长期运行。</p>
             </div>
             <a class="btn btn-primary" href="/">进入系统登录</a>
           </div>
@@ -626,10 +635,10 @@
             </details>
             <details>
               <summary>支持多用户或注册吗？</summary>
-              <p>当前是单用户、自托管设计，不开放注册。适合个人长期使用，业务表按用户 schema 隔离。</p>
+              <p>当前是单用户、自托管设计，不开放注册；后续规划多用户社区，用于策略共享。业务表已按用户 schema 隔离。</p>
             </details>
             <details>
-              <summary>数据源不可用会影响复盘吗？</summary>
+              <summary>数据源不可用会影响策略研究吗？</summary>
               <p>不会。采集服务独立，覆盖台账和盘后调度会受影响；已有指标、命中票快照和复盘记录仍可正常查看和编辑。</p>
             </details>
             <details>
@@ -643,7 +652,7 @@
 
     <footer>
       <div class="wrap foot">
-        <span>交易复盘 · 自托管交易复盘系统</span>
+        <span>观澜 · 策略研究与交易系统构建平台</span>
         <span>
           <a href="/">进入系统</a> ·
           <a href="#pillars">主线</a> ·

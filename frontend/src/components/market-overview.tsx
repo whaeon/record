@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react"
-import { Activity } from "lucide-react"
+import { Activity, AlertTriangle, RefreshCw } from "lucide-react"
 import { getMarketOverview, type LimitStock, type MarketBucket, type MarketOverview } from "@/api/market"
 import { DatePicker } from "@/components/date-picker"
 import { EmptyState } from "@/components/empty-state"
 import { StatsSkeleton } from "@/components/skeletons"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { StockSearchPanel } from "@/components/stock-search-panel"
 import { StockDetailDialog } from "@/components/stock-detail-dialog"
@@ -255,6 +256,14 @@ export function MarketOverviewPanel() {
     }
   }, [date, reloadTick])
 
+  // Data may be collected while the page stays open; refresh when the window
+  // regains focus so the panel does not keep showing the pre-collection day.
+  useEffect(() => {
+    const onFocus = () => setReloadTick((n) => n + 1)
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [])
+
   return (
     <Card size="sm">
       <CardContent className="grid gap-3">
@@ -274,9 +283,46 @@ export function MarketOverviewPanel() {
               value={date}
               onChange={setDate}
             />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setReloadTick((n) => n + 1)}
+              title="刷新当日大盘数据"
+              aria-label="刷新当日大盘数据"
+            >
+              <RefreshCw className="size-3.5" />
+            </Button>
             <StockSearchPanel date={date} />
           </div>
         </div>
+
+        {data && data.coverage && !data.coverage.complete ? (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            <span>
+              该日数据不完整：日线 {data.coverage.bars}/{data.coverage.expected || "?"}
+              {data.coverage.expected
+                ? `（${Math.round(data.coverage.bars_ratio * 100)}%）`
+                : ""}
+              · 涨跌停池 {data.coverage.limit_pool_rows} 行
+              {!data.coverage.limit_pool_ready ? "（未采集）" : ""}
+            </span>
+            {data.coverage.bars_fetched_at ? (
+              <span className="text-muted-foreground">
+                日线采集于 {data.coverage.bars_fetched_at.slice(5, 16).replace("T", " ")}
+              </span>
+            ) : null}
+            {data.coverage.pool_fetched_at ? (
+              <span className="text-muted-foreground">
+                池采集于 {data.coverage.pool_fetched_at.slice(5, 16).replace("T", " ")}
+              </span>
+            ) : null}
+            <span className="text-muted-foreground">
+              涨跌与涨跌停只统计已采集个股，补齐后点右侧刷新。
+            </span>
+          </div>
+        ) : null}
 
         {loading ? (
           <StatsSkeleton />
