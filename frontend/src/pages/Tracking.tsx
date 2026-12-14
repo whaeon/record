@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { CalendarDays, History, Loader2, Play, Target } from "lucide-react"
 import {
   getStrategyPickDays,
@@ -124,6 +124,10 @@ export default function TrackingPage() {
   const [historyTo, setHistoryTo] = useState("")
   const [job, setJob] = useState<ScreeningJob | null>(null)
   const [startingJob, setStartingJob] = useState(false)
+  // Monotonic request ids: switching strategy/date fires overlapping requests,
+  // and a slow earlier response must never overwrite the newer one.
+  const daysSeq = useRef(0)
+  const picksSeq = useRef(0)
 
   useEffect(() => {
     listStrategies()
@@ -138,26 +142,32 @@ export default function TrackingPage() {
   }, [])
 
   const loadDays = useCallback(async (id: number, from?: string, to?: string) => {
+    const seq = (daysSeq.current += 1)
     try {
       const list = await getStrategyPickDays(id, { from, to })
+      if (seq !== daysSeq.current) return []
       setDays(list)
       return list
     } catch (err) {
-      toastApiError(err, "加载命中日期失败")
+      if (seq === daysSeq.current) toastApiError(err, "加载命中日期失败")
       return []
     }
   }, [])
 
   const loadPicks = useCallback(async (id: number, d: string) => {
+    const seq = (picksSeq.current += 1)
     setLoadingPicks(true)
     try {
       const res = await getStrategyPicks(id, d, forwardDays)
+      // Drop responses that belong to an older strategy/date selection.
+      if (seq !== picksSeq.current || res.strategy_id !== id) return
       setData(res)
     } catch (err) {
+      if (seq !== picksSeq.current) return
       toastApiError(err, "加载命中票快照失败")
       setData(null)
     } finally {
-      setLoadingPicks(false)
+      if (seq === picksSeq.current) setLoadingPicks(false)
     }
   }, [forwardDays])
 
@@ -165,6 +175,10 @@ export default function TrackingPage() {
   useEffect(() => {
     if (strategyID == null) return
     let cancelled = false
+    // Never keep the previous strategy's snapshot on screen while the new one
+    // loads; a slow response for the old strategy is the classic "other
+    // strategies still show the first strategy" symptom.
+    setData(null)
     void (async () => {
       const list = await loadDays(strategyID)
       if (cancelled) return
