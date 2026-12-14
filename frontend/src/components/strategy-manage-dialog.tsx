@@ -240,13 +240,21 @@ export function StrategyManageDialog({
         setSelectedId(created.id)
         toast.success("已创建交易策略")
       } else {
-        await updateStrategy(selected.id, {
+        const updated = await updateStrategy(selected.id, {
           name: trimmedName,
           current_detail: trimmedDetail,
           params,
           ir: ir.conditions.length > 0 ? ir : undefined,
           note: note.trim(),
         })
+        // Show what the server actually stored: when the prose was re-parsed
+        // on save, the panel must reflect the new conditions instead of the
+        // empty editor state left by the edit.
+        setName(updated.name)
+        setDetail(updated.current_detail)
+        setParams(updated.params ?? DEFAULT_STRATEGY_PARAMS)
+        setIr(updated.ir?.conditions?.length ? updated.ir : { version: 1, logic: "and", conditions: [] })
+        setParsed(null)
         await refreshStrategies(true)
         setNote("")
         toast.success("已保存")

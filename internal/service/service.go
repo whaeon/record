@@ -321,13 +321,18 @@ func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail str
 			return nil, ErrNameConflict
 		}
 	}
+	proseChanged := detail != st.CurrentDetail
 	var compiled model.StrategyIR
-	if ir != nil {
+	switch {
+	case ir != nil && !(proseChanged && irEqual(*ir, st.IR)):
+		// An explicit IR wins — unless it is just the stored one echoed back
+		// while the prose changed. That means the client did not touch the
+		// conditions, and the edited prose is the newer intent.
 		if err := model.ValidateIR(*ir); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidIR, err)
 		}
 		compiled = *ir
-	} else {
+	default:
 		parsed, _, warnings, perr := ParseStrategyText(detail, s.loadParseLexicon(ctx))
 		if perr != nil {
 			return nil, perr
@@ -336,7 +341,7 @@ func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail str
 		s.recordParseUnknowns(ctx, warnings, detail)
 	}
 	now := nowISO()
-	contentChanged := detail != st.CurrentDetail || !paramsEqual(params, st.Params) || !irEqual(compiled, st.IR)
+	contentChanged := proseChanged || !paramsEqual(params, st.Params) || !irEqual(compiled, st.IR)
 	st.Name = name
 	st.CurrentDetail = detail
 	st.Params = params

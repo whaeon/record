@@ -201,6 +201,17 @@ export default function TrackingPage() {
     [strategies, strategyID]
   )
 
+  // The snapshot keeps the conditions it was computed with; after editing the
+  // strategy the page would otherwise silently show the old criteria.
+  const snapshotStale = useMemo(() => {
+    const snapshot = data?.ir?.conditions ?? []
+    const current = strategy?.ir?.conditions ?? []
+    if (snapshot.length === 0 || current.length === 0) return false
+    const key = (list: typeof snapshot) =>
+      JSON.stringify(list.map((c) => [c.field, c.op, c.value]))
+    return key(snapshot) !== key(current)
+  }, [data, strategy])
+
   const historyDays = useMemo(
     () => (historyFrom && historyTo ? tradingDaysIn(historyFrom, historyTo) : []),
     [historyFrom, historyTo]
@@ -329,6 +340,11 @@ export default function TrackingPage() {
             <span className="text-[11px] text-muted-foreground">
               快照时点参数 · 策略修订 #{data.picks[0]?.strategy_revision_id || 0}
             </span>
+            {snapshotStale ? (
+              <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                策略条件已更新，这里仍是旧快照；点「重算当日」按新条件重算
+              </span>
+            ) : null}
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {data.funnel && data.funnel.length > 0
