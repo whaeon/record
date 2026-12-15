@@ -9,8 +9,7 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-115 | 独立 parser 服务与语法 v1 | 服务/解析 | 高 | — |
-| T-116 | 主应用接入 parser 并移除用户词条入口 | 集成 | 高 | T-115 |
+| T-116 | 主应用接入 parser 并移除用户词条入口 | 集成 | 高 | — |
 | T-117 | 解析维护管理界面 | 前端/管理 | 高 | T-116 |
 | T-118 | 解析迁移清理与最终验收 | 清理/文档 | 中 | T-117 |
 
@@ -27,19 +26,6 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-### T-115 独立 parser 服务与语法 v1
-
-- **目标**：新建独立 `services/parser`（Python FastAPI，独立端口/容器），实现版本化语法/词条、解析引擎 v1、未识别与截断样本收集、parse/guide/admin API 与热加载；同步 SPEC 技术栈登记、数据模型、API 契约。
-- **范围边界**：允许新增/修改 `services/parser/**`、`docker-compose.yml`、`.env.example`、`README.md`、`docs/SPEC.md`、`docs/PARSER.md`（仅补充实现细节/与约定保持一致）；禁止修改 Go 主应用业务逻辑（接入在 T-116）、前端、datasource 服务。
-- **关键约束**：
-  1. `parser` schema 按 T-112 定义：`grammar_versions`（draft/active/archived，发布后不可变，单 active）、`parse_unknowns`、`parse_unknown_samples`（截断样本、每片段保留条数可配置）；发布新 active 版本后 parser 热加载，无需重启容器/重建主应用；支持回滚。
-  2. 解析引擎 v1 为声明式数据驱动：语法 JSON 含 fields/operators/units/synonyms/templates/examples/priority；模板声明式槽位并校验字段 ID/操作符；支持中文数字、单位/范围、排除/否定、窗口（近 N 交易日）、别名、单句多条件及 `且/或` 逻辑；仅解释语法数据，不执行任意代码。
-  3. 语法 v1 迁移现有全部内置规则与同义词，保证现有策略正文解析结果一致；建立回归语料（现有策略正文 + 现有未识别样本）与 Python 测试，覆盖解析规则、版本发布/热加载、样本截断与保留、未识别记录。
-  4. API：`POST /parse`（只接收正文与 `record` 标记，返回 `grammar_version/ir/explanation/clauses[{raw,normalized,status,rule_id,conditions,reason}]/warnings`；`record=true` 才写未识别统计与样本）；`GET /guide`；admin API（版本列表/创建草稿/读取/更新/校验/测试/发布/回滚、未识别列表/样本/状态/重检）；管理接口不暴露给普通用户；声明 `healthz`。
-  5. parser 不访问行情或用户业务表；datasource/主应用不受其影响；Dockerfile 使用国内源默认（pip/apt 可配置），compose 增加 `parser` 服务与健康检查；SPEC 技术栈登记由规划转活跃并同步 API/数据模型。
-- **验收标准**：parser 容器单元测试全部通过；对现有策略正文的解析结果与迁移前一致；发布新语法版本后无需重启即可生效、回滚生效；`record=false` 不产生未识别统计、`record=true` 记录截断样本并受保留上限约束；admin API 可完成草稿→测试→发布→回滚；SPEC/技术栈登记完成。
-- **不在本期**：主应用接入 parser（T-116）、维护管理界面（T-117）、多用户权限体系。
 
 ### T-116 主应用接入 parser 并移除用户词条入口
 

@@ -13,7 +13,7 @@
 - **策略回测**：四组买卖条件（建仓/加仓/减仓/清仓）按优先级执行，支持打板/半路/低吸、逐笔仓位、T+1、日线或分钟级撮合；查看资金曲线、胜率、成交明细（可点开 K 线并标注 B/S/T）。结果独立存储，不混入手动/自动指标。
 - **定时调度**：交易日收盘后自动采集全市场数据并运行选股，非交易日直接跳过。
 
-数据落在本地 PostgreSQL，自托管、无第三方 SaaS 依赖。整体由 Docker Compose 编排，一条命令拉起 web / api / datasource / db。
+数据落在本地 PostgreSQL，自托管、无第三方 SaaS 依赖。整体由 Docker Compose 编排，一条命令拉起 web / api / datasource / parser / db。
 
 ## 两条主线
 
@@ -49,11 +49,12 @@
 | web | 80 | React 19 + Vite + nginx | 前端与 SPA 路由；`/api` 反代到 api |
 | api | 8080 | Go | 策略/指标/复盘/选股/调度/回测接口 |
 | datasource | 8090 | Python 3.14 + FastAPI + akshare | 数据采集，独占写 `datasource` schema |
+| parser | 8091 | Python 3.14 + FastAPI | 策略正文解析、语法版本与未识别样本，独占写 `parser` schema |
 | db | 5432 | TimescaleDB HA（PostgreSQL 16） | 业务数据与采集数据；`daily_bars` 分区、`minute_bars` hypertable；库名/用户/密码均为 `record` |
 
 数据隔离：
 
-- `datasource` schema 由数据源服务独占写，主应用只读。
+- `datasource` schema 由数据源服务独占写，主应用只读；`parser` schema 由解析服务独占写。
 - 业务表（`strategies`、`strategy_metrics`、`selection_picks`、`review_notes` 等）按用户 schema 隔离。
 - 采集端升级或短暂不可用，不影响查看图表、写复盘、录入指标。
 

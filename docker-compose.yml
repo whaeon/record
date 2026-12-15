@@ -169,6 +169,35 @@ services:
     ports:
       - "8090:8090"
 
+  parser:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    build:
+      context: ./services/parser
+      dockerfile: Dockerfile
+      network: host
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        APT_MIRROR: ${APT_MIRROR:-}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://record:record@db:5432/record?sslmode=disable
+      PARSER_PORT: "8091"
+      PARSER_SCHEMA: parser
+      PARSER_UNKNOWN_SAMPLE_MAX_CHARS: ${PARSER_UNKNOWN_SAMPLE_MAX_CHARS:-500}
+      PARSER_UNKNOWN_SAMPLE_LIMIT: ${PARSER_UNKNOWN_SAMPLE_LIMIT:-20}
+      TZ: ${TZ:-Asia/Shanghai}
+      HTTP_PROXY: ${RUNTIME_HTTP_PROXY:-}
+      HTTPS_PROXY: ${RUNTIME_HTTPS_PROXY:-}
+      NO_PROXY: ${RUNTIME_NO_PROXY:-localhost,127.0.0.1,::1,db,api,datasource,parser,web,host.docker.internal}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8091:8091"
+
 volumes:
   # Fresh TimescaleDB HA cluster (collation C.UTF-8). The pre-migration
   # volume is kept as `record_pgdata` for rollback and can be dropped once

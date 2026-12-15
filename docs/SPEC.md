@@ -15,7 +15,7 @@
 - 分钟线采集形态（T-91）：服务内独立后台线程在交易时段（09:15–11:32、12:58–15:02，含开盘/收盘集合竞价）轮询全市场快照，写入本地 spool 后聚合成 `minute_bars`；非交易时段不发起任何上游请求。收盘后（`15:05` 起）对当日按 `date+code` 对账，用上游分钟 K 线补缺，补不到的缺口如实留空。详见 SPEC「分钟线采集」。
 - 详细架构约定见 QUEUE「数据源服务架构约定」；字段字典与上游映射见 `docs/DATASETS.md`。
 
-### 解析服务（parser）［规划·T-115］
+### 解析服务（parser）［已实现·T-115］
 - 独立进程，Python + FastAPI，与 Go 主应用分离部署；缺省端口 `8091`（环境变量 `PARSER_PORT`），主应用侧 `PARSER_URL` 缺省 `http://parser:8091`。
 - 连接同一 PostgreSQL，独占写入 `parser` schema；职责是策略正文 → 统一条件 AST、版本化语法/词条、未识别统计与截断样本收集；不访问行情数据、不执行选股/回测、不持有持仓状态。
 - 词条/语法以不可变版本发布并热加载：更新词条/模板只发布语法版本，不重编主应用、不重启业务服务；支持回滚。
@@ -60,13 +60,14 @@
 - schema：环境变量 `DATASOURCE_SCHEMA`；缺省 `datasource`
 - 健康检查：`GET /healthz` 返回服务与数据库连通状态
 
-### 规划（解析服务，T-115 实现后转入活跃）
-- 运行环境：CPython 3.14（与数据源服务同模式；设计细节在 T-115 落地时锁定版本）
+### 活跃（解析服务）
+- 运行环境：CPython 3.14（`services/parser/.python-version`）
 - 框架：FastAPI + uvicorn（`services/parser`）
 - 数据访问：psycopg 3（参数化 SQL，禁止 ORM）
-- 解析方式：确定性、数据驱动的声明式模板/词典引擎，运行时禁止外部 LLM 调用
-- 端口 / schema：环境变量 `PARSER_PORT`（缺省 `8091`）、`PARSER_SCHEMA`（缺省 `parser`）；主应用 `PARSER_URL`（缺省 `http://parser:8091`）
-- 健康检查：`GET /healthz`
+- 解析方式：确定性、数据驱动的声明式模板/词典引擎（`app/grammar_v1.json` 为初始语法），运行时禁止外部 LLM 调用
+- 依赖锁定：`services/parser/requirements.txt`（实时版本：fastapi 0.165.0 / uvicorn 0.55.0 / pydantic 2.14.4 / psycopg 3.3.9）
+- 端口 / schema：环境变量 `PARSER_PORT`（缺省 `8091`）、`PARSER_SCHEMA`（缺省 `parser`）；主应用 `PARSER_URL`（缺省 `http://parser:8091`，T-116 接入）
+- 健康检查：`GET /healthz`（数据库不可用返回 503）
 - 管理界面：主应用前端 `/parse-admin`（T-117，经主应用 `/api/admin/parse/*` 代理）
 
 ### 已弃用
@@ -84,7 +85,7 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 4. 数据源服务：独立进程，负责全市场行情数据的采集、规范化与写库（`datasource` schema）；对外按数据集提供通用 API，源差异封装在 Provider 适配层
 5. 策略回测：独立页面 `/backtest`，可选运行交易剧本；结果存在独立 `backtest_*` 表，不写 `strategy_metrics` / `selection_picks`，不加入定时调度
 6. 数据导入：独立页面 `/import`（数据分组），上传通达信日线（`.day`）与分钟线（`.lc1`/`.lc5`）文件、ZIP 或选择文件夹（`webkitdirectory`，递归收集通达信文件），创建后台导入作业并轮询进度；结果按文件展示新增/更新/跳过与失败原因，可查看最近导入记录。日线默认只补缺、可切覆盖；分钟线始终按 `(code, ts)` 覆盖；上传阶段用 `XMLHttpRequest.upload.onprogress` 显示整体百分比与逐文件状态（等待/上传中/已上传，按提交顺序与累计字节估算），上传完成后切换为服务端解析进度
-7. 解析服务（规划·T-115）：独立进程 `services/parser`，负责策略正文 → 统一条件 AST、版本化语法/词条、未识别片段与截断样本收集、管理 API；不访问行情、不执行选股/回测；发布语法版本热加载，不重编主应用。普通用户只输入策略内容，不维护词条；未识别内容由维护者在 `/parse-admin`（规划·T-117）管理界面查看并维护平台级语法版本。
+7. 解析服务（已实现·T-115）：独立进程 `services/parser`，负责策略正文 → 统一条件 AST、版本化语法/词条、未识别片段与截断样本收集、管理 API；不访问行情、不执行选股/回测；发布语法版本热加载，不重编主应用。普通用户只输入策略内容，不维护词条；未识别内容由维护者在 `/parse-admin`（规划·T-117）管理界面查看并维护平台级语法版本。
 8. 统一条件核心（已实现·T-113/T-114）：主应用维护字段注册表与共享条件 AST 校验/解释/求值；选股执行器与回测交易规则执行器分域复用；前端选股 IR 编辑器与回测交易规则编辑器的字段、操作符、值控件、板块与清算时点限制统一从 `GET /api/ir/schema` 动态渲染，不再手写字段/操作符清单。详见 `docs/PARSER.md`。
 
 ## 后端分层
@@ -324,7 +325,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 自动化任务执行记录
 详见 QUEUE.md 想法池。
 
-### parser schema（解析服务，全局共享，非用户 schema）［规划·T-115］
+### parser schema（解析服务，全局共享，非用户 schema）［已实现·T-115］
 独立于 `user_<id>`，由解析服务独占写入，主应用通过 parser API / 管理代理访问（不直接写该 schema）。建表 SQL 位于 `services/parser`，随服务启动幂等执行。此 schema 存放平台级语法版本与未识别统计，不做用户级词条表；多用户服务后续可增加用户引用维度，不改变职责。
 
 #### grammar_versions（语法/词条版本）
@@ -339,9 +340,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 规则：`definition` 只允许声明式数据（字段别名、同义词、操作符词/单位、句式模板、示例、优先级），禁止可执行代码；发布前必须通过 schema 与字段/操作符契约校验。
 
 #### 语法定义 v1（grammar definition JSON）
-- 顶层：`schema_version`（当前 1）、`operator_words`（操作符码 → 中文说法数组）、`units`（单位类别 → 写法数组）、`aliases`（`[{phrase,target}]`：自然语言别名 → 规范字段 ID/规范词）、`synonyms`（`[{from,to}]`：同义词归一化替换）、`templates`（有序模板数组，`id/category/priority/enabled/pattern/emit/examples`）、`examples`（可选总览/分类说明）。
-- `pattern` 为声明式槽位序列：固定文本/固定词集合、字段别名槽位、数值槽位（支持中文数字/小数/范围）、窗口槽位、比较词槽位、否定/排除词槽位、可选连接词；不使用裸正则作为唯一维护方式。
-- `emit` 声明该模板捕获值到统一条件节点列表的映射（字段 ID、操作符码、值来源/窗口来源），字段 ID 必须来自主应用字段注册表；模板可产出多个节点；单句多条件按条件组 `and` 合并，句级 `且/或` 连接词由解析器按连接词构造 `logic`。
+- 顶层：`schema_version`（当前 1）、`operator_words`（操作符码 → 中文说法数组）、`units`（单位类别 → 写法数组）、`aliases`（`[{phrase,target}]`：自然语言别名 → 规范字段 ID/规范词）、`synonyms`（`[{from,to}]`：同义词归一化替换）、`exclude_words`（否定/排除词数组）、`templates`（有序模板数组，`id/category/priority/enabled/pattern/emit/examples`）、`examples`（可选总览/分类说明）。
+- `pattern` 为声明式槽位序列：`literal`（固定文本/词集合）、`field`（引用字段别名）、`gap`（可选字符间隔，支持 min/max/non_digits）、`capture`（int/number/text 捕获，支持中文数字/小数/范围）、`op`（操作符词捕获）与 `exclude`（排除词）；不使用裸正则作为唯一维护方式。
+- `emit` 声明该模板捕获值到统一条件节点列表的映射（字段 ID、操作符码或 op 规则、值/窗口捕获或固定值、`value_transform`（如 `bool_absent`）/`sort`/`value_map`），字段 ID 必须来自主应用字段注册表；模板可产出多个节点；单句多条件按条件组 `and` 合并，句级 `且/或` 连接词在整句为单一组时构造 `logic=or`，与标点分组混用时按 `and` 处理。
 - 解析优先级固定为：同义词/别名归一化 → 模板按 `priority` 降序、同优先级按定义顺序匹配 → 未识别记录；同优先级冲突在发布校验时报错。
 - 字段 ID/操作符引用的最终校验由主应用管理代理完成：代理把 `GET /api/ir/schema` 的当前契约作为 `field_contract` 随 validate/publish 请求传给 parser；parser 按该契约校验引用（未提供 `field_contract` 时只做结构校验并返回 warning，管理界面始终经主应用代理）。
 
@@ -729,8 +730,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   fields 覆盖选股与回测交易触发全部字段；`value_type` 为 `number|bool|board`；`domains` 为 `screening`/`trade_trigger` 子集；`known_at` 为 `open|intraday|close`（`close` 仅可用于清仓/减仓规则）；`window=true` 时条件可带 1–250 的 `window`；`missing` 为缺失值语义标识。前端选股编辑器只显示 `screening` 字段，回测规则编辑器只显示 `trade_trigger` 字段。
 
 #### parser 服务（内部端口，`PARSER_URL` 缺省 `http://parser:8091`）
-- GET /healthz　［待实现·T-115］　返回服务与数据库连通状态；数据库不可用返回 503。
-- POST /parse　［待实现·T-115］　body `{text: string, record?: boolean}`，`record` 缺省 false；不接收用户词条；空 `text` 400 `invalid_params`。返回：
+- GET /healthz　［已实现·T-115］　返回服务与数据库连通状态；数据库不可用返回 503。
+- POST /parse　［已实现·T-115］　body `{text: string, record?: boolean}`，`record` 缺省 false；不接收用户词条；空 `text` 400 `invalid_params`。返回：
   ```json
   {
     "grammar_version": 1,
@@ -751,20 +752,20 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   }
   ```
   `clauses[]` 逐句列出；`status` 为 `recognized` / `unrecognized`；`recognized` 时给 `rule_id`、`matched_text`、`conditions`；`unrecognized` 时 `reason` 为 `no_template` 等。`record=true` 时对每个 `unrecognized` 片段 upsert `parse_unknowns`（count/first/last/version）并追加截断样本；`record=false` 不写未识别统计与样本。返回 IR 可能为空（全部未识别不报错）；无 active 语法版本 503。
-- GET /guide　［待实现·T-115］　返回当前 active 语法版本的只读说明（供管理界面/帮助展示）：`{grammar_version, operator_words, units, synonyms, templates:[{id, category, priority, enabled, fields, examples}], examples}`；不返回内部实现细节。
+- GET /guide　［已实现·T-115］　返回当前 active 语法版本的只读说明（供管理界面/帮助展示）：`{grammar_version, operator_words, units, synonyms, templates:[{id, category, priority, enabled, fields, examples}], examples}`；不返回内部实现细节。
 - 管理接口（缓存/热加载由服务内部完成，发布或激活 active 版本后立即生效）：
-  - GET  /admin/grammars?status=　［待实现·T-115］　版本摘要列表（id、version、status、note、created_at、published_at，按 version 倒序）。
-  - POST /admin/grammars　［待实现·T-115］　body `{note?, definition?}`；省略 `definition` 时从 active 版本复制创建 draft；返回完整 draft（含 definition）。
-  - GET  /admin/grammars/:id　［待实现·T-115］　返回完整版本（含 definition）；不存在 404。
-  - PUT  /admin/grammars/:id　［待实现·T-115］　body `{definition, note?}`；仅 draft 可改，非 draft 409 `not_draft`；保存前做结构校验，非法 400 `invalid_grammar`。
-  - POST /admin/grammars/:id/validate　［待实现·T-115］　body `{field_contract?}`（主应用代理会附上当前 `/api/ir/schema` 契约）；校验语法 JSON schema、字段/操作符引用、同优先级冲突、模板示例；返回 `{valid, errors:[...], warnings:[...]}`。
-  - POST /admin/grammars/:id/test　［待实现·T-115］　body `{texts: string[], compare_active?: boolean}`；用指定版本解析样本（不写未识别统计），`compare_active=true` 时同时返回 active 版本结果；返回 `{results:[{text, grammar_version, ir, explanation, clauses, warnings, baseline?: {...}}], summary:{recognized_clauses, unrecognized_clauses, changed}}`。
-  - POST /admin/grammars/:id/publish　［待实现·T-115］　body `{field_contract?}`（主应用代理会附上当前契约）；发布 draft → active，原 active 置 archived；未通过校验 400 `invalid_grammar`，非 draft 409；返回版本摘要并触发热加载。
-  - POST /admin/grammars/:id/activate　［待实现·T-115］　将 archived 版本切换为 active 用于回滚，原 active 置 archived；否则 409；返回版本摘要并热加载（回滚前主应用代理按当前契约校验该版本字段引用，不合法则 400）。
-  - GET  /admin/unknowns?limit=&status=&grammar_version=&q=　［待实现·T-115］　未识别列表按 count 倒序（默认 100，上限 500）；返回 `{items:[{normalized, fragment, count, first_seen, last_seen, first_grammar_version, last_grammar_version, status, resolved_version, sample_count}], total}`；`status=open|resolved|ignored` 可过滤。
-  - GET  /admin/unknowns/:normalized/samples?limit=　［待实现·T-115］　返回该片段保留的截断样本（按 seen_at 倒序，默认 20，上限保留数）；`{normalized, fragment, samples:[{sample_text, grammar_version, seen_at}]}`。
-  - POST /admin/unknowns/:normalized/status　［待实现·T-115］　body `{status: "open"|"ignored"|"resolved"}`；更新状态（人工忽略/重开）；非法 400。
-  - POST /admin/unknowns/recheck　［待实现·T-115］　body `{grammar_id?, apply?: boolean}`；用指定版本（缺省 active）回放全部未解决/样本未识别片段；返回 `{grammar_version, checked, resolved:[normalized...], still_unrecognized:[normalized...]}`；`apply=true` 时把可识别片段状态置 `resolved` 并写 `resolved_version`（缺省 false 仅报告）。
+  - GET  /admin/grammars?status=　［已实现·T-115］　版本摘要列表（id、version、status、note、created_at、published_at，按 version 倒序）。
+  - POST /admin/grammars　［已实现·T-115］　body `{note?, definition?}`；省略 `definition` 时从 active 版本复制创建 draft；返回完整 draft（含 definition）。
+  - GET  /admin/grammars/:id　［已实现·T-115］　返回完整版本（含 definition）；不存在 404。
+  - PUT  /admin/grammars/:id　［已实现·T-115］　body `{definition, note?}`；仅 draft 可改，非 draft 409 `not_draft`；保存前做结构校验，非法 400 `invalid_grammar`。
+  - POST /admin/grammars/:id/validate　［已实现·T-115］　body `{field_contract?}`（主应用代理会附上当前 `/api/ir/schema` 契约）；校验语法 JSON schema、字段/操作符引用、同优先级冲突、模板示例；返回 `{valid, errors:[...], warnings:[...]}`。
+  - POST /admin/grammars/:id/test　［已实现·T-115］　body `{texts: string[], compare_active?: boolean}`；用指定版本解析样本（不写未识别统计），`compare_active=true` 时同时返回 active 版本结果；返回 `{results:[{text, grammar_version, ir, explanation, clauses, warnings, baseline?: {...}}], summary:{recognized_clauses, unrecognized_clauses, changed}}`。
+  - POST /admin/grammars/:id/publish　［已实现·T-115］　body `{field_contract?}`（主应用代理会附上当前契约）；发布 draft → active，原 active 置 archived；未通过校验 400 `invalid_grammar`，非 draft 409；返回版本摘要并触发热加载。
+  - POST /admin/grammars/:id/activate　［已实现·T-115］　将 archived 版本切换为 active 用于回滚，原 active 置 archived；否则 409；返回版本摘要并热加载（回滚前主应用代理按当前契约校验该版本字段引用，不合法则 400）。
+  - GET  /admin/unknowns?limit=&status=&grammar_version=&q=　［已实现·T-115］　未识别列表按 count 倒序（默认 100，上限 500）；返回 `{items:[{normalized, fragment, count, first_seen, last_seen, first_grammar_version, last_grammar_version, status, resolved_version, sample_count}], total}`；`status=open|resolved|ignored` 可过滤。
+  - GET  /admin/unknowns/:normalized/samples?limit=　［已实现·T-115］　返回该片段保留的截断样本（按 seen_at 倒序，默认 20，上限保留数）；`{normalized, fragment, samples:[{sample_text, grammar_version, seen_at}]}`。
+  - POST /admin/unknowns/:normalized/status　［已实现·T-115］　body `{status: "open"|"ignored"|"resolved"}`；更新状态（人工忽略/重开）；非法 400。
+  - POST /admin/unknowns/recheck　［已实现·T-115］　body `{grammar_id?, apply?: boolean}`；用指定版本（缺省 active）回放全部未解决/样本未识别片段；返回 `{grammar_version, checked, resolved:[normalized...], still_unrecognized:[normalized...]}`；`apply=true` 时把可识别片段状态置 `resolved` 并写 `resolved_version`（缺省 false 仅报告）。
 
 #### 主应用与管理代理
 - POST /api/strategies　［已实现；T-116 改造］　创建策略时按当前活动语法解析正文（parser `record=true`），未识别片段由 parser 记录统计与样本；未识别不阻断保存；parser 不可用 503 `parser_unavailable` 且不创建策略。
