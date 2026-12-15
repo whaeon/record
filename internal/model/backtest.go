@@ -1,13 +1,11 @@
 package model
 
-// TradeCondition is one condition in the buy/sell rule engine. It is separate
-// from the stock-selection IR so trading fields (trigger price, sealed, one-word
-// board, holding days) cannot leak into screening.
-type TradeCondition struct {
-	Field string `json:"field"`
-	Op    string `json:"op"`
-	Value any    `json:"value"`
-}
+import "github.com/whaeon/record/internal/condition"
+
+// TradeCondition is one condition in the buy/sell rule engine. It shares the
+// unified condition node with selection IR; validation enforces trade domains
+// and close-only fields so trading fields cannot leak into screening.
+type TradeCondition = condition.Condition
 
 // TradeRule is an ordered AND/OR condition group. At is only meaningful for
 // exit rules: "open" or "close".

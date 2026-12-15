@@ -2,13 +2,13 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"hash/fnv"
 	"math"
 	"math/rand"
 	"sort"
 	"time"
 
+	"github.com/whaeon/record/internal/condition"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
 )
@@ -653,76 +653,19 @@ func median(xs []float64) float64 {
 }
 
 func evalTradeRule(rule model.TradeRule, c tradeContext) bool {
-	if len(rule.Conditions) == 0 {
-		return true
-	}
-	logic := rule.Logic
-	if logic == "" {
-		logic = "and"
-	}
-	any := false
-	for _, cond := range rule.Conditions {
-		ok := evalTradeCondition(cond, c)
-		if ok {
-			any = true
-		} else if logic != "or" {
-			return false
-		}
-	}
-	if logic == "or" {
-		return any
-	}
-	return true
+	ok, _ := condition.EvaluateGroup(rule.Logic, rule.Conditions, tradeConditionContext{c: c})
+	return ok
 }
 
-func evalTradeCondition(cond model.TradeCondition, c tradeContext) bool {
-	if tradeNumberFields[cond.Field] {
-		actual, ok := tradeNumberValue(cond.Field, c)
-		if !ok {
-			return false
-		}
-		return compareTradeNumber(actual, cond.Op, cond.Value)
-	}
-	if tradeBoolFields[cond.Field] {
-		actual, ok := tradeBoolValue(cond.Field, c)
-		if !ok {
-			return false
-		}
-		want, ok := cond.Value.(bool)
-		if !ok {
-			return false
-		}
-		if cond.Op == "neq" {
-			return actual != want
-		}
-		return actual == want
-	}
-	if cond.Field == "board" {
-		if cond.Op == "in" {
-			list, ok := cond.Value.([]any)
-			if !ok {
-				return false
-			}
-			for _, item := range list {
-				if v, ok := item.(string); ok && v == c.Board {
-					return true
-				}
-			}
-			return false
-		}
-		want, ok := cond.Value.(string)
-		if !ok {
-			return false
-		}
-		if cond.Op == "neq" {
-			return c.Board != want
-		}
-		return c.Board == want
-	}
-	return false
+// tradeConditionContext adapts the backtest trade context to the shared
+// condition core. Market-field metadata/validation/comparison are shared with
+// selection; only the domain-specific value extraction lives here.
+type tradeConditionContext struct {
+	c tradeContext
 }
 
-func tradeNumberValue(field string, c tradeContext) (float64, bool) {
+func (t tradeConditionContext) Number(field string, _ int) (float64, bool) {
+	c := t.c
 	switch field {
 	case "price":
 		return c.Price, c.Price > 0
@@ -768,7 +711,8 @@ func tradeNumberValue(field string, c tradeContext) (float64, bool) {
 	return 0, false
 }
 
-func tradeBoolValue(field string, c tradeContext) (bool, bool) {
+func (t tradeConditionContext) Bool(field string) (bool, bool) {
+	c := t.c
 	switch field {
 	case "open_limit":
 		return c.OpenLimit, true
@@ -797,62 +741,6 @@ func tradeBoolValue(field string, c tradeContext) (bool, bool) {
 	return false, false
 }
 
-func compareTradeNumber(actual float64, op string, value any) bool {
-	if op == "between" {
-		list, ok := value.([]any)
-		if !ok || len(list) != 2 {
-			return false
-		}
-		lo, ok1 := asFloat(list[0])
-		hi, ok2 := asFloat(list[1])
-		return ok1 && ok2 && actual >= lo && actual <= hi
-	}
-	if op == "in" {
-		list, ok := value.([]any)
-		if !ok {
-			return false
-		}
-		for _, item := range list {
-			if v, ok := asFloat(item); ok && math.Abs(actual-v) < 1e-9 {
-				return true
-			}
-		}
-		return false
-	}
-	want, ok := asFloat(value)
-	if !ok {
-		return false
-	}
-	switch op {
-	case "eq":
-		return math.Abs(actual-want) < 1e-9
-	case "neq":
-		return math.Abs(actual-want) >= 1e-9
-	case "gt":
-		return actual > want
-	case "gte":
-		return actual >= want
-	case "lt":
-		return actual < want
-	case "lte":
-		return actual <= want
-	}
-	return false
-}
-
-func asFloat(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case float32:
-		return float64(n), true
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case json.Number:
-		f, err := n.Float64()
-		return f, err == nil
-	}
-	return 0, false
+func (t tradeConditionContext) Board() string {
+	return t.c.Board
 }

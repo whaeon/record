@@ -85,7 +85,7 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 5. 策略回测：独立页面 `/backtest`，可选运行交易剧本；结果存在独立 `backtest_*` 表，不写 `strategy_metrics` / `selection_picks`，不加入定时调度
 6. 数据导入：独立页面 `/import`（数据分组），上传通达信日线（`.day`）与分钟线（`.lc1`/`.lc5`）文件、ZIP 或选择文件夹（`webkitdirectory`，递归收集通达信文件），创建后台导入作业并轮询进度；结果按文件展示新增/更新/跳过与失败原因，可查看最近导入记录。日线默认只补缺、可切覆盖；分钟线始终按 `(code, ts)` 覆盖；上传阶段用 `XMLHttpRequest.upload.onprogress` 显示整体百分比与逐文件状态（等待/上传中/已上传，按提交顺序与累计字节估算），上传完成后切换为服务端解析进度
 7. 解析服务（规划·T-115）：独立进程 `services/parser`，负责策略正文 → 统一条件 AST、版本化语法/词条、未识别片段与截断样本收集、管理 API；不访问行情、不执行选股/回测；发布语法版本热加载，不重编主应用。普通用户只输入策略内容，不维护词条；未识别内容由维护者在 `/parse-admin`（规划·T-117）管理界面查看并维护平台级语法版本。
-8. 统一条件核心（规划·T-113/T-114）：主应用维护字段注册表与共享条件 AST 校验/解释/求值；选股执行器与回测交易规则执行器分域复用；前端两个条件编辑器从 `GET /api/ir/schema` 动态渲染字段/操作符。详见 `docs/PARSER.md`。
+8. 统一条件核心（后端已实现·T-113；前端动态化规划·T-114）：主应用维护字段注册表与共享条件 AST 校验/解释/求值；选股执行器与回测交易规则执行器分域复用；前端两个条件编辑器从 `GET /api/ir/schema` 动态渲染字段/操作符。详见 `docs/PARSER.md`。
 
 ## 后端分层
 - 主应用：handler（路由与参数校验） / service（业务与计算） / repository（数据访问）
@@ -170,7 +170,7 @@ JSON：`{version, logic, conditions:[{field, op, value}]}`；`version=1`，`logi
 - 用户词条（旧实现·T-83，T-116 移除用户入口）：`strategy_parse_lexicon`（用户 schema）保存 `phrase`、`normalized`、`kind`（synonym / clause）、`mapping`（JSON：同义词 `{to}` 或整句 `{conditions}`）、`enabled`、`source`、`created_at`；`UNIQUE(normalized, kind)`。解析顺序：内置同义词 → 用户同义词（长词优先）→ 整句映射 → 槽位模板；词条保存前用 IR 校验，停用/删除后立即不再生效，历史 IR 不自动重写
 - 兼容：创建/更新省略 `ir` 时按 `params` 编译（旧客户端可用）；建议新客户端总是提交 IR
 
-### 统一条件契约（T-112 约定）［规划·T-113/T-114/T-116］
+### 统一条件契约（T-112 约定）［后端已实现·T-113；前端动态化待 T-114］
 - 统一条件节点：`{field, op, value, window?}`；条件组：`{logic: "and"|"or", conditions:[...]}`。选股 `StrategyIR` 保持 `{version, logic, conditions}`；回测交易规则 `trigger` 使用同一条件组结构；`action`/`at`/`size`/`fraction` 等动作与仓位字段不属于条件核心。
 - 字段注册表（主应用执行层唯一维护，后端口径唯一来源）：
   - `id`（字段 ID）、`label`（中文名）、`value_type`（`number`/`bool`/`board`）；
@@ -701,7 +701,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 协议：parser 服务内部 HTTP API 与 Go 主应用管理代理均使用标准错误体 `{error, code}`；parser admin API 只经主应用代理暴露，parser 本身不提供用户鉴权、不写用户 schema。
 
 #### 主应用条件 schema
-- GET /api/ir/schema　［待实现·T-113］　需登录；返回统一条件核心的全部字段元数据：
+- GET /api/ir/schema　［已实现·T-113］　需登录；返回统一条件核心的全部字段元数据：
   ```json
   {
     "version": 1,
@@ -710,7 +710,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
         "id": "pct_chg",
         "label": "涨幅(%)",
         "value_type": "number",
-        "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "between"],
+        "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"],
         "domains": ["screening", "trade_trigger"],
         "known_at": "intraday",
         "window": false,

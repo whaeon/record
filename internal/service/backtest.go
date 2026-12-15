@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/whaeon/record/internal/calendar"
+	"github.com/whaeon/record/internal/condition"
 	appdb "github.com/whaeon/record/internal/db"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
@@ -696,54 +697,14 @@ func validateBacktestRange(from, to string) error {
 	return nil
 }
 
-var tradeNumberFields = map[string]bool{
-	"price": true, "limit_price": true, "limit_up": true, "limit_down": true,
-	"dist_to_up_pct": true, "dist_to_down_pct": true,
-	"open": true, "prev_close": true,
-	"pct_chg": true, "open_pct": true, "high_pct": true, "low_pct": true,
-	"amplitude": true, "high_ratio": true, "turnover": true, "amount": true,
-	"free_float_mktcap": true,
-	"holding_days":      true, "tranche": true,
-	"consecutive_count": true, "position_return": true,
-}
-var tradeBoolFields = map[string]bool{
-	"open_limit": true, "sealed": true, "one_word": true, "one_word_up": true,
-	"one_word_down": true, "at_limit_up": true, "at_limit_down": true,
-	"opened_after_seal": true, "touched_limit": true,
-	"prev_sealed": true, "suspended": true, "is_st": true,
-}
-
-// Fields that are only known after the session closed. Using them in an
-// entry/add rule would be look-ahead, so they are exit-side only.
-var triggerUnsafeFields = map[string]bool{
-	"sealed": true, "one_word": true, "one_word_up": true,
-	"one_word_down": true, "opened_after_seal": true,
-}
-
 func validateTradeRule(rule model.TradeRule, exit bool) error {
-	logic := rule.Logic
-	if logic == "" {
-		logic = "and"
-	}
-	if logic != "and" && logic != "or" {
-		return fmt.Errorf("%w: rule logic must be and/or", ErrInvalidBacktest)
-	}
-	for _, c := range rule.Conditions {
-		if _, ok := tradeNumberFields[c.Field]; !ok {
-			if _, ok := tradeBoolFields[c.Field]; !ok {
-				if c.Field != "board" {
-					return fmt.Errorf("%w: unknown trade field %q", ErrInvalidBacktest, c.Field)
-				}
-			}
-		}
-		if !exit && triggerUnsafeFields[c.Field] {
-			return fmt.Errorf("%w: field %q is not known at the trigger", ErrInvalidBacktest, c.Field)
-		}
-		switch c.Op {
-		case "eq", "neq", "gt", "gte", "lt", "lte", "in", "between":
-		default:
-			return fmt.Errorf("%w: unsupported trade op %q", ErrInvalidBacktest, c.Op)
-		}
+	// Validation uses the shared condition registry/contract; domain=trade_trigger
+	// and AllowExitOnly reject close-only fields in entry/add triggers.
+	if err := condition.ValidateGroup(rule.Logic, rule.Conditions, condition.ValidateOptions{
+		Domains:       []string{condition.DomainTradeTrigger},
+		AllowExitOnly: exit,
+	}); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidBacktest, err)
 	}
 	return nil
 }

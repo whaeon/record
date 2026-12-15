@@ -54,6 +54,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	api.GET("/export/notes.md", h.ExportNotesZip)
 
 	api.GET("/calendar", h.ListCalendar)
+	api.GET("/ir/schema", h.IRSchema)
 
 	h.registerDatasource(api)
 	h.registerStocks(api)

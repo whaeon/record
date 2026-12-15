@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/whaeon/record/internal/calendar"
+	"github.com/whaeon/record/internal/condition"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
 )
@@ -402,7 +403,7 @@ func evaluateFunnel(ir model.StrategyIR, bars map[string]model.SelectionBar) []m
 		pass := true
 		for i, c := range ir.Conditions {
 			if pass {
-				pass = evaluateCondition(c, bar).Pass
+				pass = condition.EvaluateCondition(c, selectionConditionContext{bar: bar}).Pass
 			}
 			if pass {
 				steps[i].Count++
@@ -414,100 +415,36 @@ func evaluateFunnel(ir model.StrategyIR, bars map[string]model.SelectionBar) []m
 
 // EvaluateIR returns the overall decision plus per-condition evidence. A
 // condition whose input is unavailable (e.g. no free-float row) fails and is
-// marked Missing rather than silently passing.
+// marked Missing rather than silently passing. The predicate semantics live in
+// the shared condition core; selection only supplies its bar context.
 func EvaluateIR(ir model.StrategyIR, b model.SelectionBar) (bool, []model.ConditionResult) {
 	results := make([]model.ConditionResult, 0, len(ir.Conditions))
 	if len(ir.Conditions) == 0 {
 		return false, results
 	}
-	logic := ir.Logic
-	if logic == "" {
-		logic = "and"
+	ok, raw := condition.EvaluateGroup(ir.Logic, ir.Conditions, selectionConditionContext{bar: b})
+	for _, r := range raw {
+		results = append(results, model.ConditionResult{
+			Field: r.Field, Op: r.Op, Window: r.Window, Value: r.Value,
+			Actual: r.Actual, Pass: r.Pass, Missing: r.Missing,
+		})
 	}
-	allPass, anyPass := true, false
-	for _, c := range ir.Conditions {
-		res := evaluateCondition(c, b)
-		results = append(results, res)
-		if res.Pass {
-			anyPass = true
-		} else {
-			allPass = false
-		}
-	}
-	if logic == "or" {
-		return anyPass, results
-	}
-	return allPass, results
+	return ok, results
 }
 
-func evaluateCondition(c model.StrategyCondition, b model.SelectionBar) model.ConditionResult {
-	res := model.ConditionResult{Field: c.Field, Op: c.Op, Window: c.Window, Value: c.Value}
-	switch model.FieldKind(c.Field) {
-	case "number":
-		var v float64
-		var ok bool
-		switch c.Field {
-		case model.FieldWindowRangePct:
-			v, ok = windowRange(b, c.Window)
-		case model.FieldWindowAmplitudePct:
-			v, ok = windowAmplitude(b, c.Window)
-		default:
-			v, ok = barNumber(c.Field, b)
-		}
-		if !ok {
-			res.Missing = true
-			return res
-		}
-		res.Actual = v
-		res.Pass = compareNumber(v, c)
-	case "bool":
-		v, ok := barBool(c.Field, b)
-		if !ok {
-			res.Missing = true
-			return res
-		}
-		res.Actual = v
-		want, ok := c.Value.(bool)
-		if !ok {
-			return res
-		}
-		if c.Op == "neq" {
-			res.Pass = v != want
-		} else {
-			res.Pass = v == want
-		}
-	case "board":
-		res.Actual = b.Board
-		if c.Op == "in" {
-			list, ok := stringList(c.Value)
-			if !ok {
-				return res
-			}
-			for _, item := range list {
-				if item == b.Board {
-					res.Pass = true
-					break
-				}
-			}
-			return res
-		}
-		want, ok := c.Value.(string)
-		if !ok {
-			return res
-		}
-		if c.Op == "neq" {
-			res.Pass = b.Board != want
-		} else {
-			res.Pass = b.Board == want
-		}
-	default:
-		res.Missing = true
-	}
-	return res
+// selectionConditionContext adapts a stock's selection snapshot to the shared
+// condition core.
+type selectionConditionContext struct {
+	bar model.SelectionBar
 }
 
-func barNumber(field string, b model.SelectionBar) (float64, bool) {
+func (c selectionConditionContext) Number(field string, window int) (float64, bool) {
+	b := c.bar
 	switch field {
+	case model.FieldWindowRangePct:
+		return windowRange(b, window)
+	case model.FieldWindowAmplitudePct:
+		return windowAmplitude(b, window)
 	case model.FieldPctChg:
 		return b.PctChg, true
 	case model.FieldAmplitude:
@@ -534,6 +471,22 @@ func barNumber(field string, b model.SelectionBar) (float64, bool) {
 	return 0, false
 }
 
+func (c selectionConditionContext) Bool(field string) (bool, bool) {
+	switch field {
+	case model.FieldPrevLimitUp:
+		return c.bar.PrevLimitUp, true
+	case model.FieldIsST:
+		return c.bar.IsST, true
+	case model.FieldOpenLimit:
+		return c.bar.OpenLimit, true
+	}
+	return false, false
+}
+
+func (c selectionConditionContext) Board() string {
+	return c.bar.Board
+}
+
 // windowRange returns the precomputed amplitude for a lookback.
 func windowRange(b model.SelectionBar, window int) (float64, bool) {
 	if b.WindowRange == nil {
@@ -549,94 +502,6 @@ func windowAmplitude(b model.SelectionBar, window int) (float64, bool) {
 	}
 	v, ok := b.WindowAmplitude[window]
 	return v, ok
-}
-
-func barBool(field string, b model.SelectionBar) (bool, bool) {
-	switch field {
-	case model.FieldPrevLimitUp:
-		return b.PrevLimitUp, true
-	case model.FieldIsST:
-		return b.IsST, true
-	case model.FieldOpenLimit:
-		return b.OpenLimit, true
-	}
-	return false, false
-}
-
-func compareNumber(v float64, c model.StrategyCondition) bool {
-	switch c.Op {
-	case "between":
-		pair, ok := numberPair(c.Value)
-		if !ok {
-			return false
-		}
-		return v >= pair[0] && v <= pair[1]
-	}
-	want, ok := toFloatAny(c.Value)
-	if !ok {
-		return false
-	}
-	switch c.Op {
-	case "gt":
-		return v > want
-	case "gte":
-		return v >= want
-	case "lt":
-		return v < want
-	case "lte":
-		return v <= want
-	case "eq":
-		return v == want
-	case "neq":
-		return v != want
-	}
-	return false
-}
-
-func toFloatAny(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case float32:
-		return float64(n), true
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	}
-	return 0, false
-}
-
-func numberPair(v any) ([2]float64, bool) {
-	list, ok := v.([]any)
-	if !ok || len(list) != 2 {
-		return [2]float64{}, false
-	}
-	a, ok1 := toFloatAny(list[0])
-	b, ok2 := toFloatAny(list[1])
-	if !ok1 || !ok2 {
-		return [2]float64{}, false
-	}
-	return [2]float64{a, b}, true
-}
-
-func stringList(v any) ([]string, bool) {
-	list, ok := v.([]any)
-	if !ok {
-		if list2, ok2 := v.([]string); ok2 {
-			return list2, true
-		}
-		return nil, false
-	}
-	out := make([]string, 0, len(list))
-	for _, item := range list {
-		s, ok := item.(string)
-		if !ok {
-			return nil, false
-		}
-		out = append(out, s)
-	}
-	return out, true
 }
 
 // ScreenStrategy computes picks for one strategy/date and returns the result

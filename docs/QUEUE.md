@@ -9,10 +9,9 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-113 | 主应用统一条件核心 | 后端架构 | 高 | — |
-| T-114 | 前端条件编辑器动态化 | 前端重构 | 中 | T-113 |
+| T-114 | 前端条件编辑器动态化 | 前端重构 | 中 | — |
 | T-115 | 独立 parser 服务与语法 v1 | 服务/解析 | 高 | — |
-| T-116 | 主应用接入 parser 并移除用户词条入口 | 集成 | 高 | T-113, T-115 |
+| T-116 | 主应用接入 parser 并移除用户词条入口 | 集成 | 高 | T-115 |
 | T-117 | 解析维护管理界面 | 前端/管理 | 高 | T-116 |
 | T-118 | 解析迁移清理与最终验收 | 清理/文档 | 中 | T-114, T-117 |
 
@@ -29,19 +28,6 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-### T-113 主应用统一条件核心
-
-- **目标**：按 `docs/PARSER.md` 在主应用内建立统一条件核心（字段注册表 + 共享条件 AST/校验/解释/比较求值），让选股 IR 与回测交易规则 trigger 共用同一套字段元数据与条件求值语义，并提供 `GET /api/ir/schema`；同步 SPEC 技术栈/数据模型/API 章节。
-- **范围边界**：允许修改 `internal/model`、`internal/service`（选股与回测相关文件及新增条件核心包）、`internal/handler`（schema 接口）、`internal/repository`（仅必要只读辅助）、`internal/db`（不新增用户表，除非契约要求）、`docs/SPEC.md`；禁止修改 parser 服务（尚不存在）、前端、回测动作/仓位/成交语义（除触发条件改用共享求值外）。
-- **关键约束**：
-  1. 字段注册表：登记现有全部选股字段与交易规则字段，含 `id/label/value_type/ops/domains/known_at/window/missing_semantics/explain/取值方式`；新增字段必须有明确注册位置，前端与 parser 不再各自维护字段清单。
-  2. 共享条件核心：`{logic: and|or, conditions:[{field,op,value,window?}]}` 的统一校验、解释与比较求值（`eq/neq/gt/gte/lt/lte/in/between`、数值/布尔/板块/窗口/缺失值）；选股 `ValidateIR/EvaluateIR/ExplainIR` 与回测 `validateTradeRule`/`evalTradeRule`/`compareTradeNumber` 改走共享核心；交易动作、`at=open|close`、仓位、成交、执行循环仍保留在回测域。
-  3. 字段领域与时点约束：交易规则字段按 `known_at` 保留「收盘后才可确定字段仅可卖出规则使用」等限制；选股字段与交易字段的 domain 校验拒绝跨域引用；现有 `StrategyIR`/`TradeRule` JSON 请求与响应结构保持兼容。
-  4. 保持现有筛选与回测行为一致，已有测试全部保持通过（除非用例明确适配结构）；新增字段注册、跨域拒绝、操作符/区间/in/布尔/窗口/时点校验与共享求值的纯函数测试（按 WORKFLOW 测试策略）。
-  5. `GET /api/ir/schema` 返回主应用当前字段元数据（选股 + 交易触发，含 domains/knownAt/ops/type/window/board options 等），供前端 T-114 动态渲染和 parser T-115/T-116 校验；SPEC 同步该接口与条件核心约定，技术栈如有变动同步登记。
-- **验收标准**：`go test -buildvcs=false ./...` 通过；新增/改写单测覆盖共享条件核心与两域校验；`GET /api/ir/schema` 返回完整字段；现有回测与筛选接口结果不因重构变化（可用真实回测/预览对比）；选股与交易触发条件不再各自维护字段表与比较实现；SPEC 已同步。
-- **不在本期**：前端动态编辑器（T-114）、独立 parser 服务（T-115）、主应用接入 parser（T-116）、交易规则业务语义变更。
 
 ### T-114 前端条件编辑器动态化
 

@@ -1,0 +1,174 @@
+package condition
+
+import (
+	"strings"
+	"testing"
+)
+
+type testContext struct {
+	numbers map[string]float64
+	bools   map[string]bool
+	board   string
+}
+
+func (c testContext) Number(field string, window int) (float64, bool) {
+	if field == "window_amplitude_pct" {
+		v, ok := c.numbers["window_amplitude_pct_"+itoa(window)]
+		return v, ok
+	}
+	v, ok := c.numbers[field]
+	return v, ok
+}
+
+func (c testContext) Bool(field string) (bool, bool) {
+	v, ok := c.bools[field]
+	return v, ok
+}
+
+func (c testContext) Board() string { return c.board }
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	out := ""
+	for n > 0 {
+		out = string(rune('0'+n%10)) + out
+		n /= 10
+	}
+	return out
+}
+
+func TestRegistryCoversSelectionAndTradeFields(t *testing.T) {
+	for _, id := range []string{
+		"pct_chg", "amplitude", "open_pct", "high_ratio", "close",
+		"free_float_mktcap", "consecutive_count", "list_days",
+		"prev_limit_up", "is_st", "board", "open_limit",
+		"window_range_pct", "window_amplitude_pct",
+		"holding_days", "prev_sealed", "one_word", "touched_limit", "sealed",
+		"price", "limit_price", "limit_up", "limit_down", "at_limit_up",
+		"at_limit_down", "one_word_up", "one_word_down", "opened_after_seal",
+	} {
+		meta, ok := Lookup(id)
+		if !ok {
+			t.Fatalf("field %q missing from registry", id)
+		}
+		if meta.Label == "" || meta.KnownAt == "" || meta.Missing == "" || len(meta.Ops) == 0 || len(meta.Domains) == 0 {
+			t.Fatalf("field %q has incomplete metadata: %+v", id, meta)
+		}
+	}
+	if FieldKind("no_such_field") != "" {
+		t.Fatal("unknown field must have empty kind")
+	}
+}
+
+func TestValidationDomainsAndTiming(t *testing.T) {
+	screen := ValidateOptions{Domains: []string{DomainScreening}}
+	trade := ValidateOptions{Domains: []string{DomainTradeTrigger}}
+	tradeExit := ValidateOptions{Domains: []string{DomainTradeTrigger}, AllowExitOnly: true}
+
+	// Shared market field works in both domains.
+	if err := ValidateGroup("and", []Condition{{Field: "pct_chg", Op: "in", Value: []any{5.0, 10.0}}}, screen); err != nil {
+		t.Fatalf("numeric in screening: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "pct_chg", Op: "between", Value: []any{5.0, 10.0}}}, trade); err != nil {
+		t.Fatalf("numeric between trade: %v", err)
+	}
+	// Cross-domain fields are rejected.
+	if err := ValidateGroup("and", []Condition{{Field: "prev_limit_up", Op: "eq", Value: true}}, trade); err == nil {
+		t.Fatal("selection-only field accepted in trade rules")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "holding_days", Op: "gte", Value: 1.0}}, screen); err == nil {
+		t.Fatal("trade-only field accepted in screening")
+	}
+	// Close-only facts are exit-side only in trade rules.
+	if err := ValidateGroup("and", []Condition{{Field: "sealed", Op: "eq", Value: true}}, trade); err == nil {
+		t.Fatal("close-only field accepted for entry/add trigger")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "sealed", Op: "eq", Value: true}}, tradeExit); err != nil {
+		t.Fatalf("close-only field rejected in exit rule: %v", err)
+	}
+	// Window fields require a valid window.
+	if err := ValidateGroup("and", []Condition{{Field: "window_amplitude_pct", Op: "gt", Value: 15.0}}, screen); err == nil {
+		t.Fatal("window field accepted without window")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "window_amplitude_pct", Op: "gt", Window: 10, Value: 15.0}}, screen); err != nil {
+		t.Fatalf("window field rejected: %v", err)
+	}
+	// Value/op validation.
+	if err := ValidateGroup("and", []Condition{{Field: "is_st", Op: "gt", Value: false}}, screen); err == nil {
+		t.Fatal("bool field accepted numeric op")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "board", Op: "in", Value: []any{"main", "nope"}}}, screen); err == nil {
+		t.Fatal("unknown board accepted")
+	}
+	if err := ValidateGroup("xor", nil, screen); err == nil {
+		t.Fatal("invalid logic accepted")
+	}
+}
+
+func TestEvaluateGroupSharedSemantics(t *testing.T) {
+	ctx := testContext{
+		numbers: map[string]float64{
+			"pct_chg": 8, "close": 12, "amplitude": 5,
+			"window_amplitude_pct_10": 18,
+		},
+		bools: map[string]bool{
+			"is_st": false, "open_limit": false, "prev_sealed": true,
+		},
+		board: "main",
+	}
+	ok, results := EvaluateGroup("and", []Condition{
+		{Field: "pct_chg", Op: "in", Value: []any{5.0, 8.0}},
+		{Field: "close", Op: "lte", Value: 12.0},
+		{Field: "board", Op: "in", Value: []any{"main", "gem"}},
+		{Field: "is_st", Op: "eq", Value: false},
+		{Field: "prev_sealed", Op: "neq", Value: false},
+	}, ctx)
+	if !ok {
+		t.Fatalf("expected match, results=%+v", results)
+	}
+	if len(results) != 5 || results[0].Actual != 8.0 || results[0].Missing {
+		t.Fatalf("unexpected evidence: %+v", results)
+	}
+	if ok, _ := EvaluateGroup("or", []Condition{
+		{Field: "pct_chg", Op: "lt", Value: 1.0},
+		{Field: "board", Op: "eq", Value: "main"},
+	}, ctx); !ok {
+		t.Fatal("or group should pass")
+	}
+	// Missing numeric input fails and is marked missing.
+	ok, results = EvaluateGroup("and", []Condition{{Field: "turnover", Op: "gt", Value: 1.0}}, ctx)
+	if ok || !results[0].Missing {
+		t.Fatalf("missing input: ok=%v results=%+v", ok, results)
+	}
+	// Window value is resolved by the context using condition.Window.
+	ok, _ = EvaluateGroup("and", []Condition{{Field: "window_amplitude_pct", Op: "gt", Window: 10, Value: 15.0}}, ctx)
+	if !ok {
+		t.Fatal("window condition should match")
+	}
+	if ok, _ := EvaluateGroup("and", nil, ctx); !ok {
+		t.Fatal("empty trade rule group must be true")
+	}
+}
+
+func TestExplainCondition(t *testing.T) {
+	cases := []struct {
+		cond Condition
+		want string
+	}{
+		{Condition{Field: "open_limit", Op: "eq", Value: false}, "开盘价 ≠ 涨停价"},
+		{Condition{Field: "prev_limit_up", Op: "eq", Value: true}, "昨日涨停"},
+		{Condition{Field: "window_amplitude_pct", Op: "gt", Window: 10, Value: 15.0}, "近10日区间振幅(%) > 15"},
+		{Condition{Field: "free_float_mktcap", Op: "between", Value: []any{20.0, 150.0}}, "自由流通市值(亿) 20 ~ 150"},
+		{Condition{Field: "board", Op: "in", Value: []any{"main", "gem"}}, "板块 ∈ 主板/创业板"},
+	}
+	for _, tc := range cases {
+		if got := ExplainCondition(tc.cond); got != tc.want {
+			t.Fatalf("%+v: got %q want %q", tc.cond, got, tc.want)
+		}
+	}
+	if !strings.Contains(ExplainCondition(Condition{Field: "pct_chg", Op: "gte", Value: 5.0}), "≥ 5") {
+		t.Fatal("numeric explanation mismatch")
+	}
+}
