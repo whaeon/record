@@ -729,7 +729,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   - 查询参数：`date`（精确日）/ `start` / `end`（区间，含端点）；`code`（单码）/ `codes`（逗号分隔多码）；`board`（securities 专用）/ `status`（limit_pool 专用）；`limit`（默认 200，最大 5000）/ `offset`（默认 0）
   - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；minute_bars 按 date、code、ts；其余按 date、code 升序）
   - 日期参数须为合法 `YYYY-MM-DD`，否则 400
-- POST /uploads　［已实现·T-107］　multipart 上传通达信文件（`.day` / `.lc1` / `.lc5` / `.zip`），表单字段 `files`（可多个）、`overwrite`；单次请求上限 4GB，ZIP 解压上限 12GB / 3 万个文件；创建 `import_jobs` 后台解析写库，返回 `{id, status, files_total, ignored}`
+- POST /uploads　［已实现·T-107］　multipart 上传通达信文件（`.day` / `.lc1` / `.lc5` / `.zip`），表单字段 `files`（可多个）、`overwrite`；单次请求上限 4GB，ZIP 解压上限 12GB / 3 万个文件；创建 `import_jobs` 后台解析写库，返回 `{id, status, files_total, ignored}`；导入结束（含 partial）后按本次涉及日期从规范表回写 `dataset_days` 的 success 行与实际行数（`daily_bars` / `minute_bars`），数据健康页与数据库一致；回写失败记入作业明细 `ledger_error` 且作业标 partial
 - GET /uploads?limit=　［已实现·T-107］　最近导入作业（默认 20，上限 200，id 倒序）
 - GET /uploads/:id　［已实现·T-107］　单个导入作业的进度、统计与逐文件明细；不存在 404
 - POST /datasets/{name}/fetch　［已实现］　触发采集并写库，body 只含数据集参数（不含源名）
@@ -749,6 +749,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 主应用只做只读镜像与代理，不选源、不改写数据集契约。配置项 `DATASOURCE_URL`（后端环境变量，如 `http://datasource:8090`）；为空时相关接口统一返回 503 `datasource_unavailable`，不阻断主应用其余功能。
 - GET  /api/datasource/capabilities　［已实现］　透传服务 `/capabilities`
 - GET  /api/datasource/routing　［已实现］　透传服务 `/routing`
+- POST /api/datasource/collect　［已实现］　body `{dataset, date?}`；对单个数据集执行一次正常采集（不透传 `force`，已齐时返回 `skipped:"already_complete"`）；快照数据集（如 `securities`）忽略 `date`，只刷新当日快照并回写快照台账；按日数据集透传 `date`；返回 `{dataset, run_id, rows_written, schema_version, skipped?, diff?}`；未知数据集 400，服务不可达 503。数据健康页「采集快照」与数据集详情页快照采集走此入口，不启动整轮调度采集
 - POST /api/datasource/recollect　［已实现·T-92］　body `{dataset, date}`；对单数据集单日强制重采（透传服务 `force:true`），返回 `{dataset, run_id, rows_written, schema_version, skipped?, diff?}`；成功后会立即触发一次完整台账自愈；参数非法 400，服务不可达 503
 - GET  /api/datasource/datasets　［已实现］　透传服务 `/datasets`
 - GET  /api/datasource/runs　［已实现］　读 `datasource.fetch_runs`，查询参数 `dataset` / `status` / `from` / `to`（均可选，`from`/`to` 为 `YYYY-MM-DD` 含端点）/ `limit`（默认 50，上限 500）；返回运行记录数组，按 id 倒序（含 `attempts`、`raw_payload`）；`from`/`to` 非法返回 400 `invalid_params`

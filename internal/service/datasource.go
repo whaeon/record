@@ -718,6 +718,34 @@ func (s *DatasourceService) Recollect(ctx context.Context, dataset, date string)
 	return s.fetchWith(ctx, s.client, dataset, params)
 }
 
+// Collect fetches one dataset once through the datasource service without
+// forcing a replacement. Snapshot datasets ignore the date (a snapshot is a
+// full-universe refresh stamped with its collection day); dated datasets pass
+// the given day.
+func (s *DatasourceService) Collect(ctx context.Context, dataset, date string) (FetchResult, error) {
+	contract, err := s.Contract(ctx)
+	if err != nil {
+		return FetchResult{}, err
+	}
+	found := false
+	snapshot := false
+	for _, c := range contract {
+		if c.Name == dataset {
+			found = true
+			snapshot = c.Snapshot
+			break
+		}
+	}
+	if !found {
+		return FetchResult{}, fmt.Errorf("%w: %s", ErrUnknownDataset, dataset)
+	}
+	params := map[string]any{}
+	if !snapshot && date != "" {
+		params["date"] = date
+	}
+	return s.Fetch(ctx, dataset, params)
+}
+
 // FetchBackfill is Fetch with the longer timeout used by backfill batches.
 func (s *DatasourceService) FetchBackfill(ctx context.Context, dataset string, params map[string]any) (FetchResult, error) {
 	return s.fetchWith(ctx, s.backfillClient, dataset, params)

@@ -20,6 +20,7 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.GET("/datasource/runs", h.DatasourceRuns)
 	api.GET("/datasource/runs/:id", h.DatasourceRun)
 	api.POST("/datasource/test", h.DatasourceTest)
+	api.POST("/datasource/collect", h.DatasourceCollect)
 	api.POST("/datasource/recollect", h.DatasourceRecollect)
 	api.GET("/datasource/data/:dataset", h.DatasourceData)
 	api.GET("/datasource/coverage", h.DatasourceCoverage)
@@ -108,6 +109,37 @@ func (h *Handler) DatasourceDatasets(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+}
+
+// DatasourceCollect fetches one dataset once (normal completeness pre-check,
+// no replacement). It is used for actions that target a single dataset — most
+// notably refreshing the securities snapshot — so they do not launch a whole
+// scheduled collection round.
+func (h *Handler) DatasourceCollect(c *gin.Context) {
+	var req struct {
+		Dataset string `json:"dataset"`
+		Date    string `json:"date"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		return
+	}
+	if req.Dataset == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "dataset is required", "code": "invalid_params"})
+		return
+	}
+	if req.Date != "" {
+		if _, err := time.Parse("2006-01-02", req.Date); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "date must be YYYY-MM-DD", "code": "invalid_params"})
+			return
+		}
+	}
+	res, err := h.svc.Datasource().Collect(c.Request.Context(), req.Dataset, req.Date)
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
 }
 
 // DatasourceRecollect re-fetches one dataset for one day even when it already

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -23,6 +24,7 @@ from psycopg.rows import dict_row
 
 from .config import load_settings
 from .db import connect
+from .ingestion import record_days
 from .partitions import ensure_partition_for_date
 from .provider.akshare_provider import DAILY_BARS_SCHEMA_VERSION, MINUTE_BARS_SCHEMA_VERSION
 from .tdx_parse import (
@@ -38,6 +40,7 @@ from .write_lock import WRITE_LOCK
 
 router = APIRouter(prefix="/uploads", tags=["uploads"])
 settings = load_settings()
+log = logging.getLogger("datasource.uploads")
 
 # Sized for a full-exchange TDX export (a whole sh/sz lday + minline archive is
 # roughly 0.7-1GB compressed); uploads are streamed to disk, not held in memory.
@@ -352,6 +355,9 @@ def _process(job_id: int, files: list[tuple[str, str]], overwrite: bool, directo
         details: list[dict[str, Any]] = []
         unknown_codes: list[str] = []
         errors = 0
+        touched_daily: set[str] = set()
+        touched_minute: set[str] = set()
+        ledger_error = ""
         try:
             with connect(settings) as conn:
                 _update_job(conn, job_id, status="running", started_at=fetched_at)
@@ -405,6 +411,7 @@ def _process(job_id: int, files: list[tuple[str, str]], overwrite: bool, directo
                                 detail["existing"] = 0 if overwrite else existing
                                 detail["no_prev_close"] = no_prev
                                 detail["skipped"] = skipped
+                                touched_daily.update(row.date for row in result.rows)
                                 for row in result.rows:
                                     if not min_date or row.date < min_date:
                                         min_date = row.date
@@ -417,6 +424,7 @@ def _process(job_id: int, files: list[tuple[str, str]], overwrite: bool, directo
                                 detail["updated"] = updated
                                 detail["period"] = minute_period(kind)
                                 detail["skipped"] = invalid
+                                touched_minute.update(row.date for row in result.rows)
                                 for row in result.rows:
                                     if not min_date or row.date < min_date:
                                         min_date = row.date
@@ -438,9 +446,23 @@ def _process(job_id: int, files: list[tuple[str, str]], overwrite: bool, directo
                         min_date=min_date,
                         max_date=max_date,
                     )
-                status = "partial" if errors else "success"
+                # TDX writes go straight into the canonical tables; bring the
+                # coverage ledger in line with what is actually stored so the
+                # health page and dataset rows agree.
+                try:
+                    record_days(settings, "daily_bars", touched_daily)
+                    record_days(settings, "minute_bars", touched_minute)
+                except Exception as exc:  # keep the imported rows; surface the failure
+                    ledger_error = f"{type(exc).__name__}: {str(exc)[:200]}"
+                    log.warning("upload ledger sync failed: %s", ledger_error)
+                status = "partial" if (errors or ledger_error) else "success"
                 detail_payload = json.dumps(
-                    {"files": details, "unknown_codes": unknown_codes[:100]}, ensure_ascii=False
+                    {
+                        "files": details,
+                        "unknown_codes": unknown_codes[:100],
+                        **({"ledger_error": ledger_error} if ledger_error else {}),
+                    },
+                    ensure_ascii=False,
                 )
                 _update_job(
                     conn,

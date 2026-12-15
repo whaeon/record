@@ -878,6 +878,36 @@ def record_day_rows(settings: Settings, dataset: str, day: str) -> None:
     _record_dated_range(settings, dataset, day, day)
 
 
+def record_days(settings: Settings, dataset: str, dates: list[str] | set[str]) -> None:
+    """Refresh ``dataset_days`` for specific dates from the canonical table.
+
+    Used after bulk imports (TDX upload) that write rows into a dated dataset
+    without going through the per-day collection bookkeeping: the health page
+    must report the same day count and row counts as the database. Only dates
+    that actually hold canonical rows are marked success.
+    """
+    wanted = sorted({d for d in dates if d})
+    if not wanted:
+        return
+    spec = READ_SPECS.get(dataset)
+    if spec is None or spec.date_col is None:
+        return
+    table = sql.Identifier(settings.datasource_schema, spec.table)
+    date_col = sql.Identifier(spec.date_col)
+    with connect(settings) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL(
+                    "SELECT {date_col}, count(*) FROM {table} "
+                    "WHERE {date_col} = ANY(%s) GROUP BY {date_col}"
+                ).format(date_col=date_col, table=table),
+                (wanted,),
+            )
+            counts = [(str(day), int(n)) for day, n in cur.fetchall()]
+    entries = [(dataset, day, "success", n, None) for day, n in counts if n > 0]
+    _upsert_dataset_days(settings, entries)
+
+
 # Number of fetch runs currently holding the upstream. The intraday loop yields
 # while this is non-zero so the two never drive the same source at once.
 _active_fetches = 0

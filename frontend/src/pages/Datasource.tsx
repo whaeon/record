@@ -20,6 +20,7 @@ import {
   resumeAutoBackfill,
   runAutoBackfill,
   ackFailure as apiAckFailure,
+  collectDataset,
   type AutoBackfillStatus,
   type BackfillJob,
   type DatasetCoverage,
@@ -488,8 +489,20 @@ export default function DatasourcePage() {
   async function retryDataset(dataset: string) {
     setRetrying(dataset)
     try {
-      const run = await runSchedule(target)
-      toast.success(`已触发 ${noteDateLabel(target)} 采集：${run.status}`)
+      const snapshot = Boolean(contractByName.get(dataset)?.snapshot)
+      if (snapshot) {
+        // A snapshot refresh is a single-dataset fetch: do not start a full
+        // collection round for the whole day just because the universe is stale.
+        const res = await collectDataset(dataset)
+        toast.success(
+          res.skipped
+            ? `${datasetShortLabel(dataset)}今日快照已是最新`
+            : `已更新${datasetShortLabel(dataset)}：${res.rows_written} 行`
+        )
+      } else {
+        const run = await runSchedule(target)
+        toast.success(`已触发 ${noteDateLabel(target)} 采集：${run.status}`)
+      }
       await load(true)
     } catch (err) {
       toastApiError(err, "触发今日采集失败")

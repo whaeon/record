@@ -158,6 +158,25 @@ export async function getDatasets(): Promise<DatasetSummary[]> {
   return body.datasets ?? []
 }
 
+export type CollectResult = {
+  run_id: number
+  rows_written: number
+  schema_version: number
+  skipped?: string
+}
+
+// collectDataset fetches one dataset once (normal completeness pre-check, no
+// replacement). Snapshot datasets (securities) ignore date and refresh the
+// universe for today instead of launching a full scheduled collection round.
+export async function collectDataset(dataset: string, date?: string): Promise<CollectResult> {
+  const res = await apiFetch("/api/datasource/collect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dataset, date: date ?? "" }),
+  })
+  return parseJson<CollectResult>(res)
+}
+
 // getCoverage reads the backend-computed coverage ledger for the last N
 // trading days. Missing days, no-data days and status all come from here.
 export async function recollectDataset(dataset: string, date: string): Promise<RecollectResult> {

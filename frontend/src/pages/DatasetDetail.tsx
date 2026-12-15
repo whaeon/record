@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import {
   ackFailure,
+  collectDataset,
   getCapabilities,
   getCoverage,
   getDatasets,
@@ -392,8 +393,19 @@ export default function DatasetDetailPage() {
   async function collectNow() {
     setRetrying(true)
     try {
-      const run = await runSchedule(target)
-      toast.success(`已触发 ${noteDateLabel(target)} 采集：${run.status}`)
+      if (coverage?.snapshot) {
+        // Refresh only the snapshot; a single missing universe must not launch
+        // a full collection round for all day datasets.
+        const res = await collectDataset(dataset)
+        toast.success(
+          res.skipped
+            ? "今日快照已是最新"
+            : `已更新快照：${res.rows_written} 行`
+        )
+      } else {
+        const run = await runSchedule(target)
+        toast.success(`已触发 ${noteDateLabel(target)} 采集：${run.status}`)
+      }
       await load(true)
     } catch (err) {
       toastApiError(err, "触发采集失败")
