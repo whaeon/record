@@ -150,32 +150,6 @@ ALTER TABLE __SCHEMA__.strategies ADD COLUMN IF NOT EXISTS ir TEXT NOT NULL DEFA
 ALTER TABLE __SCHEMA__.strategy_revisions ADD COLUMN IF NOT EXISTS ir TEXT NOT NULL DEFAULT '';
 ALTER TABLE __SCHEMA__.selection_picks ADD COLUMN IF NOT EXISTS ir TEXT NOT NULL DEFAULT '';
 ALTER TABLE __SCHEMA__.selection_picks ADD COLUMN IF NOT EXISTS ir_version INTEGER NOT NULL DEFAULT 0;
--- T-82: unresolved strategy-text fragments, recorded so the deterministic
--- parser's lexicon can be extended without blocking saves.
-CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_parse_unknowns (
-	normalized TEXT PRIMARY KEY,
-	fragment TEXT NOT NULL,
-	count INTEGER NOT NULL DEFAULT 1,
-	first_seen TEXT NOT NULL,
-	last_seen TEXT NOT NULL,
-	sample_detail TEXT NOT NULL DEFAULT '',
-	parser_version INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS idx_parse_unknowns_count ON __SCHEMA__.strategy_parse_unknowns (count DESC, last_seen DESC);
--- T-83: user-maintained parse lexicon and unknown-fragment status.
-ALTER TABLE __SCHEMA__.strategy_parse_unknowns ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'new';
-CREATE TABLE IF NOT EXISTS __SCHEMA__.strategy_parse_lexicon (
-	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-	phrase TEXT NOT NULL,
-	normalized TEXT NOT NULL,
-	kind TEXT NOT NULL CHECK (kind IN ('synonym', 'clause')),
-	mapping TEXT NOT NULL DEFAULT '{}',
-	enabled BOOLEAN NOT NULL DEFAULT TRUE,
-	source TEXT NOT NULL DEFAULT 'user',
-	created_at TEXT NOT NULL,
-	UNIQUE (normalized, kind)
-);
-CREATE INDEX IF NOT EXISTS idx_parse_lexicon_kind ON __SCHEMA__.strategy_parse_lexicon (kind, enabled);
 -- T-84: per-condition evidence for each pick snapshot.
 ALTER TABLE __SCHEMA__.selection_picks ADD COLUMN IF NOT EXISTS evidence TEXT NOT NULL DEFAULT '[]';
 -- T-84: cumulative per-condition match counts for each strategy/date.

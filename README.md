@@ -203,11 +203,14 @@ APT_MIRROR=http://mirrors.tuna.tsinghua.edu.cn
 | `INITIAL_USERNAME` | api | `admin` | 首次建用户用户名 |
 | `DEFAULT_USER_ID` | api | `1` | 首次建 schema 的归属用户 |
 | `SESSION_SECRET` | api | compose 内固定值；二进制未设时随机 | 会话签名密钥，对外部署请显式设置 |
-| `DATABASE_URL` | api / datasource | compose 内配置 | PostgreSQL 连接串 |
+| `DATABASE_URL` | api / datasource / parser | compose 内配置 | PostgreSQL 连接串 |
 | `DATASOURCE_URL` | api | `http://datasource:8090` | 数据源服务地址 |
+| `PARSER_URL` | api | `http://parser:8091` | 解析服务地址；不可用时解析类操作返回 503 `parser_unavailable` |
 | `BACKUP_DIR` | api | `/backups` | 备份输出目录 |
-| `TZ` | api / datasource | `Asia/Shanghai` | 容器时区 |
+| `TZ` | api / datasource / parser | `Asia/Shanghai` | 容器时区 |
 | `DATASOURCE_SCHEMA` | datasource | `datasource` | 写入 schema |
+| `PARSER_SCHEMA` | parser | `parser` | 解析服务写入 schema |
+| `PARSER_UNKNOWN_SAMPLE_MAX_CHARS` / `PARSER_UNKNOWN_SAMPLE_LIMIT` | parser | `500` / `20` | 未识别样本截断长度 / 每片段保留条数 |
 | `FREE_FLOAT_CSV_DIR` | datasource | `/app/data/free_float` | 免费流通 CSV 目录 |
 | `DATASOURCE_INTRADAY_ENABLED` | datasource | `true` | 是否启用盘中分钟线采集线程 |
 | `DATASOURCE_INTRADAY_SPOOL_DIR` | datasource | `spool`（compose 为 `/app/spool`） | 原始快照 spool 目录（30 天保留，不进数据库） |
@@ -290,6 +293,8 @@ DATABASE_URL=postgres://record:record@127.0.0.1:5432/record?sslmode=disable ./ru
 - `docs/QUEUE.md`：任务队列
 - `docs/CHANGELOG.md`：迭代记录
 - `docs/DATASETS.md`：数据集字段字典与上游映射
+- `docs/DATASOURCE.md`：数据源服务与数据集边界约定
+- `docs/PARSER.md`：解析服务、统一条件核心与词条维护约定
 
 ## 从旧 SQLite 迁移
 

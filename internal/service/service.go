@@ -25,7 +25,6 @@ var ErrStrategyRequired = errors.New("strategy_id is required")
 var ErrNameConflict = errors.New("strategy name already exists")
 var ErrNotFound = errors.New("not found")
 var ErrInvalidIR = errors.New("invalid strategy ir")
-var ErrUnparseable = errors.New("strategy text cannot be parsed")
 var ErrDeleteConfirmRequired = errors.New("confirm=true is required")
 var ErrReorderInvalid = errors.New("ids must list every strategy exactly once")
 

@@ -1,17 +1,8 @@
 import type { StrategyCondition, StrategyIR } from "@/api/strategies"
-import { boardLabel, findFieldMeta, type IRSchema } from "@/lib/condition-meta"
+import { SELECTION_OP_LABELS, boardLabel, findFieldMeta, type IRSchema } from "@/lib/condition-meta"
 
 // 展示层：把 IR 条件翻译成中文，供策略追踪、策略管理等复用；字段与板块
 // 标签来自 /api/ir/schema，不在前端复制字段表。
-const OP_LABELS: Record<string, string> = {
-  gt: ">",
-  gte: "≥",
-  lt: "<",
-  lte: "≤",
-  eq: "=",
-  neq: "≠",
-  in: "属于",
-}
 
 function fmtNumber(v: unknown): string {
   return typeof v === "number" && Number.isFinite(v) ? String(v) : String(v ?? "")
@@ -37,7 +28,7 @@ export function explainCondition(c: StrategyCondition, schema?: IRSchema | null)
     if (c.field === "prev_limit_up") return c.value ? "昨日涨停" : "昨日未涨停"
     return c.value ? field : `非${field}`
   }
-  return `${field} ${OP_LABELS[c.op] ?? c.op} ${fmtNumber(c.value)}`
+  return `${field} ${SELECTION_OP_LABELS[c.op] ?? c.op} ${fmtNumber(c.value)}`
 }
 
 export function explainIR(ir: StrategyIR | undefined | null, schema?: IRSchema | null): string[] {

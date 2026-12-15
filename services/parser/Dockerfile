@@ -59,6 +59,7 @@ WORKDIR /app
 
 COPY --from=build /install /usr/local
 COPY app ./app
+COPY migrate_legacy.py ./
 COPY tests ./tests
 
 EXPOSE 8091

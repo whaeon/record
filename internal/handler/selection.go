@@ -170,8 +170,6 @@ func writeSelectionError(c *gin.Context, err error) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "no selection data for date (run collection first)", "code": "no_data"})
 	case errors.Is(err, service.ErrNoActiveStrategies):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "no active strategies", "code": "no_active_strategies"})
-	case errors.Is(err, service.ErrUnparseable):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "unparseable"})
 	case errors.Is(err, service.ErrInvalidIR):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_ir"})
 	case errors.Is(err, service.ErrInvalidDate):

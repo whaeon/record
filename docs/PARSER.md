@@ -47,7 +47,7 @@ parser 服务（独立进程，services/parser）
 | 字段 ID、中文名、类型、允许操作符、领域、可见时点、解释、取值方式 | 主应用字段注册表（Go 代码，经 `GET /api/ir/schema` 暴露） | 前端动态读取 schema；parser 语法只能引用字段 ID，草稿校验/发布由主应用管理代理传入 `field_contract` 校验；禁止前端或 parser 再抄一份字段/操作符表 |
 | 同义词、字段别名、句式模板、示例、优先级、单位/操作符词、语法版本 | parser 服务的 `grammar_versions` 数据（管理界面编辑） | 主应用不内置解析规则；未识别维护流程只改新语法版本 |
 | 用户策略正文、修订 IR、回测规则 | 主应用用户 schema | parser 不读写策略表；回测只读已保存 IR/规则 |
-| 未识别片段与样本 | parser schema（`parse_unknowns`、`parse_unknown_samples`） | 旧用户表在最终清理任务中移除 |
+| 未识别片段与样本 | parser schema（`parse_unknowns`、`parse_unknown_samples`） | 旧 `strategy_parse_*` 用户表已由 T-118 迁移后删除 |
 
 ## 3. 统一条件契约（与选股/回测共用）
 
@@ -84,6 +84,7 @@ parser 服务（独立进程，services/parser）
   - 未识别状态：`open`（待处理）/`resolved`（新语法版本已能识别该片段）/`ignored`（人工忽略）。
 - 发布新语法版本后自动/手动重检历史样本：仍按样本原句回放，返回本次新识别片段列表；只更新状态/版本记录，不删除历史样本。
 - 维护者通过 `/parse-admin` 管理界面查看未识别排行、展开样本、创建草稿改动、回放与发布；具体 API 契约见 SPEC「解析与条件体系」。
+- 历史迁移（T-118）：旧用户表 `strategy_parse_unknowns` 的一次性数据由 `services/parser/migrate_legacy.py` 迁入 parser schema（状态 `new→open`、`mapped→resolved`、`ignored→ignored`，保留次数、首末时间与截断样本；历史样本 `grammar_version=0`），完成后删除旧表；旧 `strategy_parse_lexicon` 自定义词条不自动迁移，脚本输出报告（并标注当前 active 语法是否已识别），由维护者按维护清单 A 在 `/parse-admin` 重建或确认已被现有语法覆盖。
 
 ## 6. 维护清单（后续 AI / 维护者按此执行）
 
@@ -122,9 +123,13 @@ parser 服务（独立进程，services/parser）
 1. 只改 parser 配置项与 SPEC 登记，保持「仅保存策略记录、预览/测试不记录」原则。
 2. 补齐样本截断/保留上限测试；不新增用户级词条功能。
 
+### F. 迁移/清理旧解析数据
+1. 旧用户解析表迁移只走一次性脚本 `services/parser/migrate_legacy.py`（独立于运行时服务，不在 main/请求路径中读写旧表）。
+2. 迁移前记录旧自定义词条报告；可在 `/parse-admin` 用草稿重建词条或确认当前 active 语法已覆盖；迁移后核对 `/parse-admin` 未识别列表/样本、旧用户表已删除、Go/Python 测试与前端构建通过。
+
 ## 7. 禁止项
 
-- 禁止在主应用恢复硬编码 `parseRules` / `synonymPairs` / 旧正文解析流水线。
+- 禁止在主应用恢复硬编码 `parseRules` / `synonymPairs` / 旧正文解析流水线；禁止在 parser 运行时或主应用请求路径读写旧 `strategy_parse_*` 用户表（历史迁移仅通过 `services/parser/migrate_legacy.py`）。
 - 禁止在前端重新手写字段/操作符清单（包括选股编辑器和回测规则编辑器）。
 - 禁止 parser 服务访问行情/用户业务表或执行选股、回测、持仓状态推进。
 - 禁止自动改写历史 `strategy_revisions.ir` 或回测结果；重新解析必须显式触发。
