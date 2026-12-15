@@ -747,10 +747,10 @@ def validate_rows(
 ) -> tuple[bool, str]:
     """Return (is_valid, reason). Rejects empty, all-zero and sharp-drop runs.
 
-    ``suspension`` is the exception: "no suspended stocks that day" is a
-    legitimate state, so an empty result is valid. ``allow_empty`` extends that
-    to other explicitly-empty-capable runs (e.g. a bounded free_float
-    change-point window with no changes).
+    Datasets whose contract declares ``accept_empty_rows`` (e.g. a day with no
+    suspended stocks) may legitimately return no rows. ``allow_empty`` extends
+    that to explicitly empty-capable calls such as a bounded change-point
+    window with no changes.
     """
     contract = DATASET_CONTRACTS.get(dataset)
     if not rows:

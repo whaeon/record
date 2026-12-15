@@ -236,8 +236,8 @@ CREATE INDEX IF NOT EXISTS idx_import_jobs_status ON __SCHEMA__.import_jobs (sta
 -- ledger: it distinguishes "collected and empty" (success, rows=0) from "never
 -- collected" (no row) and "last attempt failed". A day the upstream simply does
 -- not cover (out_of_range) is recorded as "no_data" so historical backfills do
--- not look like failures. Snapshot datasets use the sentinel date from
--- catalog.SNAPSHOT_DATE because they have no date column.
+-- not look like failures. Snapshot datasets have no date column, so their ledger
+-- row is keyed by the collection day.
 CREATE TABLE IF NOT EXISTS __SCHEMA__.dataset_days (
 	dataset TEXT NOT NULL,
 	date TEXT NOT NULL,

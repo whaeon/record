@@ -218,15 +218,7 @@ APT_MIRROR=http://mirrors.tuna.tsinghua.edu.cn
 
 ## 数据源服务
 
-独立进程，按数据集契约暴露，不向前端暴露上游源名：
-
-- `securities`：股票名单
-- `daily_bars`：全市场日线（按年分区，旧年归档 Parquet）
-- `minute_bars`：全市场 1 分钟 K 线（TimescaleDB hypertable）
-- `limit_pool`：涨停 / 炸板 / 跌停池（含行业）
-- `limit_reason`：涨跌停原因（同花顺）
-- `free_float`：自由流通股本变更点
-- `suspension`：停复牌
+独立进程，按数据集契约暴露，不向前端暴露上游源名。数据集清单、用途、字段元数据与采集/补齐形状以 datasource 服务 `GET /contract` / `GET /metadata` 为准（主应用经 `/api/datasource/*` 代理）；字段字典与上游映射见 `docs/DATASETS.md`，边界与维护约定见 `docs/DATASOURCE.md`。
 
 行业映射是独立的维度表 `securities_industry`（申万二级），一次性/按月同步：
 

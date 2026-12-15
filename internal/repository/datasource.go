@@ -342,15 +342,6 @@ func (r *DatasourceRepository) MinuteBars(ctx context.Context, date, code string
 	return out, rows.Err()
 }
 
-// ActiveSecuritiesCount is the denominator for "is the day's bar coverage
-// complete".
-func (r *DatasourceRepository) ActiveSecuritiesCount(ctx context.Context) (int, error) {
-	var n int
-	err := q(ctx, r.db).QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM datasource.securities WHERE retired_date IS NULL`).Scan(&n)
-	return n, err
-}
-
 // DailyBarsFetchedAt returns the latest fetch time of a day's daily bars.
 func (r *DatasourceRepository) DailyBarsFetchedAt(ctx context.Context, date string) (string, error) {
 	var ts sql.NullString

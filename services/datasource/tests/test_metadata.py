@@ -5,8 +5,16 @@ from __future__ import annotations
 import unittest
 
 from app import ingestion
-from app.catalog import DATASET_DISPLAY, FIELD_LABELS, SOURCE_LABELS, metadata_payload
-from app.contract import contract_payload
+from app import api_datasets, main
+from app.catalog import (
+    DATASET_DISPLAY,
+    FIELD_LABELS,
+    READ_SPECS,
+    SOURCE_LABELS,
+    WRITE_SPECS,
+    metadata_payload,
+)
+from app.contract import DATASET_CONTRACTS, contract_payload
 from app.provider.base import DATASETS
 from app.providers import registry
 
@@ -57,6 +65,39 @@ class DatasetMetadataTest(unittest.TestCase):
     def test_parallel_dataset_constants_removed(self) -> None:
         self.assertFalse(hasattr(ingestion, "NO_DATA_DATASETS"))
         self.assertFalse(hasattr(ingestion, "CLOSE_CHECK_DATASETS"))
+
+    def test_all_dataset_declarations_are_complete(self) -> None:
+        required_contract_keys = {
+            "name", "purpose", "default_scheduled", "min_rows", "coverage_of",
+            "coverage_ratio", "empty_ok", "supports_range", "backfillable",
+            "snapshot", "table", "date_col", "has_fetched_at", "row_scope",
+            "coverage_unit", "close_check", "no_data_on_out_of_range",
+            "accept_empty_rows", "backfill_unit", "ledger_source",
+            "min_schema_version", "auto_backfill",
+        }
+        for name in DATASETS:
+            self.assertIn(name, DATASET_CONTRACTS)
+            self.assertIn(name, READ_SPECS)
+            self.assertIn(name, WRITE_SPECS)
+            self.assertIn(name, DATASET_DISPLAY)
+            self.assertTrue(DATASET_DISPLAY[name].label)
+            self.assertTrue(DATASET_DISPLAY[name].purpose)
+            self.assertTrue(set(READ_SPECS[name].columns) <= set(FIELD_LABELS))
+            payload = DATASET_CONTRACTS[name].as_dict()
+            self.assertEqual(set(payload), required_contract_keys)
+            self.assertEqual(payload["table"], READ_SPECS[name].table)
+            self.assertEqual(payload["date_col"], READ_SPECS[name].date_col)
+            self.assertEqual(payload["has_fetched_at"], WRITE_SPECS[name].has_fetched_at)
+
+    def test_http_payload_builders_match_declarations(self) -> None:
+        self.assertEqual(main.contract(), {"datasets": contract_payload()})
+        self.assertEqual(main.metadata(), metadata_payload())
+        listed = api_datasets.list_datasets()["datasets"]
+        self.assertEqual([item["name"] for item in listed], list(DATASETS))
+        contracts = {item["name"]: item for item in contract_payload()}
+        for item in listed:
+            self.assertEqual(item["contract"], contracts[item["name"]])
+            self.assertTrue(item["supported"])
 
 
 if __name__ == "__main__":
