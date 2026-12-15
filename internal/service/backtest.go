@@ -30,6 +30,7 @@ type BacktestService struct {
 	runs       *repository.BacktestRepository
 	strategies *repository.StrategyRepository
 	ds         *repository.DatasourceRepository
+	dsSvc      *DatasourceService
 	selection  *SelectionService
 }
 
@@ -38,9 +39,10 @@ func NewBacktestService(
 	runs *repository.BacktestRepository,
 	strategies *repository.StrategyRepository,
 	ds *repository.DatasourceRepository,
+	dsSvc *DatasourceService,
 	selection *SelectionService,
 ) *BacktestService {
-	return &BacktestService{db: database, runs: runs, strategies: strategies, ds: ds, selection: selection}
+	return &BacktestService{db: database, runs: runs, strategies: strategies, ds: ds, dsSvc: dsSvc, selection: selection}
 }
 
 type BacktestRequest struct {
@@ -386,7 +388,7 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 		"to":                run.To,
 	}
 	for _, dataset := range []string{"daily_bars", "limit_pool"} {
-		if dv, derr := s.ds.DatasetVersion(ctx, dataset, run.To); derr == nil {
+		if dv, derr := s.dsSvc.DatasetVersion(ctx, dataset, run.To); derr == nil {
 			run.DataVersions[dataset] = dv
 		}
 	}

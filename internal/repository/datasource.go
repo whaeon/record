@@ -712,64 +712,90 @@ func (r *DatasourceRepository) DatasetCoveredDates(ctx context.Context, from, to
 	return out, rows.Err()
 }
 
-// DatasetVersion summarizes one dataset's rows for a date (max schema_version
-// and fetched_at, plus row count). Returns zero when no rows exist.
-func (r *DatasourceRepository) DatasetVersion(ctx context.Context, dataset, date string) (model.DatasetVersion, error) {
-	var dv model.DatasetVersion
-	dv.Name = dataset
-	var err error
-	if dataset == "free_float" {
-		// Change-point model: the change points applicable to a date are those
-		// effective on/before it, not just the rows carrying that exact date.
-		err = q(ctx, r.db).QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*)
-			 FROM datasource.free_float WHERE effective_date <= $1`, date,
-		).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
-		return dv, err
-	}
-	if dataset == "minute_bars" {
-		// High-volume intraday rows deliberately omit per-row fetched_at.
-		err = q(ctx, r.db).QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(schema_version),0), COUNT(*)
-			 FROM datasource.minute_bars WHERE date = $1`, date,
-		).Scan(&dv.SchemaVersion, &dv.Rows)
-		return dv, err
-	}
-	table, hasDate := datasetTable(dataset)
-	var query string
-	switch {
-	case dataset == "securities":
-		// Active universe only; retired codes stay for history.
-		query = `SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*)
-		         FROM datasource.securities WHERE retired_date IS NULL`
-	case hasDate:
-		query = fmt.Sprintf(`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*) FROM datasource.%s WHERE date = $1`, table)
-	default:
-		query = fmt.Sprintf(`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*) FROM datasource.%s`, table)
-	}
-	if dataset == "securities" || !hasDate {
-		err = q(ctx, r.db).QueryRowContext(ctx, query).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
-	} else {
-		err = q(ctx, r.db).QueryRowContext(ctx, query, date).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
-	}
-	if err != nil {
-		return dv, err
-	}
-	return dv, nil
+// DatasetVersionShape is the resolved storage metadata from the datasource
+// dataset contract. Go passes it in instead of branching on dataset names.
+type DatasetVersionShape struct {
+	Table        string
+	DateCol      string
+	RowScope     string // date | as_of | snapshot_active
+	HasFetchedAt bool
 }
 
-func datasetTable(dataset string) (string, bool) {
-	switch dataset {
-	case "securities":
-		return "securities", false
-	case "daily_bars":
-		return "daily_bars", true
-	case "limit_pool":
-		return "limit_pool", true
-	case "free_float":
-		return "free_float", true
-	default:
-		return dataset, true
+func safeSQLIdent(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9' && i > 0) || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// DatasetVersion summarizes one dataset's rows for a date (max schema_version
+// and fetched_at, plus row count). Returns zero when no rows exist.
+func (r *DatasourceRepository) DatasetVersion(
+	ctx context.Context, dataset, date string, shape DatasetVersionShape,
+) (model.DatasetVersion, error) {
+	var dv model.DatasetVersion
+	dv.Name = dataset
+	if !safeSQLIdent(shape.Table) {
+		return dv, fmt.Errorf("invalid dataset table %q", shape.Table)
+	}
+	table := "datasource." + shape.Table
+	noFetched := !shape.HasFetchedAt
+	var err error
+	switch shape.RowScope {
+	case "as_of":
+		if !safeSQLIdent(shape.DateCol) {
+			return dv, fmt.Errorf("invalid dataset date column %q", shape.DateCol)
+		}
+		// Change-point model: the rows applicable to an as-of date are all
+		// change points effective on/before it, not just that exact date.
+		if noFetched {
+			err = q(ctx, r.db).QueryRowContext(ctx,
+				`SELECT COALESCE(MAX(schema_version),0), COUNT(*) FROM `+table+
+					` WHERE `+shape.DateCol+` <= $1`, date,
+			).Scan(&dv.SchemaVersion, &dv.Rows)
+		} else {
+			err = q(ctx, r.db).QueryRowContext(ctx,
+				`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*)
+				 FROM `+table+` WHERE `+shape.DateCol+` <= $1`, date,
+			).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
+		}
+		return dv, err
+	case "snapshot_active":
+		// Active universe only; retired codes stay for history.
+		if noFetched {
+			err = q(ctx, r.db).QueryRowContext(ctx,
+				`SELECT COALESCE(MAX(schema_version),0), COUNT(*) FROM `+table+
+					` WHERE retired_date IS NULL`,
+			).Scan(&dv.SchemaVersion, &dv.Rows)
+		} else {
+			err = q(ctx, r.db).QueryRowContext(ctx,
+				`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*)
+				 FROM `+table+` WHERE retired_date IS NULL`,
+			).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
+		}
+		return dv, err
+	default: // "date"
+		if !safeSQLIdent(shape.DateCol) {
+			return dv, fmt.Errorf("invalid dataset date column %q", shape.DateCol)
+		}
+		if noFetched {
+			err = q(ctx, r.db).QueryRowContext(ctx,
+				`SELECT COALESCE(MAX(schema_version),0), COUNT(*) FROM `+table+
+					` WHERE `+shape.DateCol+` = $1`, date,
+			).Scan(&dv.SchemaVersion, &dv.Rows)
+		} else {
+			err = q(ctx, r.db).QueryRowContext(ctx,
+				`SELECT COALESCE(MAX(schema_version),0), COALESCE(MAX(fetched_at),''), COUNT(*)
+				 FROM `+table+` WHERE `+shape.DateCol+` = $1`, date,
+			).Scan(&dv.SchemaVersion, &dv.FetchedAt, &dv.Rows)
+		}
+		return dv, err
 	}
 }
 
@@ -1070,18 +1096,13 @@ func (r *MetricRepository) UpsertAuto(ctx context.Context, m *model.StrategyMetr
 	return "updated", nil
 }
 
-// ledgerSources lists the canonical tables the coverage ledger mirrors. Snapshot
-// datasets (securities) and change-point datasets (free_float) are excluded:
-// their "coverage" is not one row per day.
-var ledgerSources = []struct {
+// LedgerSource is one dated canonical table mirrored into dataset_days. The
+// list is derived from the datasource dataset contract in the service layer
+// (snapshot and change-point datasets opt out via ledger_source=false).
+type LedgerSource struct {
 	Dataset string
 	Table   string
 	DateCol string
-}{
-	{"daily_bars", "daily_bars", "date"},
-	{"minute_bars", "minute_bars", "date"},
-	{"limit_pool", "limit_pool", "date"},
-	{"suspension", "suspension", "date"},
 }
 
 // LedgerHeal reports what a self-heal pass changed.
@@ -1109,10 +1130,17 @@ type LedgerHeal struct {
 // minute_bars) and therefore only runs at startup and after a backfill.
 //
 // fetch_runs is never touched: the audit trail of what was attempted survives.
-func (r *DatasourceRepository) HealLedger(ctx context.Context, from, to, cutoff string, trading []string, full bool) (LedgerHeal, error) {
+func (r *DatasourceRepository) HealLedger(
+	ctx context.Context, from, to, cutoff string, trading []string, full bool, ledgerSources []LedgerSource,
+) (LedgerHeal, error) {
 	var out LedgerHeal
 	if from == "" || to == "" || from > to {
 		return out, nil
+	}
+	for _, src := range ledgerSources {
+		if !safeSQLIdent(src.Table) || !safeSQLIdent(src.DateCol) {
+			return out, fmt.Errorf("invalid ledger source %q/%q", src.Table, src.DateCol)
+		}
 	}
 	conn := q(ctx, r.db)
 	now := time.Now().UTC().Format(time.RFC3339)

@@ -362,6 +362,8 @@ func (h *Handler) DatasourceBackfill(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "backfill_in_progress"})
 		case errors.Is(err, service.ErrInvalidBackfill):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		case errors.Is(err, service.ErrDatasourceUnavailable):
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "datasource service unavailable", "code": "datasource_unavailable"})
 		default:
 			writeError(c, err)
 		}
@@ -455,6 +457,8 @@ func (h *Handler) DatasourceBackfillRetry(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "backfill_in_progress"})
 		case errors.Is(err, service.ErrInvalidBackfill):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		case errors.Is(err, service.ErrDatasourceUnavailable):
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "datasource service unavailable", "code": "datasource_unavailable"})
 		default:
 			writeError(c, err)
 		}

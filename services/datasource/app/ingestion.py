@@ -59,16 +59,6 @@ def get_router(settings: Settings) -> SourceRouter:
 SHARP_DROP_RATIO = 0.5
 RAW_PAYLOAD_LIMIT = 4000
 
-# Datasets whose upstream legitimately has no rows for some days (a day before
-# its coverage window, or a genuinely empty list). Those days are recorded in
-# the coverage ledger as ``no_data`` instead of failing the run, so a historical
-# backfill can walk over uncovered days without being marked failed.
-NO_DATA_DATASETS = frozenset({"limit_pool", "suspension"})
-
-# Daily datasets must only be fetched after the session closes; a pre-close
-# request makes the upstream return the previous trading day's payload, which
-# would be stored under the requested date.
-CLOSE_CHECK_DATASETS = frozenset({"daily_bars", "limit_pool", "limit_reason"})
 MARKET_CLOSE_HOUR = 15
 MARKET_CLOSE_MINUTE = 5
 
@@ -161,20 +151,21 @@ def _dataset_row_count(
     spec = READ_SPECS.get(dataset)
     if spec is None:
         return 0
+    contract = DATASET_CONTRACTS.get(dataset)
+    if contract is None:
+        return 0
     table = sql.Identifier(settings.datasource_schema, spec.table)
-    if dataset == "free_float":
+    if contract.row_scope == "as_of":
         # Change-point model: the rows applicable to an as-of date are all
         # change points effective on/before it, not just that exact date.
-        query = sql.SQL(
-            "SELECT count(*) FROM {} WHERE effective_date <= %s"
-        ).format(table)
+        query = sql.SQL("SELECT count(*) FROM {} WHERE {} <= %s").format(
+            table, sql.Identifier(spec.date_col or "date")
+        )
         params: tuple[Any, ...] = (date,)
-    elif dataset == "securities":
+    elif contract.row_scope == "snapshot_active":
         # Only the active universe counts; retired codes stay in the table for
         # history but are no longer part of "how many stocks today".
-        query = sql.SQL(
-            "SELECT count(*) FROM {} WHERE retired_date IS NULL"
-        ).format(table)
+        query = sql.SQL("SELECT count(*) FROM {} WHERE retired_date IS NULL").format(table)
         params = ()
     elif spec.date_col is None:
         query = sql.SQL("SELECT count(*) FROM {}").format(table)
@@ -196,12 +187,15 @@ def _coverage_count(conn: Any, settings: Settings, dataset: str, day: str) -> in
     a day with 5,000 rows can still be 20 codes of 240 bars, so counting rows
     would call a barely-started session complete.
     """
-    if DATASET_CONTRACTS.get(dataset, None) and dataset == "minute_bars":
+    contract = DATASET_CONTRACTS.get(dataset)
+    if contract is not None and contract.coverage_unit == "codes":
         spec = READ_SPECS[dataset]
         table = sql.Identifier(settings.datasource_schema, spec.table)
         with conn.cursor() as cur:
             cur.execute(
-                sql.SQL("SELECT count(DISTINCT code) FROM {} WHERE date = %s").format(table),
+                sql.SQL("SELECT count(DISTINCT code) FROM {} WHERE {} = %s").format(
+                    table, sql.Identifier(spec.date_col or "date")
+                ),
                 (day,),
             )
             return int(cur.fetchone()[0])
@@ -537,14 +531,14 @@ def _record_dataset_day(
     _upsert_dataset_days(settings, [(dataset, date, day_status, rows, error_code)])
 
 
-def _record_free_float_range(
-    settings: Settings, start: str, end: str, rows: list[dict[str, Any]]
+def _record_change_point_range(
+    settings: Settings, dataset: str, start: str, end: str, rows: list[dict[str, Any]]
 ) -> None:
-    """Record coverage for every day of a free_float change-point range fetch.
+    """Record coverage for every day of a change-point (as-of) range fetch.
 
-    A range fetch answers "all equity change points inside the window", so every
-    day in [start, end] is collected; ``rows`` counts the change points that
-    became effective on that day.
+    A range fetch answers "all change points inside the window", so every day
+    in [start, end] is collected; ``rows`` counts the change points that became
+    effective on that day.
     """
     try:
         day = datetime.strptime(start, "%Y-%m-%d").date()
@@ -557,15 +551,16 @@ def _record_free_float_range(
         stop = today
     if day > stop:
         return
+    date_col = READ_SPECS[dataset].date_col or "date"
     counts: dict[str, int] = {}
     for row in rows:
-        key = str(row.get("effective_date") or "")
+        key = str(row.get(date_col) or "")
         if key:
             counts[key] = counts.get(key, 0) + 1
     entries: list[tuple[str, str, str, int, str | None]] = []
     while day <= stop:
         iso = day.isoformat()
-        entries.append(("free_float", iso, "success", counts.get(iso, 0), None))
+        entries.append((dataset, iso, "success", counts.get(iso, 0), None))
         day += timedelta(days=1)
     _upsert_dataset_days(settings, entries)
 
@@ -757,8 +752,9 @@ def validate_rows(
     to other explicitly-empty-capable runs (e.g. a bounded free_float
     change-point window with no changes).
     """
+    contract = DATASET_CONTRACTS.get(dataset)
     if not rows:
-        if allow_empty or dataset == "suspension":
+        if allow_empty or (contract is not None and contract.accept_empty_rows):
             return True, ""
         return False, "empty result set"
 
@@ -962,7 +958,8 @@ def _run_fetch(
     raises ``invalid_data`` (mapped to 502).
     """
     spec = WRITE_SPECS[dataset]
-    if dataset in CLOSE_CHECK_DATASETS:
+    contract = DATASET_CONTRACTS[dataset]
+    if contract.close_check:
         day = params.get("date")
         if day and not _session_closed(str(day)):
             raise ProviderError(
@@ -1117,10 +1114,10 @@ def _run_fetch(
 
         # Incremental runs only fetch the missing subset, so a sharp-drop check
         # against the last full run would falsely reject them. Skip it there.
-        # A bounded free_float change-point window may legitimately hold no
+        # A bounded change-point (as-of) window may legitimately hold no
         # changes, so an empty result is valid there too.
-        bounded_ff_range = (
-            dataset == "free_float"
+        bounded_change_range = (
+            contract.row_scope == "as_of"
             and not params.get("date")
             and bool(params.get("start") and params.get("end"))
         )
@@ -1130,14 +1127,14 @@ def _run_fetch(
         valid, reason = validate_rows(
             dataset,
             result.rows,
-            None if incremental or bounded_ff_range else previous,
-            allow_empty=bounded_ff_range,
+            None if incremental or bounded_change_range else previous,
+            allow_empty=bounded_change_range,
         )
         force_whole_day = (
             force
             and READ_SPECS[dataset].date_col is not None
             and not spec.change_only
-            and dataset not in ("minute_bars", "securities")
+            and contract.coverage_unit != "codes"
             and not fetch_params.get("codes")
             and not fetch_params.get("code")
             and bool(fetch_params.get("date"))
@@ -1187,7 +1184,6 @@ def _run_fetch(
             force
             and READ_SPECS[dataset].date_col is not None
             and not spec.change_only
-            and dataset != "securities"
         ):
             # Explicit re-fetch: replace the scoped rows and report the change.
             written, diff = _force_replace(
@@ -1195,7 +1191,7 @@ def _run_fetch(
             )
         else:
             written = _upsert(settings, spec, result.rows)
-        if dataset == "securities":
+        if contract.row_scope == "snapshot_active":
             # Track the active universe and detect retirements for this day.
             _update_security_universe(
                 settings, result.rows, day_date or datetime.now().date().isoformat()
@@ -1203,7 +1199,7 @@ def _run_fetch(
         # A range fetch (backfill batch) carries no single date, so attribute
         # the stored rows to every day it covers.
         if (
-            dataset != "free_float"
+            not bounded_change_range
             and not params.get("date")
             and params.get("start")
             and params.get("end")
@@ -1211,12 +1207,12 @@ def _run_fetch(
             _record_dated_range(
                 settings, dataset, str(params["start"]), str(params["end"])
             )
-        if bounded_ff_range:
+        if bounded_change_range:
             # Attribute the change-point window to every day it covers so the
             # coverage ledger reflects the backfill instead of leaving the whole
             # range "never collected".
-            _record_free_float_range(
-                settings, str(params["start"]), str(params["end"]), result.rows
+            _record_change_point_range(
+                settings, dataset, str(params["start"]), str(params["end"]), result.rows
             )
         elapsed_ms = int((time.monotonic() - started) * 1000)
         attempts.append(
@@ -1250,7 +1246,7 @@ def _run_fetch(
     only_out_of_range = bool(real_attempts) and all(
         a.get("code") == "out_of_range" for a in real_attempts
     )
-    if only_out_of_range and dataset in NO_DATA_DATASETS:
+    if only_out_of_range and contract.no_data_on_out_of_range:
         # The upstream genuinely does not cover this day (outside its retained
         # window / no announcement). That is "no data", not a failure: record it
         # in the ledger as no_data and let a historical backfill continue.

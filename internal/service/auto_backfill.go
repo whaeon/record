@@ -59,6 +59,7 @@ func (s *SchedulerService) maybeAutoBackfill(ctx context.Context, force bool) {
 	if !s.autoEnabled {
 		return
 	}
+	s.syncContract(ctx)
 	s.autoMu.Lock()
 	defer s.autoMu.Unlock()
 	if s.autoPaused {
@@ -132,8 +133,8 @@ func (s *SchedulerService) maybeAutoBackfill(ctx context.Context, force bool) {
 	s.autoLastRun = now
 	// Rotate across datasets so a large backlog in one dataset does not starve
 	// the others; each cycle still visits them in priority order.
-	if len(s.autoDatasets) > 0 {
-		s.autoCursor = (plan.idx + 1) % len(s.autoDatasets)
+	if datasets, _, _ := s.autoBackfillState(); len(datasets) > 0 {
+		s.autoCursor = (plan.idx + 1) % len(datasets)
 	}
 	log.Printf("auto-backfill: created job #%d %s", job.ID, s.autoLastPlan)
 }
@@ -145,7 +146,7 @@ func (s *SchedulerService) retryAutoJob(ctx context.Context, day string, jobs []
 		}
 		// A dataset removed from the planner (or a one-off test dataset) must
 		// not be revived by retries.
-		if !containsString(s.autoDatasets, job.Dataset) {
+		if datasets, _, _ := s.autoBackfillState(); !containsString(datasets, job.Dataset) {
 			continue
 		}
 		// Only retry jobs created today: an old failure should not be revived
@@ -250,31 +251,33 @@ func (s *SchedulerService) planAutoBackfill(ctx context.Context, now time.Time, 
 		return nil, nil
 	}
 	contract := s.contractMap()
-	n := len(s.autoDatasets)
+	autoDatasets, _, _ := s.autoBackfillState()
+	n := len(autoDatasets)
+	if n == 0 {
+		return nil, nil
+	}
 	for offset := 0; offset < n; offset++ {
 		idx := (s.autoCursor + offset) % n
-		dataset := s.autoDatasets[idx]
-		if dataset == "securities" {
+		dataset := autoDatasets[idx]
+		spec, hasSpec := contract[dataset]
+		if !hasSpec || !spec.Backfillable {
 			continue
 		}
 		// A range unit writes rows for every day it touches, so a day can look
 		// "successful" after one code batch. Judge coverage with the contract's
-		// effective floor, not a hard-coded number: for daily_bars that is
-		// 90% of the active universe, so a day with 1,573 of 5,583 codes is a
-		// gap and gets filled, while a complete day is left alone.
-		spec, hasSpec := contract[dataset]
+		// effective floor (e.g. relative coverage of the reference universe),
+		// not a hard-coded number.
 		referenceRows := 0
-		if hasSpec && spec.CoverageOf == "securities" {
-			if n, cerr := s.ds.ActiveSecurityCount(ctx); cerr == nil {
-				referenceRows = n
+		if spec.CoverageOf != "" {
+			if ref, cerr := s.ds.DatasetVersion(ctx, spec.CoverageOf, ""); cerr == nil {
+				referenceRows = ref.Rows
 			}
 		}
-		// Only coverage-relative contracts can use the ledger's per-day row
-		// count this way. free_float's ledger counts change points effective
-		// that day (usually 0-5), so its 500-row contract would mark every day
-		// as a gap; those datasets keep the old "has a success row" rule.
+		// Only coverage-relative contracts use the ledger's per-day row count
+		// this way; event/change-point datasets have no coverage_of and keep
+		// the "has a success row" rule.
 		minRows := 0
-		if hasSpec && spec.CoverageOf != "" {
+		if spec.CoverageOf != "" {
 			minRows = effectiveFloor(spec, referenceRows)
 		}
 		covered, err := s.ds.CoveredDates(ctx, dataset, from, to, minRows)
@@ -289,8 +292,8 @@ func (s *SchedulerService) planAutoBackfill(ctx context.Context, now time.Time, 
 		start := nthTradingDayBefore(newest, s.autoRangeDays-1)
 
 		params := map[string]any{"_auto": true}
-		switch dataset {
-		case "daily_bars":
+		switch spec.BackfillUnit {
+		case "code_batch":
 			secs, serr := s.ds.Securities(ctx)
 			if serr != nil {
 				return nil, serr
@@ -314,7 +317,7 @@ func (s *SchedulerService) planAutoBackfill(ctx context.Context, now time.Time, 
 				// smaller dataset use the remaining budget and try tomorrow.
 				continue
 			}
-		case "free_float":
+		case "range":
 			// One range unit regardless of length.
 		default:
 			days := len(missingTradingDays(start, newest, nil))
@@ -337,20 +340,25 @@ func (s *SchedulerService) planAutoBackfill(ctx context.Context, now time.Time, 
 }
 
 func (s *SchedulerService) AutoBackfillStatus(ctx context.Context) model.AutoBackfillStatus {
+	s.syncContract(ctx)
 	now := time.Now().In(marketLocation)
+	autoDatasets, autoExcluded, autoUnknown := s.autoBackfillState()
 	s.autoMu.Lock()
 	status := model.AutoBackfillStatus{
-		Enabled:      s.autoEnabled,
-		Paused:       s.autoPaused,
-		Window:       s.autoWindow,
-		WindowActive: s.autoWindowActive(now),
-		UnitsToday:   s.autoUnitsToday,
-		MaxUnits:     s.autoMaxUnits,
-		LookbackDays: s.autoLookbackDays,
-		RangeDays:    s.autoRangeDays,
-		MaxAttempts:  s.autoMaxAttempts,
-		Datasets:     append([]string{}, s.autoDatasets...),
-		LastPlan:     s.autoLastPlan,
+		Enabled:          s.autoEnabled,
+		Paused:           s.autoPaused,
+		Window:           s.autoWindow,
+		WindowActive:     s.autoWindowActive(now),
+		UnitsToday:       s.autoUnitsToday,
+		MaxUnits:         s.autoMaxUnits,
+		LookbackDays:     s.autoLookbackDays,
+		RangeDays:        s.autoRangeDays,
+		MaxAttempts:      s.autoMaxAttempts,
+		Datasets:         autoDatasets,
+		ExcludedDatasets: autoExcluded,
+		UnknownOverride:  autoUnknown,
+		ExplicitOverride: append([]string{}, s.autoExplicit...),
+		LastPlan:         s.autoLastPlan,
 	}
 	if s.autoUnitsDay != now.Format("2006-01-02") {
 		status.UnitsToday = 0

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 
+from app import ingestion
 from app.catalog import DATASET_DISPLAY, FIELD_LABELS, SOURCE_LABELS, metadata_payload
 from app.contract import contract_payload
 from app.provider.base import DATASETS
@@ -30,6 +31,32 @@ class DatasetMetadataTest(unittest.TestCase):
     def test_date_column_label_is_available(self) -> None:
         self.assertIn("date", FIELD_LABELS)
         self.assertTrue(FIELD_LABELS["date"])
+
+    def test_contract_exposes_collection_shape_for_go(self) -> None:
+        contracts = {item["name"]: item for item in contract_payload()}
+        self.assertTrue(contracts["daily_bars"]["close_check"])
+        self.assertTrue(contracts["daily_bars"]["backfill_unit"] == "code_batch")
+        self.assertTrue(contracts["limit_pool"]["no_data_on_out_of_range"])
+        self.assertEqual(contracts["limit_pool"]["min_schema_version"], 3)
+        self.assertEqual(contracts["free_float"]["row_scope"], "as_of")
+        self.assertFalse(contracts["free_float"]["ledger_source"])
+        self.assertFalse(contracts["securities"]["ledger_source"])
+        self.assertTrue(contracts["limit_reason"]["ledger_source"])
+        self.assertEqual(contracts["minute_bars"]["coverage_unit"], "codes")
+        self.assertFalse(contracts["minute_bars"]["auto_backfill"])
+        self.assertEqual(contracts["suspension"]["backfill_unit"], "trading_day")
+        self.assertEqual(contracts["securities"]["table"], "securities")
+        self.assertIsNone(contracts["securities"]["date_col"])
+        self.assertFalse(contracts["minute_bars"]["has_fetched_at"])
+        for name in DATASETS:
+            c = contracts[name]
+            self.assertIn("row_scope", c)
+            self.assertIn("backfill_unit", c)
+            self.assertIn("auto_backfill", c)
+
+    def test_parallel_dataset_constants_removed(self) -> None:
+        self.assertFalse(hasattr(ingestion, "NO_DATA_DATASETS"))
+        self.assertFalse(hasattr(ingestion, "CLOSE_CHECK_DATASETS"))
 
 
 if __name__ == "__main__":

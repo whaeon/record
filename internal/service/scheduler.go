@@ -104,7 +104,10 @@ type SchedulerService struct {
 	autoLookbackDays int
 	autoRangeDays    int
 	autoMaxAttempts  int
+	autoExplicit     []string
 	autoDatasets     []string
+	autoExcluded     []string
+	autoUnknown      []string
 	autoPaused       bool
 	autoMu           sync.Mutex
 	autoUnitsDay     string
@@ -134,37 +137,21 @@ func NewSchedulerService(
 		deadline = "23:00"
 	}
 	interval := 15 * time.Minute
-	if raw := os.Getenv("SCHEDULE_RETRY_INTERVAL_SECONDS"); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("SCHEDULE_RETRY_INTERVAL_SECONDS")); raw != "" {
 		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
 			interval = time.Duration(v) * time.Second
+		} else {
+			log.Printf("scheduler: WARNING invalid SCHEDULE_RETRY_INTERVAL_SECONDS=%q; using default %s", raw, interval)
 		}
 	}
-	enabled := true
-	if raw := os.Getenv("SCHEDULE_ENABLED"); raw != "" {
-		if v, err := strconv.ParseBool(raw); err == nil {
-			enabled = v
-		}
-	}
-	var explicit []string
-	if raw := strings.TrimSpace(os.Getenv("SCHEDULE_DATASETS")); raw != "" {
-		parts := []string{}
-		for _, p := range strings.Split(raw, ",") {
-			if p = strings.TrimSpace(p); p != "" {
-				parts = append(parts, p)
-			}
-		}
-		if len(parts) > 0 {
-			explicit = parts
-		}
-	}
-	autoEnabled := true
-	if raw := os.Getenv("AUTO_BACKFILL_ENABLED"); raw != "" {
-		if v, err := strconv.ParseBool(raw); err == nil {
-			autoEnabled = v
-		}
-	}
+	enabled := envBool("SCHEDULE_ENABLED", true)
+	explicit := splitEnvList("SCHEDULE_DATASETS")
+	autoEnabled := envBool("AUTO_BACKFILL_ENABLED", true)
 	autoWindow := strings.TrimSpace(os.Getenv("AUTO_BACKFILL_WINDOW"))
 	if autoWindow == "" {
+		autoWindow = "20:00-08:00"
+	} else if !validWindow(autoWindow) {
+		log.Printf("scheduler: WARNING invalid AUTO_BACKFILL_WINDOW=%q; using default 20:00-08:00", autoWindow)
 		autoWindow = "20:00-08:00"
 	}
 	autoStartMin, autoEndMin := parseWindowMinutes(autoWindow)
@@ -172,18 +159,7 @@ func NewSchedulerService(
 	autoLookback := envInt("AUTO_BACKFILL_LOOKBACK_DAYS", 365)
 	autoRange := envInt("AUTO_BACKFILL_RANGE_DAYS", 20)
 	autoAttempts := envInt("AUTO_BACKFILL_MAX_ATTEMPTS", 3)
-	autoDatasets := []string{"daily_bars", "limit_pool", "limit_reason", "suspension", "free_float"}
-	if raw := strings.TrimSpace(os.Getenv("AUTO_BACKFILL_DATASETS")); raw != "" {
-		parsed := []string{}
-		for _, p := range strings.Split(raw, ",") {
-			if p = strings.TrimSpace(p); p != "" {
-				parsed = append(parsed, p)
-			}
-		}
-		if len(parsed) > 0 {
-			autoDatasets = parsed
-		}
-	}
+	autoExplicit := splitEnvList("AUTO_BACKFILL_DATASETS")
 	return &SchedulerService{
 		db:               database,
 		ds:               ds,
@@ -208,19 +184,60 @@ func NewSchedulerService(
 		autoLookbackDays: autoLookback,
 		autoRangeDays:    autoRange,
 		autoMaxAttempts:  autoAttempts,
-		autoDatasets:     autoDatasets,
+		autoExplicit:     autoExplicit,
 		autoRetried:      map[int64]bool{},
 	}
 }
 
-// envInt reads a positive integer env var with a default.
+// envInt reads a positive integer env var with a default, warning on invalid input.
 func envInt(key string, def int) int {
-	if raw := os.Getenv(key); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
-			return v
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		log.Printf("scheduler: WARNING invalid %s=%q; using default %d", key, raw, def)
+		return def
+	}
+	return v
+}
+
+func envBool(key string, def bool) bool {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		log.Printf("scheduler: WARNING invalid %s=%q; using default %v", key, raw, def)
+		return def
+	}
+	return v
+}
+
+func splitEnvList(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	out := make([]string, 0)
+	for _, part := range strings.Split(raw, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
 		}
 	}
-	return def
+	return out
+}
+
+func validWindow(raw string) bool {
+	parts := strings.Split(raw, "-")
+	if len(parts) != 2 {
+		return false
+	}
+	_, ok1 := parseHHMM(parts[0])
+	_, ok2 := parseHHMM(parts[1])
+	return ok1 && ok2
 }
 
 // parseWindowMinutes parses "HH:MM-HH:MM" into start/end minutes.
@@ -362,6 +379,7 @@ func (s *SchedulerService) applyContract(list []DatasetContract) {
 			defaults = append(defaults, c.Name)
 		}
 	}
+	autoEffective, autoExcluded, autoUnknown := resolveAutoBackfillDatasets(list, s.autoExplicit)
 	s.contractMu.Lock()
 	s.contract = list
 	s.contractAt = time.Now()
@@ -370,6 +388,9 @@ func (s *SchedulerService) applyContract(list []DatasetContract) {
 	s.defaults = defaults
 	s.excluded = excluded
 	s.unknown = unknown
+	s.autoDatasets = autoEffective
+	s.autoExcluded = autoExcluded
+	s.autoUnknown = autoUnknown
 	s.contractMu.Unlock()
 	s.logContractWarnings()
 }
@@ -381,12 +402,20 @@ func (s *SchedulerService) logContractWarnings() {
 	s.contractMu.RLock()
 	excluded := append([]string{}, s.excluded...)
 	unknown := append([]string{}, s.unknown...)
+	autoExcluded := append([]string{}, s.autoExcluded...)
+	autoUnknown := append([]string{}, s.autoUnknown...)
 	s.contractMu.RUnlock()
 	if len(excluded) > 0 {
 		log.Printf("scheduler: WARNING SCHEDULE_DATASETS excludes auto-scheduled datasets: %s", strings.Join(excluded, ", "))
 	}
 	if len(unknown) > 0 {
 		log.Printf("scheduler: WARNING SCHEDULE_DATASETS names unknown datasets: %s", strings.Join(unknown, ", "))
+	}
+	if len(autoExcluded) > 0 {
+		log.Printf("scheduler: WARNING AUTO_BACKFILL_DATASETS excludes auto-backfill datasets: %s", strings.Join(autoExcluded, ", "))
+	}
+	if len(autoUnknown) > 0 {
+		log.Printf("scheduler: WARNING AUTO_BACKFILL_DATASETS names unknown datasets: %s", strings.Join(autoUnknown, ", "))
 	}
 }
 
@@ -449,6 +478,47 @@ func resolveScheduleDatasets(list []DatasetContract, explicit []string) (effecti
 		}
 	}
 	return effective, excluded, unknown
+}
+
+// resolveAutoBackfillDatasets derives the automatic backfill set from the
+// dataset contract (auto_backfill is the default set, explicit env is an
+// include override). Unknown names and excluded defaults stay visible.
+func resolveAutoBackfillDatasets(list []DatasetContract, explicit []string) (effective, excluded, unknown []string) {
+	if len(explicit) == 0 {
+		for _, c := range list {
+			if c.AutoBackfill {
+				effective = append(effective, c.Name)
+			}
+		}
+		return effective, nil, nil
+	}
+	want := make(map[string]struct{}, len(explicit))
+	for _, name := range explicit {
+		want[name] = struct{}{}
+	}
+	known := make(map[string]struct{}, len(list))
+	for _, c := range list {
+		known[c.Name] = struct{}{}
+		if _, ok := want[c.Name]; ok {
+			effective = append(effective, c.Name)
+		} else if c.AutoBackfill {
+			excluded = append(excluded, c.Name)
+		}
+	}
+	for _, name := range explicit {
+		if _, ok := known[name]; !ok {
+			unknown = append(unknown, name)
+		}
+	}
+	return effective, excluded, unknown
+}
+
+func (s *SchedulerService) autoBackfillState() (datasets, excluded, unknown []string) {
+	s.contractMu.RLock()
+	defer s.contractMu.RUnlock()
+	return append([]string{}, s.autoDatasets...),
+		append([]string{}, s.autoExcluded...),
+		append([]string{}, s.autoUnknown...)
 }
 
 func (s *SchedulerService) tickLoop() {
@@ -719,10 +789,11 @@ func (s *SchedulerService) collectDatasets(ctx context.Context, date string, dat
 		}}
 	}
 	steps := make([]model.ScheduleStep, 0, len(datasets))
+	contract := s.contractMap()
 	for _, dataset := range datasets {
 		step := model.ScheduleStep{Name: dataset}
 		params := map[string]any{}
-		if dataset != "securities" {
+		if spec, ok := contract[dataset]; !ok || !spec.Snapshot {
 			params["date"] = date
 		}
 		if force {
@@ -1102,40 +1173,40 @@ func unitParams(base map[string]any) map[string]any {
 	return out
 }
 
-// backfillUnitsForRange expands a job range into per-day units, but only over
-// trading days for datasets whose upstream publishes nothing on weekends and
-// holidays (limit_pool / limit_reason / suspension). Asking for a non-trading
-// day would only add a no_data ledger row that can never become real data.
-func backfillUnitsForRange(dataset, from, to string) ([]string, error) {
+// backfillUnitDates expands a job range into per-day units. trading_day units
+// skip weekends/holidays (the upstream publishes nothing there); day units
+// include every calendar day.
+func backfillUnitDates(unit, from, to string) ([]string, error) {
 	days, err := dateRange(from, to)
 	if err != nil {
 		return nil, err
 	}
-	switch dataset {
-	case "limit_pool", "limit_reason", "suspension":
-		trading := make([]string, 0, len(days))
-		for _, day := range days {
-			if calendar.IsTradingDay(day) {
-				trading = append(trading, day)
-			}
-		}
-		return trading, nil
-	default:
+	if unit != "trading_day" {
 		return days, nil
 	}
+	trading := make([]string, 0, len(days))
+	for _, day := range days {
+		if calendar.IsTradingDay(day) {
+			trading = append(trading, day)
+		}
+	}
+	return trading, nil
 }
 
-// buildBackfillUnits materializes the job's units. daily_bars jobs produce one
-// unit per code batch, free_float one change-point range, and every other
-// dataset one unit per (trading) day. A retry job filters down to the units
-// recorded in _retry_units.
-func (s *SchedulerService) buildBackfillUnits(job *model.BackfillJob) ([]backfillUnit, error) {
+// buildBackfillUnits materializes the job's units from the dataset contract's
+// backfill_unit: code_batch -> one unit per code batch, range -> one range
+// unit, day/trading_day -> one unit per date. A retry job filters down to the
+// units recorded in _retry_units.
+func (s *SchedulerService) buildBackfillUnits(job *model.BackfillJob, spec DatasetContract) ([]backfillUnit, error) {
 	units := make([]backfillUnit, 0)
-	switch {
-	case job.Dataset == "daily_bars" && job.Params["_codes"] != nil:
+	switch spec.BackfillUnit {
+	case "code_batch":
+		if job.Params["_codes"] == nil {
+			return nil, fmt.Errorf("%s job has no code plan", job.Dataset)
+		}
 		codes := toStringSlice(job.Params["_codes"])
 		if len(codes) == 0 {
-			return nil, fmt.Errorf("daily_bars job has no code plan")
+			return nil, fmt.Errorf("%s job has no code plan", job.Dataset)
 		}
 		batch := batchSizeFromParams(job.Params)
 		start, _ := job.Params["start"].(string)
@@ -1157,16 +1228,15 @@ func (s *SchedulerService) buildBackfillUnits(job *model.BackfillJob) ([]backfil
 				},
 			})
 		}
-	case job.Dataset == "free_float":
-		// free_float stores equity change points, so a range is one unit: the
-		// adapter returns every change point inside [From, To] in one request.
+	case "range":
+		// A change-point dataset answers a whole range in one request.
 		units = append(units, backfillUnit{
 			Key:    "range",
-			Label:  fmt.Sprintf("%s~%s · 股本变更点", job.From, job.To),
+			Label:  fmt.Sprintf("%s~%s · 区间", job.From, job.To),
 			Params: map[string]any{"start": job.From, "end": job.To},
 		})
 	default:
-		days, err := backfillUnitsForRange(job.Dataset, job.From, job.To)
+		days, err := backfillUnitDates(spec.BackfillUnit, job.From, job.To)
 		if err != nil {
 			return nil, err
 		}
@@ -1216,26 +1286,29 @@ func (s *SchedulerService) CreateBackfillJob(ctx context.Context, dataset, from,
 	if params == nil {
 		params = map[string]any{}
 	}
+	spec, serr := s.ds.DatasetPolicy(ctx, dataset)
+	if serr != nil {
+		if errors.Is(serr, ErrUnknownDataset) {
+			return nil, fmt.Errorf("%w: unknown dataset %q", ErrInvalidBackfill, dataset)
+		}
+		return nil, serr
+	}
 	jobParams := params
 	var totalUnits int
 	var err error
-	// daily_bars is fetched as ranges per code batch (never one full-market
-	// request per day), so its units are code batches, not calendar days.
-	if dataset == "daily_bars" {
+	// The contract's backfill_unit defines how a range is split into units.
+	if spec.BackfillUnit == "code_batch" {
 		jobParams, totalUnits, err = s.planDailyBarsRange(ctx, from, to, params)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		// Derive the unit count from the same plan the worker executes, so
-		// datasets with a non-day unit shape (free_float change-point range)
-		// report the right total.
 		units, uerr := s.buildBackfillUnits(&model.BackfillJob{
 			Dataset: dataset,
 			From:    from,
 			To:      to,
 			Params:  params,
-		})
+		}, spec)
 		if uerr != nil {
 			return nil, uerr
 		}
@@ -1364,12 +1437,16 @@ func (s *SchedulerService) RetryBackfillJob(ctx context.Context, id int64) (*mod
 			params[k] = v
 		}
 		params["_retry_units"] = src.FailedUnitKeys
+		spec, perr := s.ds.DatasetPolicy(ctx, src.Dataset)
+		if perr != nil {
+			return perr
+		}
 		units, uerr := s.buildBackfillUnits(&model.BackfillJob{
 			Dataset: src.Dataset,
 			From:    src.From,
 			To:      src.To,
 			Params:  params,
-		})
+		}, spec)
 		if uerr != nil {
 			return uerr
 		}
@@ -1437,7 +1514,11 @@ func (s *SchedulerService) runNextBackfill() {
 // executeBackfill runs the job's remaining units, persisting progress after
 // each unit so a restart resumes from the next one.
 func (s *SchedulerService) executeBackfill(ctx context.Context, job *model.BackfillJob) error {
-	units, err := s.buildBackfillUnits(job)
+	spec, perr := s.ds.DatasetPolicy(ctx, job.Dataset)
+	if perr != nil {
+		return s.backfill.Finalize(ctx, job.ID, "failed", truncateError(perr.Error()), nowISO(), nowISO())
+	}
+	units, err := s.buildBackfillUnits(job, spec)
 	if err != nil {
 		return s.backfill.Finalize(ctx, job.ID, "failed", truncateError(err.Error()), nowISO(), nowISO())
 	}

@@ -66,7 +66,7 @@ func main() {
 	datasourceSvc := service.NewDatasourceService(os.Getenv("DATASOURCE_URL"), dsRepo)
 	selectionSvc := service.NewSelectionService(datasourceSvc, dsRepo, metricRepo)
 	backtestSvc := service.NewBacktestService(
-		database, repository.NewBacktestRepository(database), strategyRepo, dsRepo, selectionSvc,
+		database, repository.NewBacktestRepository(database), strategyRepo, dsRepo, datasourceSvc, selectionSvc,
 	)
 	schedulerSvc := service.NewSchedulerService(
 		database, datasourceSvc, selectionSvc,

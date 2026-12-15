@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -134,5 +135,94 @@ func TestEffectiveFloor(t *testing.T) {
 		if got := effectiveFloor(c.spec, c.ref); got != c.want {
 			t.Fatalf("%s: got %d want %d", c.name, got, c.want)
 		}
+	}
+}
+
+func TestResolveAutoBackfillDatasetsFromContract(t *testing.T) {
+	list := []DatasetContract{
+		{Name: "securities", Backfillable: false, AutoBackfill: false},
+		{Name: "daily_bars", Backfillable: true, AutoBackfill: true},
+		{Name: "minute_bars", Backfillable: true, AutoBackfill: false},
+		{Name: "limit_reason", Backfillable: true, AutoBackfill: true},
+	}
+	effective, excluded, unknown := resolveAutoBackfillDatasets(list, nil)
+	if len(effective) != 2 || effective[0] != "daily_bars" || effective[1] != "limit_reason" {
+		t.Fatalf("default effective = %v", effective)
+	}
+	if len(excluded) != 0 || len(unknown) != 0 {
+		t.Fatalf("default excluded=%v unknown=%v", excluded, unknown)
+	}
+
+	effective, excluded, unknown = resolveAutoBackfillDatasets(list, []string{"limit_reason", "bogus"})
+	if len(effective) != 1 || effective[0] != "limit_reason" {
+		t.Fatalf("override effective = %v", effective)
+	}
+	if len(excluded) != 1 || excluded[0] != "daily_bars" {
+		t.Fatalf("override excluded = %v", excluded)
+	}
+	if len(unknown) != 1 || unknown[0] != "bogus" {
+		t.Fatalf("override unknown = %v", unknown)
+	}
+}
+
+func TestBackfillUnitsFollowContractShape(t *testing.T) {
+	s := &SchedulerService{}
+	tradingSpec := DatasetContract{Name: "limit_pool", BackfillUnit: "trading_day"}
+	for _, job := range []*model.BackfillJob{
+		{Dataset: "limit_pool", From: "2026-12-11", To: "2026-12-14"},
+	} {
+		units, err := s.buildBackfillUnits(job, tradingSpec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Friday 12-11 and Monday 12-14; weekend skipped.
+		if len(units) != 2 || units[0].Key != "2026-12-11" || units[1].Key != "2026-12-14" {
+			t.Fatalf("trading_day units = %+v", units)
+		}
+	}
+
+	daySpec := DatasetContract{Name: "minute_bars", BackfillUnit: "day"}
+	units, err := s.buildBackfillUnits(&model.BackfillJob{
+		Dataset: "minute_bars", From: "2026-12-11", To: "2026-12-13",
+	}, daySpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(units) != 3 {
+		t.Fatalf("day units = %d, want 3", len(units))
+	}
+
+	rangeSpec := DatasetContract{Name: "free_float", BackfillUnit: "range"}
+	units, err = s.buildBackfillUnits(&model.BackfillJob{
+		Dataset: "free_float", From: "2026-12-01", To: "2026-12-31",
+	}, rangeSpec)
+	if err != nil || len(units) != 1 || units[0].Key != "range" {
+		t.Fatalf("range units = %+v err=%v", units, err)
+	}
+
+	batchSpec := DatasetContract{Name: "daily_bars", BackfillUnit: "code_batch"}
+	codes := make([]any, 25)
+	for i := range codes {
+		codes[i] = fmt.Sprintf("%06d", i+1)
+	}
+	units, err = s.buildBackfillUnits(&model.BackfillJob{
+		Dataset: "daily_bars", From: "2026-12-11", To: "2026-12-12",
+		Params: map[string]any{"_codes": codes, "_batch_size": float64(10), "start": "2026-12-11", "end": "2026-12-12"},
+	}, batchSpec)
+	if err != nil || len(units) != 3 || units[0].Key != "0" || units[2].Key != "2" {
+		t.Fatalf("code_batch units = %+v err=%v", units, err)
+	}
+}
+
+func TestLedgerSourcesDerivedFromContractIncludeLimitReason(t *testing.T) {
+	contract := []DatasetContract{
+		{Name: "securities", Table: "securities", LedgerSource: false},
+		{Name: "limit_pool", Table: "limit_pool", DateCol: "date", LedgerSource: true},
+		{Name: "limit_reason", Table: "limit_reason", DateCol: "date", LedgerSource: true},
+		{Name: "free_float", Table: "free_float", DateCol: "effective_date", LedgerSource: false},
+	}
+	sources := ledgerSourcesFromContract(contract)
+	if len(sources) != 2 || sources[0].Dataset != "limit_pool" || sources[1].Dataset != "limit_reason" {
+		t.Fatalf("ledger sources = %+v", sources)
 	}
 }

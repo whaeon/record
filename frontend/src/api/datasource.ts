@@ -48,6 +48,18 @@ export type DatasetContract = {
   supports_range: boolean
   backfillable: boolean
   snapshot: boolean
+  table: string
+  date_col: string | null
+  has_fetched_at: boolean
+  row_scope: "date" | "as_of" | "snapshot_active"
+  coverage_unit: "rows" | "codes"
+  close_check: boolean
+  no_data_on_out_of_range: boolean
+  accept_empty_rows: boolean
+  backfill_unit: "day" | "trading_day" | "code_batch" | "range"
+  ledger_source: boolean
+  min_schema_version: number
+  auto_backfill: boolean
 }
 
 export type DatasetSummary = {
@@ -341,6 +353,9 @@ export type AutoBackfillStatus = {
   range_days: number
   max_attempts: number
   datasets: string[]
+  excluded_datasets?: string[]
+  unknown_override?: string[]
+  explicit_override?: string[]
   active_job_id: number
   active_dataset: string
   active_status: string

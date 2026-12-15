@@ -321,7 +321,7 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 	}
 
 	for _, ds := range []string{"securities", "daily_bars", "limit_pool", "free_float"} {
-		dv, err := s.repo.DatasetVersion(ctx, ds, date)
+		dv, err := s.ds.DatasetVersion(ctx, ds, date)
 		if err != nil {
 			return nil, err
 		}

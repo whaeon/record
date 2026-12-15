@@ -44,7 +44,8 @@ datasource 内的每个规范数据集只有一份声明（catalog / contract �
 - **读取/写入形态**：表、列与顺序、主键/冲突键、日期列与日期语义（按交易日 / 快照 / 变更时点 / 分钟）、是否逐行保存 `fetched_at`、是否可读参数。
 - **齐全判据**：行数下限、相对覆盖率（被引用数据集与比例）、是否允许空结果（仍须有当日成功记录）、快照新鲜度、变更点/特例校验。
 - **采集与调度**：是否纳入盘后自动采集、是否需收盘后校验、上游范围外是否记 `no_data`、是否支持区间、是否可补齐。
-- **补齐与台账**：补齐单元形状（自然日 / 交易日 / 代码批 / 整段变更点等）、台账是否按日镜像与自愈、快照/变更点台账口径。
+- **补齐与台账**：补齐单元形状（`day` 自然日 / `trading_day` 交易日 / `code_batch` 代码批 / `range` 整段变更点）、台账是否按日镜像与自愈、快照/变更点台账口径。
+- **形状字段落点**：上述契约以 `GET /contract` 返回的 `table` / `date_col` / `has_fetched_at` / `row_scope` / `coverage_unit` / `close_check` / `no_data_on_out_of_range` / `accept_empty_rows` / `backfill_unit` / `ledger_source` / `min_schema_version` / `auto_backfill` 字段声明，Go 只按字段通用逻辑处理，不按数据集名分支。
 - **依赖与来源约束**：依赖的数据集、需要 `codes` 等参数约束；Provider 实现与源优先级留在 Provider/路由内部，不进入对外数据集契约。
 
 新增或删除一个数据集，改动应只落在 datasource（声明 + Provider + 必要接口）及对应文档；Go 调度/补齐/台账和前端展示元数据应无需改动，除非确实新增业务能力或页面。

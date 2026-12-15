@@ -827,6 +827,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - `SCHEDULE_DEADLINE`（缺省 `23:00`，`HH:MM`）：当晚截止时间；到截止仍不齐则置会话 `needs_attention` 并停止当晚重试
 - `SCHEDULE_RETRY_INTERVAL_SECONDS`（缺省 900，即 15 分钟）：每轮重试间隔；仅外层节奏，防上游限流靠 T-58 的节流与增量
 - `SCHEDULE_DATASETS`（缺省空 = 完全按数据源服务契约的 `default_scheduled`）：显式覆盖采集集合，只能收窄/指定；被排除但契约标记应自动采集的数据集会在启动日志与 `/api/schedule/config` 的 `excluded_datasets` 中可见，未知名称记入 `unknown_override`；`securities` 为快照（无 date），其余带当日 date
+- 配置校验（T-120）：非法布尔/整数/时间窗环境变量在启动日志输出 WARNING 并回退缺省值，不再静默忽略；`SCHEDULE_DATASETS` / `AUTO_BACKFILL_DATASETS` 的未知数据集在启动日志与对应状态接口可见
 - 数据集契约：采集集合与齐全判据唯一来源为数据源服务 `GET /contract`（见「数据源服务」），主应用不得再内置数据集清单或按名称硬编码齐全阈值；契约不可用时本轮记 `skipped`，不写指标、不误判齐全
 - 休市短路：手动/重试/自动运行统一先判断交易日；非交易日直接记录 `skipped`（原因「非交易日，跳过采集」），不创建采集会话、不调用数据源。自动 tick 原本已跳过休市，本规则补齐手动与重试入口。
 - 执行流程：每轮只采集「当日未齐」的数据集（依赖 T-58 增量，已齐不重复抓）→ 重新判定各数据集是否齐全 → 全部齐全才调选股引擎写 `source='auto'` 指标；数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
@@ -848,7 +849,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - `AUTO_BACKFILL_LOOKBACK_DAYS`（缺省 365）：只规划最近 N 天内的缺口
 - `AUTO_BACKFILL_RANGE_DAYS`（缺省 20）：单次作业最多覆盖的交易日数（`daily_bars` / `free_float` 除外）
 - `AUTO_BACKFILL_MAX_ATTEMPTS`（缺省 3）：同一区间（数据集+起止）最多创建/重试次数，按作业历史累计（跨日、跨重启），超过后跳过，避免死循环
-- `AUTO_BACKFILL_DATASETS`（缺省集合以 `/api/datasource/auto-backfill` 返回的 `datasets` 为准；显式设置时规划顺序即优先级）：`securities` 为快照，不参与按日补齐
+- `AUTO_BACKFILL_DATASETS`（缺省集合由契约 `auto_backfill=true` 按规范顺序派生，见 `/api/datasource/auto-backfill` 返回的 `datasets`；显式设置时规划顺序即优先级）：`securities` 为快照，不参与按日补齐；未知数据集在启动日志与状态接口 `unknown_override` 告警，被排除的缺省项记入 `excluded_datasets`
 - 缺口来源：`datasource.dataset_days` 中 `no_data` 视为已覆盖；`success` 默认视为已覆盖，声明相对覆盖契约的数据集（如 `daily_bars`）还须达到契约有效门槛（`max(min_rows, coverage_of 行数 × coverage_ratio)`，区间批次会让整段日期先出现少量行，达到可交易规模才算补齐）；覆盖按数据集分别计算，新增数据集不需改动规划器
 - 规划规则：每分钟检查一次；仅当处于运行窗口、不在盘后自动采集时段（`SCHEDULE_TIME` ~ `SCHEDULE_DEADLINE`，即窗口与采集时段重叠时等到当日截止后再补）、无 pending/running 作业、且当日配额未用完时，取每个数据集「最近的缺口日」为一个区间终点，向过去取至多 `RANGE_DAYS` 个交易日；`daily_bars` 用全市场代码批（自动补齐固定批大小 100，批数超过当日剩余配额则跳过该数据集，留给次日）；`free_float` 整段区间为 1 个单元；数据集按配置顺序轮转（每次创建作业后切到下一个），避免单个大数据集的积压长期饿死其它数据集
 - 重试与熔断：自动作业失败后，下次运行时优先重试其失败单元，直至该区间达到 `MAX_ATTEMPTS`（按作业历史累计，跨日与重启后仍生效）；上游不可用/限流沿用采集器熔断，恢复后继续
@@ -881,12 +882,13 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /intraday　［已实现·T-91］　分钟线采集线程诊断：`{enabled, running, phase, in_session, trading_day, interval_seconds, poll_seconds, fast_seconds, backoff_seconds, consecutive_success, polls, bars, codes_last, last_poll_at, last_success_at, last_source, last_minute, last_error, rate_limited_at, rate_limit, breakers, spool, ledger_at, reconcile}`；采集关闭时返回 `{enabled:false}`。`phase` 为 `morning`/`lunch`/`afternoon`/`closed`
 - GET  /datasets　［已实现］　返回 `{datasets:[{name, supported, fetch_params, read_params, contract}]}`，覆盖全部规范数据集与当前可采集/可读取参数；`contract` 为该数据集的机器可读采集契约（见 `GET /contract`）
 - GET  /metadata　［已实现·T-119］　返回展示元数据 `{datasets:{name:{label,purpose}}, fields:{column:中文名}, sources:{source:显示名}}`；这是数据集中文名/用途、字段中文名与诊断源名显示的唯一来源，与 `contract` / `READ_SPECS` / `WRITE_SPECS` 启动断言一致，前端经 Go 代理读取，不本地维护字典；`sources` 仅用于运行记录/路由诊断展示，上游源名不进入数据集契约与数据读取接口
-- GET  /contract　［已实现］　返回 `{datasets:[{name, purpose, default_scheduled, min_rows, coverage_of, coverage_ratio, empty_ok, supports_range, backfillable, snapshot}]}`；这是数据集清单与调度齐全判据的唯一来源，主应用调度器据此决定采集集合与齐全判定，不得内置副本；`purpose` 取自同一份数据集展示元数据
+- GET  /contract　［已实现］　返回 `{datasets:[{name, purpose, default_scheduled, min_rows, coverage_of, coverage_ratio, empty_ok, supports_range, backfillable, snapshot, table, date_col, has_fetched_at, row_scope, coverage_unit, close_check, no_data_on_out_of_range, accept_empty_rows, backfill_unit, ledger_source, min_schema_version, auto_backfill}]}`；这是数据集清单、调度齐全判据与采集/台账形状的唯一来源，主应用调度器、自动补齐、台账自愈及领域读取据此派生，不得内置副本；`purpose` 取自同一份数据集展示元数据
   - `default_scheduled`：是否纳入盘后自动采集；`SCHEDULE_DATASETS` 仅作显式覆盖
   - `min_rows` / `coverage_of` / `coverage_ratio`：齐全行数下限与相对覆盖要求
   - `empty_ok`：空结果是否合法（仍须有当日成功采集记录）
   - `supports_range`：fetch 是否支持 `start/end` 区间；`backfillable`：是否允许历史补齐；`snapshot`：是否无 date 列的全局快照
-  - 契约与 `DATASETS` / `READ_SPECS` / `WRITE_SPECS` 在服务启动时断言一致，缺元数据直接报错
+  - T-120 形状字段：`table` / `date_col` / `has_fetched_at`（读写存储形态）；`row_scope`（`date` / `as_of` 变更时点 / `snapshot_active` 活跃快照）；`coverage_unit`（`rows` / `codes`，分钟线按代码数计）；`close_check`（必须收盘后采集）；`no_data_on_out_of_range`（上游范围外记 `no_data`）；`accept_empty_rows`（空结果本身合法，与齐全判据 `empty_ok` 区分）；`backfill_unit`（`day` / `trading_day` / `code_batch` / `range`）；`ledger_source`（是否按日镜像台账自愈）；`min_schema_version`（数据可用最低 schema 版本，如 `limit_pool` 跌停池门槛）；`auto_backfill`（是否纳入自动补齐缺省集合；`AUTO_BACKFILL_DATASETS` 仅作显式覆盖）
+  - 契约与 `DATASETS` / `READ_SPECS` / `WRITE_SPECS` 及展示元数据在服务启动时断言一致，形状枚举/日期语义不符直接报错
 - GET  /datasets/{name}　［已实现］　读规范数据
   - 查询参数：`date`（精确日）/ `start` / `end`（区间，含端点）；`code`（单码）/ `codes`（逗号分隔多码）；`board`（securities 专用）/ `status`（limit_pool 专用）；`limit`（默认 200，最大 5000）/ `offset`（默认 0）
   - 返回 `{dataset, rows, total, limit, offset}`；排序固定（securities 按 code；minute_bars 按 date、code、ts；其余按 date、code 升序）
@@ -933,7 +935,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/datasource/backfill/{id}/cancel　［已实现］　请求取消 pending/running 作业；取消在单元边界生效，已写数据保留；返回更新后的作业；作业不存在或已终态 404
 - POST /api/datasource/backfill/{id}/retry　［已实现］　为已结束作业创建只重跑 `failed_unit_keys` 的新作业（202），新作业 `total_units` = 失败单元数；成功单元不重复抓取（主键幂等）；作业无失败单元或仍在 pending/running 时返回 400 `invalid_params`；已有活动作业 409 `backfill_in_progress`
 - 作业终态：全部成功 `success`；部分失败 `partial`；全部失败或数据源不可达 `failed`；取消 `cancelled`。旧同步 `POST /api/datasource/backfill`（逐日阻塞返回）已删除
-- GET  /api/datasource/auto-backfill　［已实现·T-85］　返回自动补齐状态 `{enabled, paused, window, window_active, units_today, max_units, lookback_days, range_days, max_attempts, datasets, active_job_id, active_dataset, active_status, active_unit, active_done, active_total, last_plan, last_run_at, next_run_at}`
+- GET  /api/datasource/auto-backfill　［已实现·T-85/T-120］　返回自动补齐状态 `{enabled, paused, window, window_active, units_today, max_units, lookback_days, range_days, max_attempts, datasets, excluded_datasets, unknown_override, explicit_override, active_job_id, active_dataset, active_status, active_unit, active_done, active_total, last_plan, last_run_at, next_run_at}`；`datasets` 缺省由契约 `auto_backfill=true` 按规范顺序派生，`AUTO_BACKFILL_DATASETS` 为显式包含覆盖，被排除的缺省项与未知项分别可见
 - POST /api/datasource/auto-backfill/pause　［已实现·T-85］　暂停自动创建作业（不影响手动回填与已在跑的作业），返回最新状态
 - POST /api/datasource/auto-backfill/resume　［已实现·T-85］　恢复自动补齐，返回最新状态
 - POST /api/datasource/auto-backfill/run　［已实现·T-85］　忽略时间窗立即规划一次（仍受暂停、配额、活动作业限制），返回最新状态；无缺口或无配额时状态不变

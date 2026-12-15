@@ -81,7 +81,11 @@ func (s *DatasourceService) HealCoverage(ctx context.Context, full bool) (reposi
 			trading = append(trading, iso)
 		}
 	}
-	res, err := s.runs.HealLedger(ctx, from, to, failureCutoff(now), trading, full)
+	contract, err := s.CachedContract(ctx)
+	if err != nil {
+		return out, err
+	}
+	res, err := s.runs.HealLedger(ctx, from, to, failureCutoff(now), trading, full, ledgerSourcesFromContract(contract))
 	if err != nil {
 		return out, err
 	}
@@ -120,6 +124,10 @@ type DatasourceService struct {
 	healMu         sync.Mutex
 	lastHeal       time.Time
 	lastHealResult repository.LedgerHeal
+
+	contractMu      sync.RWMutex
+	contractCache   []DatasetContract
+	contractCacheAt time.Time
 }
 
 func NewDatasourceService(baseURL string, runs *repository.DatasourceRepository) *DatasourceService {
@@ -282,6 +290,19 @@ type DatasetContract struct {
 	SupportsRange    bool    `json:"supports_range"`
 	Backfillable     bool    `json:"backfillable"`
 	Snapshot         bool    `json:"snapshot"`
+	// T-120 collection/storage shape.
+	Table              string `json:"table"`
+	DateCol            string `json:"date_col"`
+	HasFetchedAt       bool   `json:"has_fetched_at"`
+	RowScope           string `json:"row_scope"`
+	CoverageUnit       string `json:"coverage_unit"`
+	CloseCheck         bool   `json:"close_check"`
+	NoDataOnOutOfRange bool   `json:"no_data_on_out_of_range"`
+	AcceptEmptyRows    bool   `json:"accept_empty_rows"`
+	BackfillUnit       string `json:"backfill_unit"`
+	LedgerSource       bool   `json:"ledger_source"`
+	MinSchemaVersion   int    `json:"min_schema_version"`
+	AutoBackfill       bool   `json:"auto_backfill"`
 }
 
 // Contract fetches the machine-readable dataset contract. It returns
@@ -300,7 +321,73 @@ func (s *DatasourceService) Contract(ctx context.Context) ([]DatasetContract, er
 	if len(payload.Datasets) == 0 {
 		return nil, fmt.Errorf("dataset contract is empty")
 	}
+	s.contractMu.Lock()
+	s.contractCache = append([]DatasetContract(nil), payload.Datasets...)
+	s.contractCacheAt = time.Now()
+	s.contractMu.Unlock()
 	return payload.Datasets, nil
+}
+
+// CachedContract returns the dataset contract with a short TTL. A transient
+// datasource outage keeps the last good copy so direct-schema read paths keep
+// working.
+func (s *DatasourceService) CachedContract(ctx context.Context) ([]DatasetContract, error) {
+	s.contractMu.RLock()
+	fresh := !s.contractCacheAt.IsZero() && time.Since(s.contractCacheAt) < contractTTL
+	cached := append([]DatasetContract(nil), s.contractCache...)
+	s.contractMu.RUnlock()
+	if fresh {
+		return cached, nil
+	}
+	list, err := s.Contract(ctx)
+	if err != nil {
+		if len(cached) > 0 {
+			return cached, nil
+		}
+		return nil, err
+	}
+	s.contractMu.Lock()
+	s.contractCache = append([]DatasetContract(nil), list...)
+	s.contractCacheAt = time.Now()
+	s.contractMu.Unlock()
+	return list, nil
+}
+
+// ContractMap returns the cached contract keyed by dataset name.
+func (s *DatasourceService) ContractMap(ctx context.Context) (map[string]DatasetContract, error) {
+	list, err := s.CachedContract(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]DatasetContract, len(list))
+	for _, c := range list {
+		out[c.Name] = c
+	}
+	return out, nil
+}
+
+// DatasetPolicy returns one dataset's contract entry.
+func (s *DatasourceService) DatasetPolicy(ctx context.Context, dataset string) (DatasetContract, error) {
+	contract, err := s.ContractMap(ctx)
+	if err != nil {
+		return DatasetContract{}, err
+	}
+	spec, ok := contract[dataset]
+	if !ok {
+		return DatasetContract{}, fmt.Errorf("%w: %s", ErrUnknownDataset, dataset)
+	}
+	return spec, nil
+}
+
+func ledgerSourcesFromContract(contract []DatasetContract) []repository.LedgerSource {
+	out := make([]repository.LedgerSource, 0, len(contract))
+	for _, c := range contract {
+		if !c.LedgerSource || c.Table == "" || c.DateCol == "" {
+			continue
+		}
+		out = append(out, repository.LedgerSource{Dataset: c.Name, Table: c.Table, DateCol: c.DateCol})
+	}
+	return out
 }
 
 // ActiveSecurityCount is the current universe size, used as the reference for
@@ -326,7 +413,7 @@ func (s *DatasourceService) Coverage(ctx context.Context, recentDays int) ([]mod
 	if recentDays > 30 {
 		recentDays = 30
 	}
-	contract, err := s.Contract(ctx)
+	contract, err := s.CachedContract(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -801,7 +888,16 @@ func (s *DatasourceService) ListRuns(ctx context.Context, filter repository.RunF
 // DatasetVersion reports the row count and version snapshot for a dataset/date.
 // Used by the scheduler to decide whether a day's data is complete.
 func (s *DatasourceService) DatasetVersion(ctx context.Context, dataset, date string) (model.DatasetVersion, error) {
-	return s.runs.DatasetVersion(ctx, dataset, date)
+	spec, err := s.DatasetPolicy(ctx, dataset)
+	if err != nil {
+		return model.DatasetVersion{}, err
+	}
+	return s.runs.DatasetVersion(ctx, dataset, date, repository.DatasetVersionShape{
+		Table:        spec.Table,
+		DateCol:      spec.DateCol,
+		RowScope:     spec.RowScope,
+		HasFetchedAt: spec.HasFetchedAt,
+	})
 }
 
 // GetRun returns one run record by id.
@@ -870,7 +966,11 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 	if err != nil {
 		return model.MarketOverview{}, err
 	}
-	poolVersion, err := s.runs.DatasetVersion(ctx, "limit_pool", date)
+	contractMap, contractErr := s.ContractMap(ctx)
+	if contractErr != nil {
+		contractMap = map[string]DatasetContract{}
+	}
+	poolVersion, err := s.DatasetVersion(ctx, "limit_pool", date)
 	if err != nil {
 		return model.MarketOverview{}, err
 	}
@@ -900,10 +1000,11 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 			limitDownCodes[l.Code] = true
 		}
 	}
-	// Only trust the pool when the day has limit data written by the schema
-	// version that includes the limit-down pool. Older rows (v1/v2) or an
+	// Only trust the pool when the day has limit data written by a satisfying
+	// schema version (declared by the datasource contract). Older rows or an
 	// uncollected day fall back to price inference, and the response says so.
-	fromPool := len(limits) > 0 && poolVersion.SchemaVersion >= 3
+	poolSpec, hasPoolSpec := contractMap["limit_pool"]
+	fromPool := len(limits) > 0 && hasPoolSpec && poolVersion.SchemaVersion >= poolSpec.MinSchemaVersion
 
 	overview := model.MarketOverview{
 		Date:              date,
@@ -987,25 +1088,32 @@ func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (mo
 	overview.Flat += len(suspended)
 	// The "平" bucket (last in the up distribution) mirrors the flat count.
 	overview.UpBuckets[len(overview.UpBuckets)-1].Count = overview.Flat
-	overview.Coverage = s.marketCoverage(ctx, date, len(bars), len(limits), len(suspended), poolVersion.SchemaVersion)
+	overview.Coverage = s.marketCoverage(ctx, date, len(bars), len(limits), len(suspended), poolVersion.SchemaVersion, contractMap)
 	return overview, nil
 }
 
 // marketCoverage reports whether the day's inputs are complete. A day whose
 // daily bars were only partially collected (or whose limit pool is still
 // missing) produces misleading breadth numbers, so the UI shows this instead
-// of silently presenting a subset as the whole market.
+// of silently presenting a subset as the whole market. Thresholds come from
+// the datasource dataset contract rather than local constants.
 func (s *DatasourceService) marketCoverage(
 	ctx context.Context,
 	date string,
 	bars, poolRows, suspended, poolVersion int,
+	contractMap map[string]DatasetContract,
 ) model.MarketCoverage {
 	cov := model.MarketCoverage{
 		Bars: bars, LimitPoolRows: poolRows, SuspensionRows: suspended,
-		LimitPoolReady: poolVersion >= 3,
 	}
-	if n, err := s.runs.ActiveSecuritiesCount(ctx); err == nil {
-		cov.Expected = n
+	if poolSpec, ok := contractMap["limit_pool"]; ok {
+		cov.LimitPoolReady = poolVersion >= poolSpec.MinSchemaVersion
+	}
+	dailySpec, hasDaily := contractMap["daily_bars"]
+	if hasDaily && dailySpec.CoverageOf != "" {
+		if ref, err := s.DatasetVersion(ctx, dailySpec.CoverageOf, date); err == nil {
+			cov.Expected = ref.Rows
+		}
 	}
 	if cov.Expected > 0 {
 		cov.BarsRatio = float64(bars) / float64(cov.Expected)
@@ -1016,9 +1124,10 @@ func (s *DatasourceService) marketCoverage(
 	if ts, err := s.runs.LimitPoolFetchedAt(ctx, date); err == nil {
 		cov.PoolFetchedAt = ts
 	}
-	cov.Complete = cov.Expected > 0 &&
-		float64(bars) >= float64(cov.Expected)*0.9 &&
-		cov.LimitPoolReady && poolRows > 0
+	if hasDaily {
+		floor := effectiveFloor(dailySpec, cov.Expected)
+		cov.Complete = cov.Expected > 0 && bars >= floor && cov.LimitPoolReady && poolRows > 0
+	}
 	return cov
 }
 

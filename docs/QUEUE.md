@@ -9,24 +9,11 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-120 | 契约驱动的调度、补齐与台账判定 | 重构 | 高 | — |
-| T-121 | 数据集边界一致性守卫与收尾验证 | 测试/文档 | 中 | T-120 |
+| T-121 | 数据集边界一致性守卫与收尾验证 | 测试/文档 | 中 | — |
 
 > 数据源服务职责、数据集边界与维护约定见 `docs/DATASOURCE.md`。
 
 ## 任务简报
-
-### T-120 契约驱动的调度、补齐与台账判定
-
-- **目标**：按 `docs/DATASOURCE.md` 消除 Go 与 datasource 内部按数据集名硬编码的调度、自动补齐、台账自愈和健康判定规则，改为由数据集声明与 `/contract` 驱动（同步修改 SPEC 数据源服务契约/调度接口说明与 DATASETS 契约说明）。
-- **范围边界**：允许修改 `services/datasource/app/{contract.py,catalog.py,ingestion.py,routing.py,api_datasets.py,store.py}`、`internal/service/{scheduler.go,auto_backfill.go,auto_backfill_test.go,datasource.go}`、`internal/repository/datasource.go`、`internal/handler/{scheduler.go,datasource.go}`、`frontend/src/api/datasource.ts`（仅同步契约类型字段）、`docs/{SPEC.md,DATASETS.md,DATASOURCE.md,README.md}` 及对应测试；禁止修改 Provider 上游字段映射/单位换算、数据库表结构、选股/回测业务算法；不得改变 7 个数据集既有采集语义与齐全判据（仅修复 `limit_reason` 台账漏项）。
-- **关键约束**：
-  1. datasource 数据集声明补齐类型化采集形状：收盘校验、上游 `out_of_range` 记 `no_data` 规则、补齐单元形状（自然日 / 交易日 / 代码批 / 整段变更点等）、按日台账自愈来源与日期口径（含快照、变更点、无逐行 `fetched_at` 等）；删除 `ingestion.py` 的 `NO_DATA_DATASETS` / `CLOSE_CHECK_DATASETS` 等平行常量，改为从同一声明派生并启动断言完整。
-  2. Go 调度器/自动补齐删除硬编码清单与按名称的规则分支：`autoDatasets` 缺省集合改由契约 `backfillable` 与规范顺序派生（`AUTO_BACKFILL_DATASETS` 仍可显式覆盖）；`backfillUnitsForRange` / `buildBackfillUnits` / `CreateBackfillJob` 的单元形状（`daily_bars` 代码批、`free_float` 整段、`limit_pool/limit_reason/suspension` 仅交易日等）改由契约声明驱动；`scheduler.go` / `auto_backfill.go` 不再按数据集名硬编码齐全/规划特判。
-  3. 修复 `internal/repository/datasource.go` 的 `ledgerSources` 漏 `limit_reason` 的缺陷，并改为从 datasource 声明/契约派生台账表与日期列（快照/变更点按声明排除）；`DatasetVersion` 等日期语义与 `marketCoverage` 中的 `0.9` 覆盖阈值、`limit_pool` schema 版本门槛（`>=3`）不得在 Go 重复硬编码，由 datasource 契约/接口提供。
-  4. 环境变量与覆盖校验：`SCHEDULE_DATASETS` / `AUTO_BACKFILL_DATASETS` 的未知数据集或非法值必须在启动日志与生效配置接口明确告警或报错，禁止静默忽略；保留现有包含覆盖及 `excluded_datasets` / `unknown_override` 可见语义。
-- **验收标准**：Go 调度/补齐/台账/健康判定无硬编码数据集清单、阈值或按名称规则 switch（领域执行器声明所需输入数据集除外）；`/contract` 驱动单元规划与齐全判定，新增数据集声明无需改 Go 调度/补齐代码；`ledgerSources` 覆盖 `limit_reason` 并有真实 PostgreSQL 回归测试；交易日/自然日/代码批/变更点单元规划与台账自愈测试通过；未知覆盖项有显式告警测试；Go/Python 全部测试、`go vet`、前端构建通过；文档同步且无重复阈值/缺省列表。
-- **完成后**：自检通过后停止等待验收；清理只在人工「T-120 验收通过」后按 WORKFLOW 执行。
 
 ### T-121 数据集边界一致性守卫与收尾验证
 
