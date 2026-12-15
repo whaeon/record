@@ -63,6 +63,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	h.registerScheduler(api)
 	h.registerScreening(api)
 	h.registerBacktest(api)
+	h.registerParseAdmin(api)
 }
 
 type strategyRequest struct {
@@ -361,6 +362,8 @@ func writeError(c *gin.Context, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, service.ErrParserUnavailable):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "parser service unavailable", "code": "parser_unavailable"})
 	case errors.Is(err, service.ErrNameConflict), errors.Is(err, service.ErrDeleteConfirmRequired):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, service.ErrNotFound):

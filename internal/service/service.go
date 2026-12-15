@@ -45,6 +45,7 @@ type Service struct {
 	selection  *SelectionService
 	scheduler  *SchedulerService
 	backtest   *BacktestService
+	parser     *ParserClient
 }
 
 func New(
@@ -55,6 +56,7 @@ func New(
 	selection *SelectionService,
 	scheduler *SchedulerService,
 	backtest *BacktestService,
+	parser *ParserClient,
 ) *Service {
 	return &Service{
 		strategies: strategies,
@@ -64,6 +66,7 @@ func New(
 		selection:  selection,
 		scheduler:  scheduler,
 		backtest:   backtest,
+		parser:     parser,
 	}
 }
 
@@ -74,6 +77,18 @@ func (s *Service) Selection() *SelectionService { return s.selection }
 func (s *Service) Scheduler() *SchedulerService { return s.scheduler }
 
 func (s *Service) Backtest() *BacktestService { return s.backtest }
+
+func (s *Service) Parser() *ParserClient { return s.parser }
+
+// ParserAdmin proxies one parser admin request (see handler parse_admin).
+func (s *Service) ParserAdmin(
+	ctx context.Context, method, path, rawQuery string, body []byte,
+) (ParserAdminResponse, error) {
+	if s.parser == nil {
+		return ParserAdminResponse{}, ErrParserUnavailable
+	}
+	return s.parser.Admin(ctx, method, path, rawQuery, body)
+}
 
 // ListScheduleRuns returns recent schedule executions (newest first).
 func (s *Service) ListScheduleRuns(ctx context.Context, limit int) ([]model.ScheduleRun, error) {
@@ -142,72 +157,38 @@ func (s *Service) RunAutoMetrics(ctx context.Context, req AutoMetricsRequest) ([
 	return s.selection.RunAutoMetrics(ctx, req, s.ListStrategies)
 }
 
-// ParseStrategy compiles prose and previews the matches for a date.
+// ParseStrategy compiles prose via the standalone parser (record=false) and
+// previews the matches for a date without writing strategies or unknown stats.
 func (s *Service) ParseStrategy(ctx context.Context, detail, date string) (ParsedStrategy, error) {
-	res, err := s.selection.ParseAndPreview(ctx, detail, date, s.loadParseLexicon(ctx))
+	if date == "" {
+		if days := lastTradingDays(time.Now().In(marketLocation), 1); len(days) > 0 {
+			date = days[0]
+		}
+	} else if err := validateDate(date); err != nil {
+		return ParsedStrategy{}, err
+	}
+	parsed, err := parseWithClient(ctx, s.parser, detail, false)
 	if err != nil {
 		return ParsedStrategy{}, err
 	}
-	s.recordParseUnknowns(ctx, res.Warnings, detail)
-	return res, nil
-}
-
-// loadParseLexicon builds the runtime synonym/clause tables from the user
-// schema. Errors degrade to the built-in lexicon only.
-func (s *Service) loadParseLexicon(ctx context.Context) *ParseLexicon {
-	return loadParseLexicon(ctx, s.metrics)
-}
-
-// loadParseLexicon is the repository-level variant, also used by the startup
-// IR repair where no Service value exists yet.
-func loadParseLexicon(ctx context.Context, metrics *repository.MetricRepository) *ParseLexicon {
-	if metrics == nil {
-		return nil
-	}
-	entries, err := metrics.ListParseLexicon(ctx)
-	if err != nil {
-		return nil
-	}
-	lex := &ParseLexicon{
-		Synonyms: map[string]string{},
-		Clauses:  map[string][]model.StrategyCondition{},
-	}
-	for _, e := range entries {
-		if !e.Enabled {
-			continue
+	preview := model.SelectionResult{Date: date, Status: "computed", Picks: []model.Pick{}}
+	if len(parsed.IR.Conditions) > 0 {
+		res, err := s.selection.Preview(ctx, date, parsed.IR)
+		if err != nil {
+			return ParsedStrategy{}, err
 		}
-		switch e.Kind {
-		case "synonym":
-			var m struct {
-				To string `json:"to"`
-			}
-			if json.Unmarshal([]byte(e.Mapping), &m) == nil && m.To != "" {
-				lex.Synonyms[e.Normalized] = normalizeText(m.To, nil)
-			}
-		case "clause":
-			var m struct {
-				Conditions []model.StrategyCondition `json:"conditions"`
-			}
-			if json.Unmarshal([]byte(e.Mapping), &m) == nil && len(m.Conditions) > 0 {
-				lex.Clauses[e.Normalized] = m.Conditions
-			}
-		}
+		preview = res
 	}
-	return lex
-}
-
-// recordParseUnknowns logs unrecognised fragments without affecting the save.
-func (s *Service) recordParseUnknowns(ctx context.Context, warnings []string, detail string) {
-	recordParseUnknowns(ctx, s.metrics, warnings, detail)
-}
-
-func recordParseUnknowns(
-	ctx context.Context, metrics *repository.MetricRepository, warnings []string, detail string,
-) {
-	if len(warnings) == 0 || metrics == nil {
-		return
-	}
-	_ = metrics.RecordParseUnknowns(ctx, warnings, detail, ParserVersion, nowISO())
+	return ParsedStrategy{
+		Detail:         detail,
+		Date:           date,
+		Parser:         "parser",
+		GrammarVersion: parsed.GrammarVersion,
+		IR:             parsed.IR,
+		Explanation:    parsed.Explanation,
+		Warnings:       parsed.Warnings,
+		Preview:        preview,
+	}, nil
 }
 
 // PreviewSelection screens a date against an IR without persisting anything.
@@ -249,26 +230,27 @@ func (s *Service) CreateStrategy(ctx context.Context, name, detail string, param
 	if detail == "" {
 		return nil, ErrDetailRequired
 	}
-	var compiled model.StrategyIR
-	if ir != nil {
-		if err := model.ValidateIR(*ir); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidIR, err)
-		}
-		compiled = *ir
-	} else {
-		parsed, _, warnings, perr := ParseStrategyText(detail, s.loadParseLexicon(ctx))
-		if perr != nil {
-			return nil, perr
-		}
-		compiled = parsed
-		s.recordParseUnknowns(ctx, warnings, detail)
-	}
 	existing, err := s.strategies.GetByName(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	if existing != nil {
 		return nil, ErrNameConflict
+	}
+	var compiled model.StrategyIR
+	var warnings []string
+	if ir != nil {
+		if err := model.ValidateIR(*ir); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidIR, err)
+		}
+		compiled = *ir
+	} else {
+		parsed, perr := parseWithClient(ctx, s.parser, detail, true)
+		if perr != nil {
+			return nil, perr
+		}
+		compiled = parsed.IR
+		warnings = parsed.Warnings
 	}
 	now := nowISO()
 	st := &model.Strategy{
@@ -279,6 +261,7 @@ func (s *Service) CreateStrategy(ctx context.Context, name, detail string, param
 		IsActive:      true,
 		CreatedAt:     now,
 		UpdatedAt:     now,
+		Warnings:      warnings,
 	}
 	rev := &model.StrategyRevision{
 		Detail:    detail,
@@ -323,22 +306,26 @@ func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail str
 	}
 	proseChanged := detail != st.CurrentDetail
 	var compiled model.StrategyIR
+	var warnings []string
 	switch {
-	case ir != nil && !(proseChanged && irEqual(*ir, st.IR)):
-		// An explicit IR wins — unless it is just the stored one echoed back
-		// while the prose changed. That means the client did not touch the
-		// conditions, and the edited prose is the newer intent.
+	case ir != nil && !irEqual(*ir, st.IR):
+		// An explicit changed IR wins.
 		if err := model.ValidateIR(*ir); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidIR, err)
 		}
 		compiled = *ir
-	default:
-		parsed, _, warnings, perr := ParseStrategyText(detail, s.loadParseLexicon(ctx))
+	case proseChanged:
+		// Prose changed and the client either omitted IR or echoed the stored
+		// IR back: parse the newer prose via the parser service (record=true).
+		parsed, perr := parseWithClient(ctx, s.parser, detail, true)
 		if perr != nil {
 			return nil, perr
 		}
-		compiled = parsed
-		s.recordParseUnknowns(ctx, warnings, detail)
+		compiled = parsed.IR
+		warnings = parsed.Warnings
+	default:
+		// Neither prose nor IR changed: keep the stored IR, no parser call.
+		compiled = st.IR
 	}
 	now := nowISO()
 	contentChanged := proseChanged || !paramsEqual(params, st.Params) || !irEqual(compiled, st.IR)
@@ -346,6 +333,7 @@ func (s *Service) UpdateStrategy(ctx context.Context, id int64, name, detail str
 	st.CurrentDetail = detail
 	st.Params = params
 	st.IR = compiled
+	st.Warnings = warnings
 	st.UpdatedAt = now
 
 	var rev *model.StrategyRevision
@@ -750,100 +738,4 @@ func isUniqueConstraint(err error) bool {
 	return strings.Contains(msg, "UNIQUE constraint failed") ||
 		strings.Contains(msg, "duplicate key value violates unique constraint") ||
 		strings.Contains(msg, "SQLSTATE 23505")
-}
-
-// ParseUnknowns lists unresolved strategy-text fragments.
-func (s *Service) ParseUnknowns(ctx context.Context, limit int) ([]model.ParseUnknown, error) {
-	return s.metrics.ListParseUnknowns(ctx, limit)
-}
-
-// SetParseUnknownStatus marks a fragment as new / mapped / ignored.
-func (s *Service) SetParseUnknownStatus(ctx context.Context, normalized, status string) error {
-	switch status {
-	case "new", "mapped", "ignored":
-	default:
-		return fmt.Errorf("%w: unknown status %q", ErrInvalidIR, status)
-	}
-	return s.metrics.SetParseUnknownStatus(ctx, normalized, status)
-}
-
-// ParseLexicon lists user-maintained synonyms/clause mappings.
-func (s *Service) ParseLexicon(ctx context.Context) ([]model.ParseLexiconEntry, error) {
-	return s.metrics.ListParseLexicon(ctx)
-}
-
-// SaveParseLexicon validates and stores one synonym or clause mapping.
-func (s *Service) SaveParseLexicon(ctx context.Context, phrase, kind, mapping, unknown string) (model.ParseLexiconEntry, error) {
-	phrase = strings.TrimSpace(phrase)
-	if phrase == "" {
-		return model.ParseLexiconEntry{}, fmt.Errorf("%w: phrase is required", ErrInvalidIR)
-	}
-	normalized := normalizeText(phrase, nil)
-	if normalized == "" {
-		return model.ParseLexiconEntry{}, fmt.Errorf("%w: phrase is empty after normalisation", ErrInvalidIR)
-	}
-	switch kind {
-	case "synonym":
-		var m struct {
-			To string `json:"to"`
-		}
-		if err := json.Unmarshal([]byte(mapping), &m); err != nil || strings.TrimSpace(m.To) == "" {
-			return model.ParseLexiconEntry{}, fmt.Errorf("%w: synonym mapping needs {to}", ErrInvalidIR)
-		}
-	case "clause":
-		var m struct {
-			Conditions []model.StrategyCondition `json:"conditions"`
-		}
-		if err := json.Unmarshal([]byte(mapping), &m); err != nil || len(m.Conditions) == 0 {
-			return model.ParseLexiconEntry{}, fmt.Errorf("%w: clause mapping needs conditions", ErrInvalidIR)
-		}
-		ir := model.StrategyIR{Version: model.IRVersion, Logic: "and", Conditions: m.Conditions}
-		if err := model.ValidateIR(ir); err != nil {
-			return model.ParseLexiconEntry{}, fmt.Errorf("%w: %v", ErrInvalidIR, err)
-		}
-	default:
-		return model.ParseLexiconEntry{}, fmt.Errorf("%w: kind must be synonym or clause", ErrInvalidIR)
-	}
-	entry := model.ParseLexiconEntry{
-		Phrase:     phrase,
-		Normalized: normalized,
-		Kind:       kind,
-		Mapping:    mapping,
-		Enabled:    true,
-		Source:     "user",
-		CreatedAt:  nowISO(),
-	}
-	id, err := s.metrics.UpsertParseLexicon(ctx, entry)
-	if err != nil {
-		return model.ParseLexiconEntry{}, err
-	}
-	entry.ID = id
-	if unknown != "" {
-		_ = s.metrics.SetParseUnknownStatus(ctx, unknown, "mapped")
-	}
-	return entry, nil
-}
-
-// SetParseLexiconEnabled toggles one entry.
-func (s *Service) SetParseLexiconEnabled(ctx context.Context, id int64, enabled bool) error {
-	ok, err := s.metrics.SetParseLexiconEnabled(ctx, id, enabled)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// DeleteParseLexicon removes one entry.
-func (s *Service) DeleteParseLexicon(ctx context.Context, id int64) error {
-	ok, err := s.metrics.DeleteParseLexicon(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return ErrNotFound
-	}
-	return nil
 }

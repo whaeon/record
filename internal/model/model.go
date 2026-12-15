@@ -118,6 +118,9 @@ type Strategy struct {
 	SortOrder     int            `json:"sort_order"`
 	CreatedAt     string         `json:"created_at"`
 	UpdatedAt     string         `json:"updated_at"`
+	// Warnings is transient: unrecognized prose fragments returned after a
+	// save parsed by the parser service (never persisted on the strategy row).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type StrategyRevision struct {

@@ -57,7 +57,8 @@ func main() {
 	dsRepo := repository.NewDatasourceRepository(database)
 	strategyRepo := repository.NewStrategyRepository(database)
 	metricRepo := repository.NewMetricRepository(database)
-	if n, err := repairStrategyIR(database, defaultUserID, strategyRepo, metricRepo); err != nil {
+	parserClient := service.NewParserClient(os.Getenv("PARSER_URL"))
+	if n, err := repairStrategyIR(database, defaultUserID, strategyRepo, parserClient); err != nil {
 		log.Printf("strategy IR repair: %v", err)
 	} else if n > 0 {
 		log.Printf("strategy IR repair: %d strategies re-parsed from their prose", n)
@@ -81,6 +82,7 @@ func main() {
 		selectionSvc,
 		schedulerSvc,
 		backtestSvc,
+		parserClient,
 	)
 
 	backup.Start(dsn)
@@ -107,7 +109,7 @@ func repairStrategyIR(
 	database *sql.DB,
 	userID int64,
 	strategies *repository.StrategyRepository,
-	metrics *repository.MetricRepository,
+	parser *service.ParserClient,
 ) (int, error) {
 	schema := db.SchemaName(userID)
 	if err := db.ValidateSchemaName(schema); err != nil {
@@ -125,7 +127,7 @@ func repairStrategyIR(
 	if _, err := conn.ExecContext(ctx, `SET search_path TO `+db.QuoteIdent(schema)); err != nil {
 		return 0, err
 	}
-	return service.RepairDefaultStrategyIR(db.ContextWithConn(ctx, conn), strategies, metrics)
+	return service.RepairDefaultStrategyIR(db.ContextWithConn(ctx, conn), strategies, parser)
 }
 
 func parseDefaultUserID() (int64, error) {

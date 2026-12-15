@@ -93,7 +93,12 @@ export function StrategyManageDialog({
   const [detail, setDetail] = useState("")
   const [params, setParams] = useState<StrategyParams>(DEFAULT_STRATEGY_PARAMS)
   const [ir, setIr] = useState<StrategyIR>(() => compileParamsToIR(DEFAULT_STRATEGY_PARAMS))
+  // true only when the user manually changes the advanced IR editor; parser
+  // preview results are re-parsed by the backend on save with record=true so
+  // unknown fragments are recorded at save time (not on preview).
+  const [irEdited, setIrEdited] = useState(false)
   const [parsed, setParsed] = useState<ParsedStrategy | null>(null)
+  const [savedWarnings, setSavedWarnings] = useState<{ id: number; warnings: string[] } | null>(null)
   const [parsing, setParsing] = useState(false)
   const previewDate = lastTradingDayOnOrBefore(todayISO())
   const [note, setNote] = useState("")
@@ -134,6 +139,7 @@ export function StrategyManageDialog({
         : compileParamsToIR(selected.params ?? DEFAULT_STRATEGY_PARAMS)
     )
     setParsed(null)
+    setIrEdited(false)
     setNote("")
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedKey, isCreating])
@@ -143,7 +149,9 @@ export function StrategyManageDialog({
     setDetail("")
     setParams(DEFAULT_STRATEGY_PARAMS)
     setIr(compileParamsToIR(DEFAULT_STRATEGY_PARAMS))
+    setIrEdited(false)
     setParsed(null)
+    setSavedWarnings(null)
     setNote("")
   }
 
@@ -190,6 +198,7 @@ export function StrategyManageDialog({
     setEditorOpen(true)
     setIsCreating(false)
     setSelectedId(s.id)
+    setSavedWarnings(null)
   }
 
   async function onParse() {
@@ -202,6 +211,7 @@ export function StrategyManageDialog({
       const res = await parseStrategy(detail.trim(), previewDate)
       setParsed(res)
       setIr(res.ir)
+      setIrEdited(false)
       if (res.warnings.length > 0) {
         toast.warning("部分内容未识别，请查看解析结果")
       }
@@ -235,31 +245,44 @@ export function StrategyManageDialog({
           name: trimmedName,
           current_detail: trimmedDetail,
           params,
-          ir: ir.conditions.length > 0 ? ir : undefined,
+          ir: irEdited && ir.conditions.length > 0 ? ir : undefined,
         })
+        const warnings = created.warnings ?? []
+        setSavedWarnings({ id: created.id, warnings })
         await refreshStrategies(true)
         setIsCreating(false)
         setSelectedId(created.id)
-        toast.success("已创建交易策略")
+        if (warnings.length > 0) {
+          toast.warning("部分内容未识别，已记录，不影响保存")
+        } else {
+          toast.success("已创建交易策略")
+        }
       } else {
         const updated = await updateStrategy(selected.id, {
           name: trimmedName,
           current_detail: trimmedDetail,
           params,
-          ir: ir.conditions.length > 0 ? ir : undefined,
+          ir: irEdited && ir.conditions.length > 0 ? ir : undefined,
           note: note.trim(),
         })
         // Show what the server actually stored: when the prose was re-parsed
-        // on save, the panel must reflect the new conditions instead of the
-        // empty editor state left by the edit.
+        // on save, the panel must reflect the new conditions and any
+        // unrecognized fragments returned by the parser service.
+        const warnings = updated.warnings ?? []
+        setSavedWarnings({ id: updated.id, warnings })
         setName(updated.name)
         setDetail(updated.current_detail)
         setParams(updated.params ?? DEFAULT_STRATEGY_PARAMS)
         setIr(updated.ir?.conditions?.length ? updated.ir : { version: 1, logic: "and", conditions: [] })
+        setIrEdited(false)
         setParsed(null)
         await refreshStrategies(true)
         setNote("")
-        toast.success("已保存")
+        if (warnings.length > 0) {
+          toast.warning("部分内容未识别，已记录，不影响保存")
+        } else {
+          toast.success("已保存")
+        }
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -379,6 +402,8 @@ export function StrategyManageDialog({
   }
 
   const formMode = isCreating || !selected ? "create" : "edit"
+  const activeSavedWarnings =
+    savedWarnings && savedWarnings.id === selected?.id ? savedWarnings.warnings : []
 
   return (
     <>
@@ -555,6 +580,8 @@ export function StrategyManageDialog({
                           // 文本变了，旧的 IR 不再代表这段内容：清空，保存时由
                           // 后端按新文本重新解析，避免把旧条件写回去。
                           setParsed(null)
+                          setSavedWarnings(null)
+                          setIrEdited(false)
                           setIr({ version: 1, logic: "and", conditions: [] })
                         }}
                         placeholder="用文字描述策略逻辑、适用场景与观察要点，内容不可为空。"
@@ -603,7 +630,7 @@ export function StrategyManageDialog({
                           {parsed.warnings.length > 0 ? (
                             <p className="text-[11px] text-amber-600 dark:text-amber-400">
                               未识别：{parsed.warnings.map((w) => w.replace(/^未识别：/, "")).join("；")}
-                              （已记录，保存不受影响）
+                              （仅提示，保存时记录，不影响保存）
                             </p>
                           ) : null}
                           {parsed.explanation.length === 0 ? (
@@ -633,16 +660,29 @@ export function StrategyManageDialog({
                           ) : null}
                         </div>
                       ) : ir.conditions.length > 0 ? (
-                        <div className="space-y-1">
-                          <p className="text-[11px] text-muted-foreground">已保存的条件</p>
-                          <div className="flex flex-wrap gap-1.5">
-                            {explainIR(ir, irSchema).map((c) => (
-                              <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
-                                {c}
-                              </span>
-                            ))}
+                        <div className="space-y-2">
+                          <div className="space-y-1">
+                            <p className="text-[11px] text-muted-foreground">已保存的条件</p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {explainIR(ir, irSchema).map((c) => (
+                                <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
+                                  {c}
+                                </span>
+                              ))}
+                            </div>
                           </div>
+                          {activeSavedWarnings.length > 0 ? (
+                            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                              保存时未识别：{activeSavedWarnings.map((w) => w.replace(/^未识别：/, "")).join("；")}
+                              （已记录，不影响保存）
+                            </p>
+                          ) : null}
                         </div>
+                      ) : activeSavedWarnings.length > 0 ? (
+                        <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                          保存时未识别：{activeSavedWarnings.map((w) => w.replace(/^未识别：/, "")).join("；")}
+                          （已记录；未识别出任何条件，保存后该策略不会选出股票）
+                        </p>
                       ) : (
                         <p className="text-[11px] text-muted-foreground">
                           还没有解析结果；点「解析并试算」或直接保存（保存时会自动解析）。
@@ -658,6 +698,7 @@ export function StrategyManageDialog({
                             value={ir}
                             onChange={(next) => {
                               setIr(next)
+                              setIrEdited(true)
                               setParsed(null)
                             }}
                             previewDate={previewDate}
@@ -697,6 +738,7 @@ export function StrategyManageDialog({
                               ? selected.ir
                               : compileParamsToIR(selected.params ?? DEFAULT_STRATEGY_PARAMS)
                           )
+                          setIrEdited(false)
                           setNote("")
                         }}
                       >

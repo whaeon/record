@@ -9,8 +9,7 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-116 | 主应用接入 parser 并移除用户词条入口 | 集成 | 高 | — |
-| T-117 | 解析维护管理界面 | 前端/管理 | 高 | T-116 |
+| T-117 | 解析维护管理界面 | 前端/管理 | 高 | — |
 | T-118 | 解析迁移清理与最终验收 | 清理/文档 | 中 | T-117 |
 
 ## 数据源服务架构约定（长期遵守）
@@ -26,19 +25,6 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
-
-### T-116 主应用接入 parser 并移除用户词条入口
-
-- **目标**：主应用策略解析改走独立 parser 服务并删除 Go 内置解析规则；移除普通用户「解析词条」页面/导航/词条与未识别管理接口；仅在策略保存/更新时记录未识别样本；新增主应用 admin 代理接口与 parser 不可用降级；同步 SPEC。
-- **范围边界**：允许修改 `internal/service`（解析客户端、策略保存/修订/解析/启动修复相关）、`internal/handler`、`main.go`、`internal/config`（如有）、`frontend/src/pages/ParseLexicon.tsx` 及 `frontend/src/App.tsx` 导航路由、`frontend/src/api/parse.ts`、`frontend/src/components/strategy-manage-dialog.tsx`（如提示需要）、`docker-compose.yml`/`.env.example`、`docs/SPEC.md`；禁止修改条件核心执行语义（T-113 已定）、parser 服务接口语义、回测业务规则。
-- **关键约束**：
-  1. 删除 Go 内置 `parseRules`/`synonymPairs`/旧解析执行路径（`ParseStrategyText` 等），策略创建/更新/修订/解析预览通过 `PARSER_URL` 调用 parser `POST /parse`；主应用仍用统一条件核心校验返回 IR；解析失败或 parser 不可达返回清晰 503，已有策略/IR/追踪/回测/历史数据不受影响。
-  2. `record=true` 仅用于策略新增/更新/修订保存；解析预览/回放/测试传 `record=false`，不污染未识别统计；策略保存允许未识别片段并返回 warnings，用户界面展示已识别条件与未识别提示。
-  3. 移除普通用户词条/未识别管理：删除前端 `/parse-lexicon` 路由、导航、页面与 `api/parse.ts` 对应词条/未识别封装；后端删除用户侧 `GET/POST /api/parse/lexicon`、`PUT /api/parse/lexicon/:id/enabled`、`DELETE /api/parse/lexicon/:id`、`GET /api/parse/unknowns`、`POST /api/parse/unknowns/status`；停止使用旧用户表（数据迁移/删表留给 T-118）。
-  4. 新增 `/api/admin/parse/*` 代理到 parser 管理接口（版本草稿/校验/测试/发布/回滚、未识别列表/样本/状态/重检），当前需登录（预留管理员校验扩展）；提供策略正文样本聚合/回放所需的主应用辅助接口（如 admin 测试需要），不把管理入口暴露给普通用户导航。
-  5. parser 客户端超时/错误映射/可测试（httptest）；旧 Go 解析测试改写为 parser client 契约测试或删除失效用例并说明；前端与后端构建通过；SPEC 更新模块/API/技术栈/降级说明。
-- **验收标准**：`go test ./...`、前端构建通过；浏览器实测新增/修改策略可解析并保存，未识别片段正常提示；解析预览不新增未识别统计；parser 停止时已有策略/追踪/回测仍可用且解析类操作报错清晰；旧用户词条/未识别接口与页面入口不存在；admin 代理接口可用；SPEC 已同步。
-- **不在本期**：解析维护管理界面（T-117）、旧表删除与最终迁移（T-118）、多用户角色体系。
 
 ### T-117 解析维护管理界面
 

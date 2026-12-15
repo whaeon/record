@@ -53,6 +53,7 @@ export type Strategy = {
   sort_order: number
   created_at: string
   updated_at: string
+  warnings?: string[]
 }
 
 // compileParamsToIR mirrors the backend migration so new strategies start from
@@ -288,6 +289,8 @@ export async function previewSelection(date: string, ir: StrategyIR): Promise<Pr
 export type ParsedStrategy = {
   detail: string
   date: string
+  parser?: string
+  grammar_version?: number
   ir: StrategyIR
   explanation: string[]
   warnings: string[]

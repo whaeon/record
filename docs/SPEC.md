@@ -6,7 +6,7 @@
 > 接口标注：［已实现］当前生效 ｜［待实现］已定义、尚未落地
 
 ## 运行形态
-当前单用户、公网可部署。Docker Compose 多容器 Web 形态：db / api / web 三容器承载主应用，另有独立的 datasource 数据源服务容器。浏览器访问 web。改数据必须登录；不开放注册。账号由启动环境变量写入：`INITIAL_USERNAME`（缺省 `admin`）+ `INITIAL_PASSWORD`（必填，空则 api 拒绝启动）。`DEFAULT_USER_ID` 仅用于首次建 schema 的用户 id（缺省 1），不再作为鉴权旁路。未来可选 Wails 打包为桌面应用（PAUSED）。
+当前单用户、公网可部署。Docker Compose 多容器 Web 形态：db / api / web 三容器承载主应用，另有独立的 datasource 数据源服务与 parser 解析服务容器。浏览器访问 web。改数据必须登录；不开放注册。账号由启动环境变量写入：`INITIAL_USERNAME`（缺省 `admin`）+ `INITIAL_PASSWORD`（必填，空则 api 拒绝启动）。`DEFAULT_USER_ID` 仅用于首次建 schema 的用户 id（缺省 1），不再作为鉴权旁路。未来可选 Wails 打包为桌面应用（PAUSED）。
 
 ### 数据源服务（datasource）［已确认］
 - 独立进程，Python + FastAPI，与 Go 主应用分离部署；缺省端口 `8090`。不并入主应用进程。
@@ -66,7 +66,7 @@
 - 数据访问：psycopg 3（参数化 SQL，禁止 ORM）
 - 解析方式：确定性、数据驱动的声明式模板/词典引擎（`app/grammar_v1.json` 为初始语法），运行时禁止外部 LLM 调用
 - 依赖锁定：`services/parser/requirements.txt`（实时版本：fastapi 0.165.0 / uvicorn 0.55.0 / pydantic 2.14.4 / psycopg 3.3.9）
-- 端口 / schema：环境变量 `PARSER_PORT`（缺省 `8091`）、`PARSER_SCHEMA`（缺省 `parser`）；主应用 `PARSER_URL`（缺省 `http://parser:8091`，T-116 接入）
+- 端口 / schema：环境变量 `PARSER_PORT`（缺省 `8091`）、`PARSER_SCHEMA`（缺省 `parser`）；主应用 `PARSER_URL`（缺省 `http://parser:8091`，T-116 已接入，超时/错误映射为 503 `parser_unavailable`）
 - 健康检查：`GET /healthz`（数据库不可用返回 503）
 - 管理界面：主应用前端 `/parse-admin`（T-117，经主应用 `/api/admin/parse/*` 代理）
 
@@ -85,13 +85,13 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 4. 数据源服务：独立进程，负责全市场行情数据的采集、规范化与写库（`datasource` schema）；对外按数据集提供通用 API，源差异封装在 Provider 适配层
 5. 策略回测：独立页面 `/backtest`，可选运行交易剧本；结果存在独立 `backtest_*` 表，不写 `strategy_metrics` / `selection_picks`，不加入定时调度
 6. 数据导入：独立页面 `/import`（数据分组），上传通达信日线（`.day`）与分钟线（`.lc1`/`.lc5`）文件、ZIP 或选择文件夹（`webkitdirectory`，递归收集通达信文件），创建后台导入作业并轮询进度；结果按文件展示新增/更新/跳过与失败原因，可查看最近导入记录。日线默认只补缺、可切覆盖；分钟线始终按 `(code, ts)` 覆盖；上传阶段用 `XMLHttpRequest.upload.onprogress` 显示整体百分比与逐文件状态（等待/上传中/已上传，按提交顺序与累计字节估算），上传完成后切换为服务端解析进度
-7. 解析服务（已实现·T-115）：独立进程 `services/parser`，负责策略正文 → 统一条件 AST、版本化语法/词条、未识别片段与截断样本收集、管理 API；不访问行情、不执行选股/回测；发布语法版本热加载，不重编主应用。普通用户只输入策略内容，不维护词条；未识别内容由维护者在 `/parse-admin`（规划·T-117）管理界面查看并维护平台级语法版本。
+7. 解析服务（已实现·T-115/T-116）：独立进程 `services/parser`，负责策略正文 → 统一条件 AST、版本化语法/词条、未识别片段与截断样本收集、管理 API；不访问行情、不执行选股/回测；发布语法版本热加载，不重编主应用。主应用策略新增/修订与解析预览经 `PARSER_URL` 调用 `POST /parse`，保存时 `record=true`、预览时 `record=false`；普通用户只输入策略内容，不维护词条；未识别内容由维护者在 `/parse-admin`（规划·T-117）管理界面查看并维护平台级语法版本。
 8. 统一条件核心（已实现·T-113/T-114）：主应用维护字段注册表与共享条件 AST 校验/解释/求值；选股执行器与回测交易规则执行器分域复用；前端选股 IR 编辑器与回测交易规则编辑器的字段、操作符、值控件、板块与清算时点限制统一从 `GET /api/ir/schema` 动态渲染，不再手写字段/操作符清单。详见 `docs/PARSER.md`。
 
 ## 后端分层
 - 主应用：handler（路由与参数校验） / service（业务与计算） / repository（数据访问）
 - 数据源服务：api（路由与参数校验） / provider（上游适配，按数据集归一化） / service（采集编排、校验、回退） / repository（`datasource` schema 参数化读写）
-- 解析服务（规划）：api（解析/guide/admin 路由） / grammar（语法定义校验、编译与匹配） / service（版本发布、热加载、未识别统计与样本） / repository（`parser` schema 参数化读写）
+- 解析服务（已实现·T-115）：api（解析/guide/admin 路由） / engine（声明式模板校验、编译与匹配） / service（版本发布、热加载、未识别统计与样本） / db（`parser` schema 参数化读写）
 
 ## 前端目录
 src/pages, src/components, src/api
@@ -165,11 +165,11 @@ JSON：`{version, logic, conditions:[{field, op, value}]}`；`version=1`，`logi
 - 执行：引擎逐票计算上述字段并求值；需要但缺失的字段（如无自由流通市值）视为该条件不满足
 - 迁移：启动时把 `ir` 为空的策略与修订按旧 `params` 编译为等价 IR（幂等）；之后引擎只读 IR
 - 正文与条件的一致性：更新策略时，若正文有改动且客户端提交的 IR 与库中现存 IR 相同（说明没动条件、只是把旧条件回传），按新正文重新解析并覆盖 IR；若客户端提交了不同的 IR（手动在「高级」里调整过），以提交的 IR 为准。前端编辑正文会清空本地 IR，保存后立即回显服务端实际存储的条件
-- 启动修复（策略 IR）：仅凭 `params` 编译会把「从未保存过参数」的老策略（`params` 为空或 `{}`）统一成默认条件，表现为多个策略筛出同一批票。启动时对满足「`params` 为空/`{}`、存储 IR 与默认参数编译结果逐字节相同、正文非空」的策略，按 `current_detail` 重新解析并覆盖 IR（未识别片段照常记录），其余策略不动；幂等，重复启动不再命中
-- 文本解析（旧实现·T-82，T-116 起由独立 parser 服务替代）：确定性流水线「归一化 → 同义词/否定词典 → 槽位模板」，不调用外部模型。同义词覆盖 ST 的多种说法（非/不是/去除/排除/不要/避开/规避）、次新/新股、涨停/封板、连板/几连板、开盘/高开、自由流通市值/流通市值等；数字支持中文数字与单位（二十亿到一百五十亿）。模板覆盖：近 N 个交易日区间振幅、排除 ST/次新、主板/创业板/科创板/北交所、开盘≠涨停、自由流通市值区间、昨日涨停/未涨停、股价上限、涨幅下限、连板上限、开盘涨幅、振幅区间。未识别片段以 `warnings` 返回并异步记录（不阻断保存）
-- 未识别记录（旧实现·T-82，T-116 起改为 parser schema 记录）：`strategy_parse_unknowns`（用户 schema）保存 `normalized`（唯一）、原文片段、出现次数、首次/最近时间、示例策略、解析器版本、`status`（new / mapped / ignored）；解析与保存都会 upsert 计数，供后续补词条
-- 用户词条（旧实现·T-83，T-116 移除用户入口）：`strategy_parse_lexicon`（用户 schema）保存 `phrase`、`normalized`、`kind`（synonym / clause）、`mapping`（JSON：同义词 `{to}` 或整句 `{conditions}`）、`enabled`、`source`、`created_at`；`UNIQUE(normalized, kind)`。解析顺序：内置同义词 → 用户同义词（长词优先）→ 整句映射 → 槽位模板；词条保存前用 IR 校验，停用/删除后立即不再生效，历史 IR 不自动重写
-- 兼容：创建/更新省略 `ir` 时按 `params` 编译（旧客户端可用）；建议新客户端总是提交 IR
+- 启动修复（策略 IR）：仅凭 `params` 编译会把「从未保存过参数」的老策略（`params` 为空或 `{}`）统一成默认条件，表现为多个策略筛出同一批票。启动时对满足「`params` 为空/`{}`、存储 IR 与默认参数编译结果逐字节相同、正文非空」的策略，按 `current_detail` 经 parser 重新解析（`record=false`，维护性重放不污染未识别统计）并覆盖 IR；parser 不可用或解析失败时跳过并记日志，不阻塞启动；其余策略不动，幂等
+- 文本解析（已实现·T-115/T-116）：独立 parser 服务负责正文 → IR（声明式语法与版本化词条），主应用不内置解析规则；`ParseStrategyText`/`parseRules`/`synonymPairs` 等 Go 旧解析实现已删除。主应用通过 `PARSER_URL` 调用 `POST /parse`，并用统一条件核心校验返回 IR；未识别片段以 `warnings` 返回，不阻断保存。解析规则/词条维护见 `services/parser` 与 `docs/PARSER.md`
+- 未识别记录（T-116 起由 parser schema 记录）：策略保存/更新时调用 parser `record=true`，写入 `parser.parse_unknowns` / `parse_unknown_samples`（截断样本与保留上限见 parser schema）；解析预览/回放/管理测试 `record=false` 不记录。旧 `strategy_parse_unknowns` 用户表已停止写入，数据迁移与删表在 T-118
+- 用户词条（T-116 已移除普通用户入口与后端接口）：旧 `strategy_parse_lexicon` 用户表已停止使用（T-118 迁移/删表）；词条/同义词/模板仅由维护者在 parser 语法版本中维护，发布新语法版本热加载，不改写历史 IR
+- 兼容：创建/更新未提交 `ir` 时调用 parser 解析正文；显式提交与库中不同的 `ir` 时按统一条件核心校验后采用（不调用 parser）；正文与 IR 均未变化不触发解析。响应附带瞬态 `warnings`（不入库），提示未识别片段
 
 ### 统一条件契约（T-112 约定）［已实现·T-113/T-114］
 - 统一条件节点：`{field, op, value, window?}`；条件组：`{logic: "and"|"or", conditions:[...]}`。选股 `StrategyIR` 保持 `{version, logic, conditions}`；回测交易规则 `trigger` 使用同一条件组结构；`action`/`at`/`size`/`fraction` 等动作与仓位字段不属于条件核心。
@@ -689,16 +689,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 写库与幂等：按 (date, strategy_id) upsert 到 `strategy_metrics`，写 `source='auto'` 及 provenance；重复执行同参数结果为 update，不产生重复行；若目标行已是 `manual`，保留原值并返回 `kept_manual`。
 - POST /api/selection/run　［已实现］　body `{date, strategy_ids?}`；无 strategy_ids 时对全部启用策略计算。返回 `{date, results:[SelectionResult]}`；`SelectionResult` 含 date、strategy_id、strategy_name、status（computed / written / kept_manual）、total_picks、limit_up_count、failed_limit_count、funnel（条件累计计数）、picks、datasets（各数据集 schema_version / rows 版本快照）。错误：date 非法 400 `invalid_params`；`daily_bars` 缺失 422 `no_data`；无启用策略 422 `no_active_strategies`；数据源服务不可用 503 `datasource_unavailable`。
 - POST /api/strategies/:id/auto　［已实现］　body `{date}`；对单个策略计算并写库，返回单个 `SelectionResult`；策略不存在 404。错误码同上。
-- GET  /api/parse/unknowns?limit=　［旧接口·已实现·T-83；T-116 移除］　未识别片段列表，按出现次数倒序（默认 200，上限 500）；返回 `[{normalized, fragment, count, first_seen, last_seen, sample_detail, parser_version, status}]`
-- POST /api/parse/unknowns/status　［旧接口·已实现·T-83；T-116 移除］　body `{normalized, status}`，status 为 new / mapped / ignored；成功 204；非法 status 400
-- GET  /api/parse/lexicon　［旧接口·已实现·T-83；T-116 移除］　用户词条列表（新建优先）；返回 `[{id, phrase, normalized, kind, mapping, enabled, source, created_at}]`
-- POST /api/parse/lexicon　［旧接口·已实现·T-83；T-116 移除］　body `{phrase, kind, mapping, unknown?}`；kind=synonym 时 mapping 必须含非空 `to`，kind=clause 时必须含至少一个合法 `conditions`；保存成功返回词条；提供 `unknown` 时把对应未识别片段标记为 mapped；非法 400 `invalid_ir`
-- PUT  /api/parse/lexicon/:id/enabled　［旧接口·已实现·T-83；T-116 移除］　body `{enabled}`；不存在 404；成功 204
-- DELETE /api/parse/lexicon/:id　［旧接口·已实现·T-83；T-116 移除］　删除词条；不存在 404；成功 204
-- POST /api/strategies/parse　［已实现·T-82；T-116 改造］　body `{detail, date?}`（date 缺省最近交易日）；解析策略内容为 IR 并试算该日，**不写策略表**；返回 `{detail, date, parser:"rule", ir, explanation:[可读条件], warnings:[未识别片段], preview:SelectionResult}`；全部未识别时返回空 IR 与 warnings，不报错；日期非法 400 `invalid_params`；数据缺失 422；数据源不可用 503。T-116 起改由 parser 服务解析（`record=false`，不写未识别统计），返回体附加 `grammar_version`；parser 不可用 503 `parser_unavailable`。
+- 已移除（T-116）：普通用户解析词条/未识别接口 `GET/POST /api/parse/lexicon`、`PUT /api/parse/lexicon/:id/enabled`、`DELETE /api/parse/lexicon/:id`、`GET /api/parse/unknowns`、`POST /api/parse/unknowns/status` 与前端 `/parse-lexicon` 页面/导航/`api/parse.ts` 均已删除；未识别管理改走 `/api/admin/parse/unknowns*`。
+- POST /api/strategies/parse　［已实现·T-116］　body `{detail, date?}`（date 缺省最近交易日）；主应用调用 parser `POST /parse`（`record=false`，不写未识别统计）并校验 IR，再试算该日，**不写策略表**；返回 `{detail, date, parser:"parser", grammar_version, ir, explanation:[可读条件], warnings:[未识别片段], preview:SelectionResult}`；全部未识别时返回空 IR 与 warnings，不报错；日期非法 400 `invalid_params`；数据缺失 422；数据源不可用 503；parser 不可用/解析失败 503 `parser_unavailable`。
 - POST /api/selection/preview　［已实现·T-82］　body `{date, ir}`；按 IR 计算该日命中票但**不写任何表**，返回 `SelectionResult`（status=computed）；用于表单预览命中数与名单。date 非法 400 `invalid_params`；IR 非法 400 `invalid_ir`；`daily_bars` 缺失 422 `no_data`；数据源不可用 503。
 
-### 解析与条件体系（条件 schema、parser 服务与管理接口）［规划·T-113/T-115/T-116/T-117］
+### 解析与条件体系（条件 schema、parser 服务与管理接口）［已实现·T-113/T-115/T-116；管理界面规划·T-117］
 协议：parser 服务内部 HTTP API 与 Go 主应用管理代理均使用标准错误体 `{error, code}`；parser admin API 只经主应用代理暴露，parser 本身不提供用户鉴权、不写用户 schema。
 
 #### 主应用条件 schema
@@ -768,9 +763,10 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   - POST /admin/unknowns/recheck　［已实现·T-115］　body `{grammar_id?, apply?: boolean}`；用指定版本（缺省 active）回放全部未解决/样本未识别片段；返回 `{grammar_version, checked, resolved:[normalized...], still_unrecognized:[normalized...]}`；`apply=true` 时把可识别片段状态置 `resolved` 并写 `resolved_version`（缺省 false 仅报告）。
 
 #### 主应用与管理代理
-- POST /api/strategies　［已实现；T-116 改造］　创建策略时按当前活动语法解析正文（parser `record=true`），未识别片段由 parser 记录统计与样本；未识别不阻断保存；parser 不可用 503 `parser_unavailable` 且不创建策略。
-- PUT  /api/strategies/:id　［已实现；T-116 改造］　正文变化需要解析时调用 parser `record=true`（未识别照常提示/记录）；正文与 IR 均未变化不调用；解析失败/parser 不可用 503 `parser_unavailable`，原策略与历史修订保持不变。
-- GET  /api/admin/parse/*　［待实现·T-116/T-117］　代理 parser 上述全部 admin 接口（`grammars`、`unknowns` 等）；需登录；当前单用户下登录即可，后续多用户服务加管理员角色校验；parser 不可用 503 `parser_unavailable`，其余状态码/错误体透传。
+- POST /api/strategies　［已实现·T-116］　创建策略：未提交 `ir` 时调用 parser `POST /parse`（`record=true`，记录未识别统计与样本），返回体附瞬态 `warnings`；显式提交 `ir` 时按统一条件核心校验后采用、不调用 parser；未识别不阻断保存；parser 不可用/解析失败 503 `parser_unavailable` 且不创建策略。
+- PUT  /api/strategies/:id　［已实现·T-116］　正文变化且未提交不同 IR 时调用 parser `record=true`，返回 `warnings`；显式提交与库中不同的 IR 按统一条件核心校验后采用；正文与 IR 均未变化不调用 parser；解析失败/parser 不可用 503 `parser_unavailable`，原策略与历史修订保持不变。
+- GET  /api/admin/parse/*　［已实现·T-116］　代理 parser 管理接口：`GET/POST /api/admin/parse/grammars`、`GET/PUT /api/admin/parse/grammars/:id`、`POST /api/admin/parse/grammars/:id/{validate,test,publish,activate}`、`GET /api/admin/parse/unknowns`、`POST /api/admin/parse/unknowns/recheck`、`GET /api/admin/parse/unknowns/:normalized/samples`、`POST /api/admin/parse/unknowns/:normalized/status`。需登录；当前单用户下登录即可，后续多用户服务加管理员角色校验。代理在 validate/publish/activate 时用当前 `/api/ir/schema` 覆盖附加 `field_contract`；parser 不可用 503 `parser_unavailable`，其余状态码/错误体原样透传。
+- GET  /api/admin/parse/corpus　［已实现·T-116］　需登录；聚合当前用户 schema 中非空策略正文与历史修订正文，返回 `{strategies:[{id,name,detail,is_active,updated_at}], revisions:[{strategy_id,strategy_name,revision_id,detail,note,changed_at}]}`，供维护管理界面批量回归/回放；不读写 parser。
 - 前端页面 `/parse-admin`（解析维护，规划·T-117）：维护者可视化界面（未识别工作台、语法草稿编辑、单句/样本测试、命中预览调用 `/api/selection/preview`、批量回归对比、发布/回滚）；普通用户不提供词条映射/启停/删除入口。
 
 #### 失败与兼容

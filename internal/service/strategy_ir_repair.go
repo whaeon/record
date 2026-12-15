@@ -22,14 +22,17 @@ import (
 // The repair only touches rows where:
 //   - params were never saved (raw `params` is empty or `{}`), and
 //   - the stored IR is byte-identical to the compile of the default params, and
-//   - parsing the prose yields a different, non-empty IR.
+//   - parsing the prose via the parser service yields a different, non-empty IR.
 //
 // Everything else is left alone. The repair is idempotent: once a row carries a
 // parsed IR it no longer matches the default and is skipped on later startups.
+// Parsing uses record=false (a maintenance reparse, not a user save); if the
+// parser is unavailable the repair stops with an error that the caller logs,
+// without blocking application startup.
 func RepairDefaultStrategyIR(
 	ctx context.Context,
 	strategies *repository.StrategyRepository,
-	metrics *repository.MetricRepository,
+	parser *ParserClient,
 ) (int, error) {
 	list, err := strategies.List(ctx)
 	if err != nil {
@@ -46,7 +49,6 @@ func RepairDefaultStrategyIR(
 	if err != nil {
 		return 0, err
 	}
-	lex := loadParseLexicon(ctx, metrics)
 	repaired := 0
 	for _, st := range list {
 		detail := strings.TrimSpace(st.CurrentDetail)
@@ -61,22 +63,24 @@ func RepairDefaultStrategyIR(
 		if merr != nil || string(currentJSON) != string(defaultJSON) {
 			continue
 		}
-		parsed, warnings, _, perr := ParseStrategyText(detail, lex)
-		if perr != nil || len(parsed.Conditions) == 0 {
+		parsed, perr := parseWithClient(ctx, parser, detail, false)
+		if perr != nil {
+			return repaired, perr
+		}
+		if len(parsed.IR.Conditions) == 0 {
 			continue
 		}
-		parsedJSON, merr := json.Marshal(parsed)
+		parsedJSON, merr := json.Marshal(parsed.IR)
 		if merr != nil || string(parsedJSON) == string(defaultJSON) {
 			continue
 		}
-		st.IR = parsed
+		st.IR = parsed.IR
 		st.UpdatedAt = nowISO()
 		if uerr := strategies.Update(ctx, &st, nil); uerr != nil {
 			return repaired, uerr
 		}
-		recordParseUnknowns(ctx, metrics, warnings, detail)
 		repaired++
-		log.Printf("strategy IR repair: #%d %s -> %d conditions", st.ID, st.Name, len(parsed.Conditions))
+		log.Printf("strategy IR repair: #%d %s -> %d conditions", st.ID, st.Name, len(parsed.IR.Conditions))
 	}
 	return repaired, nil
 }
