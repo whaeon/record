@@ -58,6 +58,19 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select } from "@/components/ui/select"
 import { daysAgoISO, lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
+import { useIRSchema } from "@/hooks/use-ir-schema"
+import {
+  TRADE_OP_LABELS,
+  boardLabel,
+  defaultOpFor,
+  defaultValueFor,
+  fieldKind,
+  fieldsForDomain,
+  findFieldMeta,
+  normalizeValueForOp,
+  type IRFieldMeta,
+  type IRSchema,
+} from "@/lib/condition-meta"
 import { toastApiError } from "@/lib/notify"
 import { toast } from "sonner"
 import { cn } from "cn"
@@ -71,66 +84,23 @@ type RuleDraft = {
 type ReduceDraft = { rule: RuleDraft; fraction: number }
 type ClearDraft = { rule: RuleDraft; at: "open" | "close" | "intraday" }
 
-type FieldMeta = {
-  value: string
-  label: string
-  kind: "number" | "bool" | "board"
-  exitOnly?: boolean
+function fallbackFieldMeta(field: string): IRFieldMeta {
+  return {
+    id: field,
+    label: field,
+    value_type: "number",
+    ops: ["eq", "neq"],
+    domains: ["trade_trigger"],
+    known_at: "intraday",
+    window: false,
+    missing: "exclude",
+    explain: "",
+  }
 }
 
-const FIELDS: FieldMeta[] = [
-  { value: "holding_days", label: "持有交易日", kind: "number" },
-  { value: "prev_sealed", label: "前日封板", kind: "bool" },
-  { value: "open_limit", label: "开盘涨停", kind: "bool" },
-  { value: "one_word", label: "一字板", kind: "bool", exitOnly: true },
-  { value: "touched_limit", label: "触板", kind: "bool" },
-  { value: "sealed", label: "收盘封板", kind: "bool", exitOnly: true },
-  { value: "consecutive_count", label: "连板数", kind: "number" },
-  { value: "price", label: "触发价", kind: "number" },
-  { value: "limit_price", label: "涨停价", kind: "number" },
-  { value: "limit_up", label: "涨停价（同）", kind: "number" },
-  { value: "limit_down", label: "跌停价", kind: "number" },
-  { value: "dist_to_up_pct", label: "距涨停（%）", kind: "number" },
-  { value: "dist_to_down_pct", label: "距跌停（%）", kind: "number" },
-  { value: "open_pct", label: "开盘涨幅（%）", kind: "number" },
-  { value: "high_pct", label: "最高涨幅（%）", kind: "number" },
-  { value: "low_pct", label: "最低涨幅（%）", kind: "number" },
-  { value: "amplitude", label: "振幅（%）", kind: "number" },
-  { value: "high_ratio", label: "最高/昨收", kind: "number" },
-  { value: "turnover", label: "换手率（%）", kind: "number" },
-  { value: "amount", label: "成交额（亿元）", kind: "number" },
-  { value: "free_float_mktcap", label: "自由流通市值（亿元）", kind: "number" },
-  { value: "at_limit_up", label: "触及涨停价", kind: "bool" },
-  { value: "at_limit_down", label: "触及跌停价", kind: "bool" },
-  { value: "one_word_up", label: "一字涨停", kind: "bool", exitOnly: true },
-  { value: "one_word_down", label: "一字跌停", kind: "bool", exitOnly: true },
-  { value: "opened_after_seal", label: "开过板", kind: "bool", exitOnly: true },
-  { value: "open", label: "开盘价", kind: "number" },
-  { value: "prev_close", label: "昨收", kind: "number" },
-  { value: "pct_chg", label: "涨幅（%）", kind: "number" },
-  { value: "tranche", label: "买入笔数", kind: "number" },
-  { value: "position_return", label: "持仓收益（%）", kind: "number" },
-  { value: "board", label: "板块", kind: "board" },
-  { value: "is_st", label: "ST", kind: "bool" },
-]
-
-const OPS: Record<string, string> = {
-  eq: "等于",
-  neq: "不等于",
-  gt: "大于",
-  gte: "大于等于",
-  lt: "小于",
-  lte: "小于等于",
-  between: "区间",
-  in: "属于",
+function metaOf(schema: IRSchema | null | undefined, field: string): IRFieldMeta {
+  return findFieldMeta(schema, field) ?? fallbackFieldMeta(field)
 }
-
-const BOARDS = [
-  ["main", "主板"],
-  ["gem", "创业板"],
-  ["star", "科创板"],
-  ["bse", "北交所"],
-] as const
 
 const DEFAULT_ENTRY: RuleDraft = {
   logic: "and",
@@ -167,23 +137,6 @@ function cloneRule(rule: RuleDraft): RuleDraft {
   }
 }
 
-function metaOf(field: string): FieldMeta {
-  return (
-    FIELDS.find((f) => f.value === field) ?? {
-      value: field,
-      label: field,
-      kind: "number",
-    }
-  )
-}
-
-function defaultValue(meta: FieldMeta): unknown {
-  if (meta.kind === "bool") return false
-  if (meta.kind === "board") return "main"
-  if (meta.value === "holding_days") return 1
-  return 0
-}
-
 function RuleEditor({
   title,
   hint,
@@ -199,7 +152,21 @@ function RuleEditor({
   allowSealed?: boolean
   actions?: ReactNode
 }) {
-  const fields = FIELDS.filter((f) => allowSealed || !f.exitOnly)
+  const { schema, loading, error, reload } = useIRSchema()
+  if (!schema) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-muted/10 p-2.5 text-[11px] text-muted-foreground">
+        <span>{loading ? "加载条件字段…" : `条件字段加载失败：${error || "未知错误"}`}</span>
+        {!loading ? (
+          <Button type="button" variant="outline" size="xs" onClick={() => void reload()}>
+            重试
+          </Button>
+        ) : null}
+      </div>
+    )
+  }
+  const fields = fieldsForDomain(schema, "trade_trigger", { allowCloseOnly: Boolean(allowSealed) })
+  const boards = schema.boards
   function update(index: number, patch: Partial<TradeCondition>) {
     const conditions = value.conditions.map((c, i) => (i === index ? { ...c, ...patch } : c))
     onChange({ ...value, conditions })
@@ -208,14 +175,16 @@ function RuleEditor({
     onChange({ ...value, conditions: value.conditions.filter((_, i) => i !== index) })
   }
   function add() {
-    const meta = fields[0]
-    onChange({
-      ...value,
-      conditions: [
-        ...value.conditions,
-        { field: meta.value, op: "eq", value: defaultValue(meta) },
-      ],
-    })
+    const meta = fields.find((f) => f.id === "holding_days") ?? fields[0]
+    if (!meta) return
+    const op = defaultOpFor(meta, "trade")
+    const cond: TradeCondition = {
+      field: meta.id,
+      op,
+      value: defaultValueFor(meta, op, "trade", schema),
+    }
+    if (meta.window) cond.window = 10
+    onChange({ ...value, conditions: [...value.conditions, cond] })
   }
   return (
     <div className="rounded-lg border border-border/60 bg-muted/10 p-2.5">
@@ -244,8 +213,107 @@ function RuleEditor({
       ) : (
         <div className="space-y-1">
           {value.conditions.map((cond, index) => {
-            const meta = metaOf(cond.field)
-            const opOptions = meta.kind === "board" ? ["eq", "neq"] : meta.kind === "bool" ? ["eq", "neq"] : ["eq", "neq", "gt", "gte", "lt", "lte", "between"]
+            const meta = metaOf(schema, cond.field)
+            const fieldOptions = fields.some((f) => f.id === meta.id) ? fields : [meta, ...fields]
+            const kind = fieldKind(meta)
+            const opOptions = meta.ops.map((op) => ({ value: op, label: TRADE_OP_LABELS[op] ?? op }))
+            const valueControl =
+              kind === "bool" ? (
+                <Select
+                  size="xs"
+                  width="auto"
+                  className="w-14 shrink-0"
+                  value={String(cond.value)}
+                  onChange={(v) => update(index, { value: v === "true" })}
+                  options={[
+                    { value: "true", label: "是" },
+                    { value: "false", label: "否" },
+                  ]}
+                  aria-label={`${title}值`}
+                />
+              ) : kind === "board" ? (
+                cond.op === "in" ? (
+                  <div className="flex flex-wrap gap-1">
+                    {boards.map((b) => {
+                      const list = Array.isArray(cond.value) ? (cond.value as string[]) : []
+                      const checked = list.includes(b.value)
+                      return (
+                        <label key={b.value} className="inline-flex items-center gap-0.5 text-[11px]">
+                          <input
+                            type="checkbox"
+                            className="size-3 accent-primary"
+                            checked={checked}
+                            onChange={() => {
+                              const next = checked ? list.filter((x) => x !== b.value) : [...list, b.value]
+                              update(index, { value: next })
+                            }}
+                          />
+                          {b.label}
+                        </label>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <Select
+                    size="xs"
+                    width="auto"
+                    className="w-16 shrink-0"
+                    value={typeof cond.value === "string" ? cond.value : boards[0]?.value ?? "main"}
+                    onChange={(v) => update(index, { value: v })}
+                    options={boards.map((b) => ({ value: b.value, label: b.label }))}
+                    aria-label={`${title}板块`}
+                  />
+                )
+              ) : cond.op === "between" ? (
+                <div className="flex min-w-0 items-center gap-0.5">
+                  <input
+                    type="number"
+                    className="app-control h-6 w-12 px-1 text-[11px]"
+                    value={Array.isArray(cond.value) ? Number(cond.value[0]) : 0}
+                    onChange={(e) => {
+                      const arr = Array.isArray(cond.value) ? [...cond.value] : [0, 0]
+                      arr[0] = Number(e.target.value)
+                      update(index, { value: arr })
+                    }}
+                    aria-label={`${title}下限`}
+                  />
+                  <span className="text-[10px] text-muted-foreground">~</span>
+                  <input
+                    type="number"
+                    className="app-control h-6 w-12 px-1 text-[11px]"
+                    value={Array.isArray(cond.value) ? Number(cond.value[1]) : 0}
+                    onChange={(e) => {
+                      const arr = Array.isArray(cond.value) ? [...cond.value] : [0, 0]
+                      arr[1] = Number(e.target.value)
+                      update(index, { value: arr })
+                    }}
+                    aria-label={`${title}上限`}
+                  />
+                </div>
+              ) : cond.op === "in" ? (
+                <input
+                  type="text"
+                  className="app-control h-6 w-24 shrink-0 px-1 text-[11px]"
+                  placeholder="5,10"
+                  value={(Array.isArray(cond.value) ? (cond.value as unknown[]) : []).join(",")}
+                  onChange={(e) => {
+                    const nums = e.target.value
+                      .split(/[,，\s]+/)
+                      .map((s) => Number(s))
+                      .filter((n) => Number.isFinite(n))
+                    update(index, { value: nums })
+                  }}
+                  aria-label={`${title}值`}
+                />
+              ) : (
+                <input
+                  type="number"
+                  className="app-control h-6 w-14 shrink-0 px-1 text-[11px]"
+                  value={typeof cond.value === "number" ? cond.value : 0}
+                  onChange={(e) => update(index, { value: Number(e.target.value) })}
+                  aria-label={`${title}值`}
+                />
+              )
             return (
               <div key={index} className="flex flex-wrap items-center gap-1">
                 <Select
@@ -254,10 +322,17 @@ function RuleEditor({
                   className="min-w-0 flex-1"
                   value={cond.field}
                   onChange={(v) => {
-                    const next = metaOf(v)
-                    update(index, { field: next.value, op: "eq", value: defaultValue(next) })
+                    const next = metaOf(schema, v)
+                    const op = defaultOpFor(next, "trade")
+                    const patch: Partial<TradeCondition> = {
+                      field: next.id,
+                      op,
+                      value: defaultValueFor(next, op, "trade", schema),
+                    }
+                    patch.window = next.window ? 10 : undefined
+                    update(index, patch)
                   }}
-                  options={fields.map((f) => ({ value: f.value, label: f.label }))}
+                  options={fieldOptions.map((f) => ({ value: f.id, label: f.label }))}
                   aria-label={`${title}字段`}
                 />
                 <Select
@@ -265,68 +340,21 @@ function RuleEditor({
                   width="auto"
                   className="w-16 shrink-0"
                   value={cond.op}
-                  onChange={(v) => update(index, { op: v })}
-                  options={opOptions.map((op) => ({ value: op, label: OPS[op] ?? op }))}
+                  onChange={(v) => update(index, { op: v, value: normalizeValueForOp(meta, v, cond.value, schema) })}
+                  options={opOptions}
                   aria-label={`${title}操作符`}
                 />
-                {meta.kind === "bool" ? (
-                  <Select
-                    size="xs"
-                    width="auto"
-                    className="w-14 shrink-0"
-                    value={String(cond.value)}
-                    onChange={(v) => update(index, { value: v === "true" })}
-                    options={[
-                      { value: "true", label: "是" },
-                      { value: "false", label: "否" },
-                    ]}
-                    aria-label={`${title}值`}
-                  />
-                ) : meta.kind === "board" ? (
-                  <Select
-                    size="xs"
-                    width="auto"
-                    className="w-16 shrink-0"
-                    value={typeof cond.value === "string" ? cond.value : "main"}
-                    onChange={(v) => update(index, { value: v })}
-                    options={BOARDS.map(([v, label]) => ({ value: v, label }))}
-                    aria-label={`${title}板块`}
-                  />
-                ) : cond.op === "between" ? (
-                  <div className="flex min-w-0 items-center gap-0.5">
-                    <input
-                      type="number"
-                      className="app-control h-6 w-12 px-1 text-[11px]"
-                      value={Array.isArray(cond.value) ? Number(cond.value[0]) : 0}
-                      onChange={(e) => {
-                        const arr = Array.isArray(cond.value) ? [...cond.value] : [0, 0]
-                        arr[0] = Number(e.target.value)
-                        update(index, { value: arr })
-                      }}
-                      aria-label={`${title}下限`}
-                    />
-                    <span className="text-[10px] text-muted-foreground">~</span>
-                    <input
-                      type="number"
-                      className="app-control h-6 w-12 px-1 text-[11px]"
-                      value={Array.isArray(cond.value) ? Number(cond.value[1]) : 0}
-                      onChange={(e) => {
-                        const arr = Array.isArray(cond.value) ? [...cond.value] : [0, 0]
-                        arr[1] = Number(e.target.value)
-                        update(index, { value: arr })
-                      }}
-                      aria-label={`${title}上限`}
-                    />
-                  </div>
-                ) : (
+                {meta.window ? (
                   <input
                     type="number"
-                    className="app-control h-6 w-14 shrink-0 px-1 text-[11px]"
-                    value={typeof cond.value === "number" ? cond.value : 0}
-                    onChange={(e) => update(index, { value: Number(e.target.value) })}
-                    aria-label={`${title}值`}
+                    className="app-control h-6 w-12 shrink-0 px-1 text-[11px]"
+                    title="窗口交易日数"
+                    value={cond.window ?? 10}
+                    onChange={(e) => update(index, { window: Math.max(1, Math.min(250, Number(e.target.value) || 10)) })}
+                    aria-label={`${title}窗口`}
                   />
-                )}
+                ) : null}
+                {valueControl}
                 <Button
                   type="button"
                   variant="ghost"
@@ -529,35 +557,33 @@ const OPS_SHORT: Record<string, string> = {
   in: "属于",
 }
 
-function fmtCondValue(meta: FieldMeta, value: unknown): string {
-  if (meta.kind === "bool") return value ? "是" : "否"
-  if (meta.kind === "board") {
-    const hit = BOARDS.find(([v]) => v === value)
-    return hit ? hit[1] : String(value)
-  }
+function fmtCondValue(meta: IRFieldMeta, value: unknown, schema?: IRSchema | null): string {
+  const kind = fieldKind(meta)
+  if (kind === "bool") return value ? "是" : "否"
+  if (kind === "board") return boardLabel(schema, String(value))
   return String(value)
 }
 
 // describeTrigger renders a rule's conditions in the same words the editor
 // uses, so the order list reads like a sentence instead of a rule id.
-function describeTrigger(trigger: TradeRule | undefined): string {
+function describeTrigger(trigger: TradeRule | undefined, schema?: IRSchema | null): string {
   const conditions = trigger?.conditions ?? []
   if (conditions.length === 0) return "无额外条件"
   const parts = conditions.map((c) => {
-    const meta = metaOf(c.field)
-    const op = OPS_SHORT[c.op] ?? OPS[c.op] ?? c.op
+    const meta = metaOf(schema, c.field)
+    const op = OPS_SHORT[c.op] ?? TRADE_OP_LABELS[c.op] ?? c.op
     if (c.op === "between" && Array.isArray(c.value)) {
       return `${meta.label} ${op} ${c.value[0]}~${c.value[1]}`
     }
     if (c.op === "in" && Array.isArray(c.value)) {
-      return `${meta.label} ${op} ${c.value.map((v) => fmtCondValue(meta, v)).join("/")}`
+      return `${meta.label} ${op} ${c.value.map((v) => fmtCondValue(meta, v, schema)).join("/")}`
     }
-    return `${meta.label} ${op} ${fmtCondValue(meta, c.value)}`
+    return `${meta.label} ${op} ${fmtCondValue(meta, c.value, schema)}`
   })
   return parts.join(trigger?.logic === "or" ? " 或 " : " 且 ")
 }
 
-function describeOrderReason(reason: string, rules: TradeActionRule[]): string {
+function describeOrderReason(reason: string, rules: TradeActionRule[], schema?: IRSchema | null): string {
   const legacy: Record<string, string> = {
     entry_limit: "打板建仓",
     add_limit: "涨停加仓",
@@ -573,7 +599,7 @@ function describeOrderReason(reason: string, rules: TradeActionRule[]): string {
   if (!rule) return reason
   const mode = m[2] === "minute" ? "（分钟）" : m[2] === "daily" ? "（日线）" : ""
   const at = rule.at ? ` · ${AT_LABEL[rule.at] ?? rule.at}` : ""
-  return `${ACTION_LABEL[rule.action] ?? rule.action}${at}：${describeTrigger(rule.trigger)}${mode}`
+  return `${ACTION_LABEL[rule.action] ?? rule.action}${at}：${describeTrigger(rule.trigger, schema)}${mode}`
 }
 
 const STATUS_LABEL: Record<BacktestRun["status"], string> = {
@@ -747,6 +773,7 @@ function Metric({
 }
 
 export default function BacktestPage() {
+  const { schema: irSchema } = useIRSchema()
   const dates = useMemo(defaultDateRange, [])
   const [strategies, setStrategies] = useState<Strategy[]>([])
   const [strategyID, setStrategyID] = useState<number | null>(null)
@@ -1656,7 +1683,7 @@ export default function BacktestPage() {
                               {r.action === "reduce" && r.fraction
                                 ? ` · 减 ${Math.round(r.fraction * 100)}%`
                                 : ""}
-                              ：{describeTrigger(r.trigger)}
+                              ：{describeTrigger(r.trigger, irSchema)}
                             </li>
                           ))}
                         </ul>
@@ -1845,7 +1872,7 @@ export default function BacktestPage() {
                                 : "—"}
                             </td>
                             <td className="px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
-                              {describeOrderReason(o.reason, runRules)}
+                              {describeOrderReason(o.reason, runRules, irSchema)}
                             </td>
                           </tr>
                         ))}

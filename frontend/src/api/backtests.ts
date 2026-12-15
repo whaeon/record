@@ -4,6 +4,7 @@ export type TradeCondition = {
   field: string
   op: string
   value: unknown
+  window?: number
 }
 
 export type TradeRule = {

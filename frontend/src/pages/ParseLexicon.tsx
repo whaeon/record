@@ -26,6 +26,8 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 import { explainIR } from "@/lib/strategy-ir"
+import { useIRSchema } from "@/hooks/use-ir-schema"
+import type { IRSchema } from "@/api/ir"
 import { toastApiError } from "@/lib/notify"
 import { toast } from "sonner"
 
@@ -94,20 +96,21 @@ const BUILTIN_SYNONYMS: { from: string; to: string }[] = [
   { from: "日线", to: "移除" },
 ]
 
-function mappingSummary(entry: ParseLexiconEntry): string {
+function mappingSummary(entry: ParseLexiconEntry, schema?: IRSchema | null): string {
   try {
     const m = JSON.parse(entry.mapping) as {
       to?: string
       conditions?: StrategyIR["conditions"]
     }
     if (entry.kind === "synonym") return `替换为「${m.to ?? ""}」`
-    return explainIR({ version: 1, logic: "and", conditions: m.conditions ?? [] }).join("；")
+    return explainIR({ version: 1, logic: "and", conditions: m.conditions ?? [] }, schema).join("；")
   } catch {
     return entry.mapping
   }
 }
 
 export default function ParseLexiconPage() {
+  const { schema: irSchema } = useIRSchema()
   const initialDate = lastTradingDayOnOrBefore(todayISO())
   const [unknowns, setUnknowns] = useState<ParseUnknown[]>([])
   const [lexicon, setLexicon] = useState<ParseLexiconEntry[]>([])
@@ -345,8 +348,8 @@ export default function ParseLexiconPage() {
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
                           {e.kind === "synonym" ? "同义词" : "整句条件"}
                         </span>
-                        <span className="min-w-0 max-w-[520px] truncate text-muted-foreground" title={mappingSummary(e)}>
-                          {mappingSummary(e)}
+                        <span className="min-w-0 max-w-[520px] truncate text-muted-foreground" title={mappingSummary(e, irSchema)}>
+                          {mappingSummary(e, irSchema)}
                         </span>
                       </div>
                     ))}

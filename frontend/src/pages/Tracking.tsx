@@ -38,6 +38,7 @@ import {
 import { toastApiError } from "@/lib/notify"
 import { toast } from "sonner"
 import { conditionText, explainIR } from "@/lib/strategy-ir"
+import { useIRSchema } from "@/hooks/use-ir-schema"
 import { cn } from "cn"
 
 const BOARD_LABEL: Record<string, string> = {
@@ -110,6 +111,7 @@ function fmtYi(v: number): string {
 }
 
 export default function TrackingPage() {
+  const { schema: irSchema } = useIRSchema()
   const [strategies, setStrategies] = useState<Strategy[]>([])
   const [strategyID, setStrategyID] = useState<number | null>(null)
   const [days, setDays] = useState<SelectionPickDay[]>([])
@@ -354,18 +356,18 @@ export default function TrackingPage() {
                     key={`${step.field}-${i}`}
                     className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground"
                   >
-                    {conditionText(step)}
+                    {conditionText(step, irSchema)}
                     <span className="font-semibold tabular-nums">{step.count}</span>
                     <span className="text-muted-foreground">只</span>
                   </span>
                 ))
-              : (data.ir?.conditions?.length ? explainIR(data.ir) : criteria(data.params)).map((c) => (
+              : (data.ir?.conditions?.length ? explainIR(data.ir, irSchema) : criteria(data.params)).map((c) => (
                   <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground">
                     {c}
                   </span>
                 ))}
             {(!data.funnel || data.funnel.length === 0) &&
-            (data.ir?.conditions?.length ? explainIR(data.ir) : criteria(data.params)).length === 0 ? (
+            (data.ir?.conditions?.length ? explainIR(data.ir, irSchema) : criteria(data.params)).length === 0 ? (
               <span className="text-[11px] text-muted-foreground">无额外限制</span>
             ) : null}
           </div>

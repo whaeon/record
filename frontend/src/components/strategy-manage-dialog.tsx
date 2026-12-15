@@ -29,6 +29,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { StrategyIREditor } from "@/components/strategy-ir-editor"
 import { conditionText, explainIR } from "@/lib/strategy-ir"
+import { useIRSchema } from "@/hooks/use-ir-schema"
 import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 import {
   AlertDialog,
@@ -76,6 +77,7 @@ export function StrategyManageDialog({
   onOpenChange: (open: boolean) => void
   onChanged?: () => void
 }) {
+  const { schema: irSchema } = useIRSchema()
   const [strategies, setStrategies] = useState<Strategy[]>([])
   const [loading, setLoading] = useState(false)
   const [reordering, setReordering] = useState(false)
@@ -587,7 +589,7 @@ export function StrategyManageDialog({
                                     key={`${step.field}-${i}`}
                                     className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]"
                                   >
-                                    {conditionText(step)}
+                                    {conditionText(step, irSchema)}
                                     <span className="font-semibold tabular-nums">{step.count}</span>
                                     <span className="text-muted-foreground">只</span>
                                   </span>
@@ -634,7 +636,7 @@ export function StrategyManageDialog({
                         <div className="space-y-1">
                           <p className="text-[11px] text-muted-foreground">已保存的条件</p>
                           <div className="flex flex-wrap gap-1.5">
-                            {explainIR(ir).map((c) => (
+                            {explainIR(ir, irSchema).map((c) => (
                               <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
                                 {c}
                               </span>

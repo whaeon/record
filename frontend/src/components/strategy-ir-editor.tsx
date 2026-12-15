@@ -9,71 +9,36 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
+import { useIRSchema } from "@/hooks/use-ir-schema"
+import {
+  SELECTION_OP_LABELS,
+  defaultOpFor,
+  defaultValueFor,
+  fieldKind,
+  fieldsForDomain,
+  findFieldMeta,
+  normalizeValueForOp,
+  type IRFieldMeta,
+} from "@/lib/condition-meta"
 import { toastApiError } from "@/lib/notify"
-
-type FieldKind = "number" | "bool" | "board"
-
-type FieldOption = { field: string; label: string; kind: FieldKind }
-
-const FIELDS: FieldOption[] = [
-  { field: "pct_chg", label: "涨幅(%)", kind: "number" },
-  { field: "amplitude", label: "振幅(%)", kind: "number" },
-  { field: "open_pct", label: "开盘涨幅(%)", kind: "number" },
-  { field: "high_ratio", label: "最高/昨收", kind: "number" },
-  { field: "close", label: "股价(元)", kind: "number" },
-  { field: "free_float_mktcap", label: "自由流通市值(亿)", kind: "number" },
-  { field: "consecutive_count", label: "连板数", kind: "number" },
-  { field: "list_days", label: "上市天数", kind: "number" },
-  { field: "window_range_pct", label: "区间高低差(%)", kind: "number" },
-  { field: "window_amplitude_pct", label: "区间振幅(%)", kind: "number" },
-  { field: "prev_limit_up", label: "昨日涨停", kind: "bool" },
-  { field: "is_st", label: "ST", kind: "bool" },
-  { field: "open_limit", label: "开盘涨停", kind: "bool" },
-  { field: "board", label: "板块", kind: "board" },
-]
-
-const OPS: Record<FieldKind, Array<{ op: string; label: string }>> = {
-  number: [
-    { op: "gt", label: ">" },
-    { op: "gte", label: "≥" },
-    { op: "lt", label: "<" },
-    { op: "lte", label: "≤" },
-    { op: "eq", label: "=" },
-    { op: "neq", label: "≠" },
-    { op: "between", label: "区间" },
-  ],
-  bool: [
-    { op: "eq", label: "是/等于" },
-    { op: "neq", label: "否/不等于" },
-  ],
-  board: [
-    { op: "in", label: "属于" },
-    { op: "eq", label: "等于" },
-    { op: "neq", label: "不等于" },
-  ],
-}
-
-const BOARDS = [
-  { value: "main", label: "主板" },
-  { value: "gem", label: "创业板" },
-  { value: "star", label: "科创板" },
-  { value: "bse", label: "北交所" },
-]
-
-function kindOf(field: string): FieldKind {
-  return FIELDS.find((f) => f.field === field)?.kind ?? "number"
-}
-
-function defaultCondition(field = "pct_chg"): StrategyCondition {
-  const kind = kindOf(field)
-  if (kind === "bool") return { field, op: "eq", value: true }
-  if (kind === "board") return { field, op: "in", value: ["main"] }
-  return { field, op: "gt", value: 0 }
-}
 
 function toNumber(raw: string): number {
   const n = Number(raw)
   return Number.isFinite(n) ? n : 0
+}
+
+function fallbackMeta(field: string): IRFieldMeta {
+  return {
+    id: field,
+    label: field,
+    value_type: "number",
+    ops: ["eq", "neq"],
+    domains: ["screening"],
+    known_at: "intraday",
+    window: false,
+    missing: "exclude",
+    explain: "",
+  }
 }
 
 export function StrategyIREditor({
@@ -85,6 +50,7 @@ export function StrategyIREditor({
   onChange: (next: StrategyIR) => void
   previewDate: string
 }) {
+  const { schema, loading, error, reload } = useIRSchema()
   const [previewing, setPreviewing] = useState(false)
   const [preview, setPreview] = useState<PreviewResult | null>(null)
   const [previewError, setPreviewError] = useState("")
@@ -95,6 +61,25 @@ export function StrategyIREditor({
   }, [previewDate])
 
   const conditions = value.conditions ?? []
+  const fields = fieldsForDomain(schema, "screening")
+  const boards = schema?.boards ?? []
+
+  function metaOf(field: string): IRFieldMeta {
+    return findFieldMeta(schema, field) ?? fallbackMeta(field)
+  }
+
+  function defaultCondition(field?: string): StrategyCondition {
+    const preferred = field ?? (fields.some((f) => f.id === "pct_chg") ? "pct_chg" : fields[0]?.id) ?? "pct_chg"
+    const meta = metaOf(preferred)
+    const op = defaultOpFor(meta, "selection")
+    const cond: StrategyCondition = {
+      field: meta.id,
+      op,
+      value: defaultValueFor(meta, op, "selection", schema),
+    }
+    if (meta.window) cond.window = 10
+    return cond
+  }
 
   function update(index: number, patch: Partial<StrategyCondition>) {
     const next = conditions.map((c, i) => (i === index ? { ...c, ...patch } : c))
@@ -103,88 +88,26 @@ export function StrategyIREditor({
   }
 
   function changeField(index: number, field: string) {
-    const kind = kindOf(field)
-    const first = OPS[kind][0]
-    const value =
-      kind === "bool" ? true : kind === "board" ? ["main"] : first.op === "between" ? [0, 0] : 0
-    update(index, { field, op: first.op, value })
+    const meta = metaOf(field)
+    const op = defaultOpFor(meta, "selection")
+    const next: Partial<StrategyCondition> = {
+      field: meta.id,
+      op,
+      value: defaultValueFor(meta, op, "selection", schema),
+    }
+    next.window = meta.window ? 10 : undefined
+    update(index, next)
   }
 
   function changeOp(index: number, op: string) {
-    const kind = kindOf(conditions[index].field)
-    let nextValue = conditions[index].value
-    if (kind === "number") {
-      nextValue = op === "between" ? [0, 0] : 0
-    }
-    update(index, { op, value: nextValue })
+    const meta = metaOf(conditions[index].field)
+    update(index, {
+      op,
+      value: normalizeValueForOp(meta, op, conditions[index].value, schema),
+    })
   }
 
-  function renderValue(c: StrategyCondition, index: number) {
-    const kind = kindOf(c.field)
-    if (kind === "bool") {
-      return (
-        <Select
-          size="sm"
-          width="auto"
-          value={String(c.value)}
-          onChange={(v) => update(index, { value: v === "true" })}
-          options={[
-            { value: "true", label: "是（满足）" },
-            { value: "false", label: "否（不满足）" },
-          ]}
-        />
-      )
-    }
-    if (kind === "board") {
-      const list = Array.isArray(c.value) ? (c.value as string[]) : [String(c.value)]
-      return (
-        <div className="flex flex-wrap gap-1">
-          {BOARDS.map((b) => {
-            const checked = list.includes(b.value)
-            return (
-              <label key={b.value} className="inline-flex items-center gap-1 text-xs">
-                <input
-                  type="checkbox"
-                  className="size-3.5 accent-primary"
-                  checked={checked}
-                  onChange={() => {
-                    const next = checked
-                      ? list.filter((x) => x !== b.value)
-                      : [...list, b.value]
-                    update(index, { value: next })
-                  }}
-                />
-                {b.label}
-              </label>
-            )
-          })}
-        </div>
-      )
-    }
-    if (c.field === "window_range_pct" || c.field === "window_amplitude_pct") {
-      return (
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">近</span>
-          <Input
-            type="number"
-            value={String(c.window ?? 10)}
-            onChange={(e) => update(index, { window: Math.max(1, Math.min(250, Number(e.target.value) || 10)) })}
-            className="h-8 w-20"
-          />
-          <span className="text-xs text-muted-foreground">个交易日 &gt;</span>
-          <Input
-            type="number"
-            value={String(c.value ?? 0)}
-            onChange={(e) => update(index, { value: toNumber(e.target.value) })}
-            className="h-8 w-24"
-          />
-          <span className="text-xs text-muted-foreground">%</span>
-          <span className="text-[10px] text-muted-foreground">
-            {c.field === "window_amplitude_pct" ? "（最高-最低）/区间前收" : "（最高-最低）/最低"}
-          </span>
-        </div>
-      )
-    }
+  function renderNumberValue(c: StrategyCondition, index: number) {
     if (c.op === "between") {
       const pair = Array.isArray(c.value) ? (c.value as unknown[]) : [0, 0]
       return (
@@ -205,6 +128,24 @@ export function StrategyIREditor({
         </div>
       )
     }
+    if (c.op === "in") {
+      const list = Array.isArray(c.value) ? (c.value as unknown[]) : []
+      return (
+        <Input
+          type="text"
+          value={list.join(",")}
+          placeholder="逗号分隔，如 5,10"
+          onChange={(e) => {
+            const nums = e.target.value
+              .split(/[,，\s]+/)
+              .map((s) => Number(s))
+              .filter((n) => Number.isFinite(n))
+            update(index, { value: nums })
+          }}
+          className="h-8 w-36"
+        />
+      )
+    }
     return (
       <Input
         type="number"
@@ -212,6 +153,80 @@ export function StrategyIREditor({
         onChange={(e) => update(index, { value: toNumber(e.target.value) })}
         className="h-8 w-28"
       />
+    )
+  }
+
+  function renderValue(c: StrategyCondition, index: number, meta: IRFieldMeta) {
+    const kind = fieldKind(meta)
+    let core: React.ReactNode
+    if (kind === "bool") {
+      core = (
+        <Select
+          size="sm"
+          width="auto"
+          value={String(c.value)}
+          onChange={(v) => update(index, { value: v === "true" })}
+          options={[
+            { value: "true", label: "是（满足）" },
+            { value: "false", label: "否（不满足）" },
+          ]}
+        />
+      )
+    } else if (kind === "board") {
+      if (c.op === "in") {
+        const list = Array.isArray(c.value) ? (c.value as string[]) : []
+        core = (
+          <div className="flex flex-wrap gap-1">
+            {boards.map((b) => {
+              const checked = list.includes(b.value)
+              return (
+                <label key={b.value} className="inline-flex items-center gap-1 text-xs">
+                  <input
+                    type="checkbox"
+                    className="size-3.5 accent-primary"
+                    checked={checked}
+                    onChange={() => {
+                      const next = checked ? list.filter((x) => x !== b.value) : [...list, b.value]
+                      update(index, { value: next })
+                    }}
+                  />
+                  {b.label}
+                </label>
+              )
+            })}
+          </div>
+        )
+      } else {
+        const current = Array.isArray(c.value) ? (c.value[0] as string | undefined) : (c.value as string | undefined)
+        core = (
+          <Select
+            size="sm"
+            width="auto"
+            value={current ?? boards[0]?.value ?? "main"}
+            onChange={(v) => update(index, { value: v })}
+            options={boards.map((b) => ({ value: b.value, label: b.label }))}
+          />
+        )
+      }
+    } else {
+      core = renderNumberValue(c, index)
+    }
+    if (!meta.window) return core
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1">
+          <span className="text-xs text-muted-foreground">近</span>
+          <Input
+            type="number"
+            value={String(c.window ?? 10)}
+            onChange={(e) => update(index, { window: Math.max(1, Math.min(250, Number(e.target.value) || 10)) })}
+            className="h-8 w-20"
+          />
+          <span className="text-xs text-muted-foreground">个交易日</span>
+        </div>
+        {core}
+        <span className="text-[10px] text-muted-foreground">（{meta.label}）</span>
+      </div>
     )
   }
 
@@ -228,6 +243,19 @@ export function StrategyIREditor({
     } finally {
       setPreviewing(false)
     }
+  }
+
+  if (!schema) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-xs text-muted-foreground">
+        <span>{loading ? "加载条件字段…" : `条件字段加载失败：${error || "未知错误"}`}</span>
+        {!loading ? (
+          <Button type="button" variant="outline" size="xs" onClick={() => void reload()}>
+            重试
+          </Button>
+        ) : null}
+      </div>
+    )
   }
 
   return (
@@ -253,7 +281,11 @@ export function StrategyIREditor({
 
       <div className="space-y-2">
         {conditions.map((c, i) => {
-          const kind = kindOf(c.field)
+          const meta = metaOf(c.field)
+          const fieldOptions = fields.some((f) => f.id === meta.id)
+            ? fields
+            : [meta, ...fields]
+          const opOptions = meta.ops.map((op) => ({ value: op, label: SELECTION_OP_LABELS[op] ?? op }))
           return (
             <div key={i} className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/20 px-2 py-1.5">
               <Select
@@ -261,16 +293,16 @@ export function StrategyIREditor({
                 width="auto"
                 value={c.field}
                 onChange={(v) => changeField(i, v)}
-                options={FIELDS.map((f) => ({ value: f.field, label: f.label }))}
+                options={fieldOptions.map((f) => ({ value: f.id, label: f.label }))}
               />
               <Select
                 size="sm"
                 width="auto"
                 value={c.op}
                 onChange={(v) => changeOp(i, v)}
-                options={OPS[kind].map((o) => ({ value: o.op, label: o.label }))}
+                options={opOptions}
               />
-              {renderValue(c, i)}
+              {renderValue(c, i, meta)}
               <div className="flex-1" />
               <Button
                 type="button"
