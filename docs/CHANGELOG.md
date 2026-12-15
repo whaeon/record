@@ -6,6 +6,7 @@
 
 ## 2026-12
 
+- 2026-12-15 ｜ —（回顾页与回测页修复） ｜ frontend/src/pages/{MetricsChart.tsx,Backtest.tsx}、docs/SPEC.md ｜ 验收通过 ｜ ① 回顾页指标勾选为空（含历史 localStorage 空数组）时回退默认「封板率」，不再出现空白图表；② 自动模式下无数据时给出补齐历史提示与跳转；③ 回测资金/收益曲线只显示所选记录 `from~to` 区间，切换记录清空旧结果并忽略过期响应；④ 回测恢复原上下布局，收益曲线支持「收益率/资金」切换并保留入场动画，右侧整列滚动、成交明细固定约 420px 高度；⑤ 2026-11-20 前自动指标封板率为 0% 属 `limit_pool` 上游无数据，未改数据 ｜ 契约变更：无（`/api/metrics`、`/api/backtests` 契约不变；SPEC 同步页面说明）
 - 2026-12-15 ｜ T-111：数据导入上传进度与逐文件状态 ｜ frontend/src/{pages/Import.tsx,api/datasource.ts,lib/http.ts}、docs/{SPEC.md,QUEUE.md} ｜ 验收通过 ｜ ① 逐文件状态按提交顺序与累计已传字节估算（single multipart 请求，浏览器不提供逐文件进度事件）；② 本地上传过快时百分比跳变，属网络速度所致；③ 不支持取消上传与断点续传；④ 服务端解析阶段仍为文件级计数，不显示当前正在解析的文件名 ｜ 契约变更：无（上传接口不变）；`createUpload` 改为 `XMLHttpRequest` 并支持进度回调，导入页显示整体上传进度条与逐文件 等待/上传中/已上传 状态，上传完成后切换为服务端解析进度
 - 2026-12-15 ｜ T-109：K 线缩放自动补足历史 ｜ frontend/src/components/stock-kline.tsx、docs/{SPEC.md,QUEUE.md} ｜ 验收通过 ｜ ① 补载只在用户滚轮缩放或拖动后进行，初始 fitContent/弹窗布局不会误触发；② 一次手势最多补 8×500 根，继续看更早历史需再滚动；③ 仅日 K 线支持，分钟 K 线未做；④ 回到库内最早日线后不再请求 ｜ 契约变更：无（复用 `GET /api/stocks/{code}/bars` 的 `to`/`limit`）；个股详情弹窗与回测 K 线在交互后可见逻辑区间 `from < -6` 时，以 `to=最早日期前一天`、`limit=500` 自动向前补载并平移视口保持画面，切换股票/区间重置并丢弃在途结果
 - 2026-12-15 ｜ T-110：备份只保留最近 1 份 ｜ internal/backup/backup.go、docs/{SPEC.md,QUEUE.md}、README.md ｜ 验收通过 ｜ ① 每小时检查仍只在当日首次生成备份，当日已有文件不重复 `pg_dump`；② `archive-*.tar.gz` 与数据库备份共用 `retain=1`；③ 历史旧备份已清理（12-12、12-13 已删） ｜ 契约变更：备份保留策略由最近 3 份改为最近 1 份（数据库 dump 与 archive 归档包）

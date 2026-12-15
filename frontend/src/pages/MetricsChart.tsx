@@ -139,7 +139,9 @@ function defaultMetricKeys(): MetricKey[] {
 
 function sanitizeMetricKeys(raw: unknown): MetricKey[] | undefined {
   if (!Array.isArray(raw)) return undefined
-  if (raw.length === 0) return []
+  // An empty selection is treated as "unset": a stored [] (for example after
+  // deselecting the last metric in an older build) must not leave the chart
+  // grid permanently blank.
   const keys = METRIC_OPTIONS.filter((m) => raw.includes(m.key)).map((m) => m.key)
   if (keys.length === 0) return undefined
   return keys
@@ -195,7 +197,8 @@ function saveGlobalMetrics(keys: MetricKey[]) {
 function metricsForStrategy(stored: StoredStrategyMetrics, id: number): MetricKey[] {
   const key = String(id)
   if (!Object.prototype.hasOwnProperty.call(stored, key)) return defaultMetricKeys()
-  return stored[key]
+  const keys = stored[key]
+  return keys.length === 0 ? defaultMetricKeys() : keys
 }
 
 function orderMetricKeys(keys: MetricKey[]): MetricKey[] {
@@ -489,7 +492,10 @@ export default function MetricsChart() {
   function toggleStrategyMetric(id: number, key: MetricKey) {
     setStrategyMetrics((prev) => {
       const current = metricsForStrategy(prev, id)
-      const next = current.includes(key) ? current.filter((k) => k !== key) : [...current, key]
+      const toggled = current.includes(key) ? current.filter((k) => k !== key) : [...current, key]
+      // Never leave a strategy with zero metrics: an empty grid looks identical
+      // to "no data", so fall back to the default metric instead.
+      const next = toggled.length > 0 ? toggled : defaultMetricKeys()
       const map = { ...prev, [String(id)]: orderMetricKeys(next) }
       saveStrategyMetrics(map)
       return map
@@ -498,8 +504,9 @@ export default function MetricsChart() {
 
   function toggleGlobalMetric(key: MetricKey) {
     const add = !globalMetrics.includes(key)
+    const toggledGlobal = add ? [...globalMetrics, key] : globalMetrics.filter((k) => k !== key)
     const nextGlobal = orderMetricKeys(
-      add ? [...globalMetrics, key] : globalMetrics.filter((k) => k !== key)
+      toggledGlobal.length > 0 ? toggledGlobal : defaultMetricKeys()
     )
     setGlobalMetrics(nextGlobal)
     saveGlobalMetrics(nextGlobal)
@@ -509,7 +516,8 @@ export default function MetricsChart() {
       const map = { ...prev }
       for (const id of ids) {
         const current = metricsForStrategy(prev, id)
-        const next = add ? [...current, key] : current.filter((k) => k !== key)
+        const toggled = add ? [...current, key] : current.filter((k) => k !== key)
+        const next = toggled.length > 0 ? toggled : defaultMetricKeys()
         map[String(id)] = orderMetricKeys(next)
       }
       saveStrategyMetrics(map)
@@ -704,17 +712,30 @@ export default function MetricsChart() {
           {loading ? (
             <ChartSkeleton />
           ) : rows.length === 0 ? (
-            <EmptyState
-              icon={LineChartIcon}
-              title="暂无指标数据"
-              description="请先录入每日指标，再查看走势。"
-              action={
-                <Button type="button" onClick={() => openEntry()}>
-                  去录入
-                </Button>
-              }
-            />
-          ) : selectedIds.length === 0 ? (
+            metricSource === "auto" ? (
+              <EmptyState
+                icon={LineChartIcon}
+                title="该区间暂无自动指标"
+                description="自动指标由每日筛选计算。历史区间可在策略追踪页「历史 → 补齐历史」生成后再回来查看。"
+                action={
+                  <Button type="button" onClick={() => navigate("/tracking")}>
+                    去策略追踪
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={LineChartIcon}
+                title="暂无指标数据"
+                description="请先录入每日指标，再查看走势。"
+                action={
+                  <Button type="button" onClick={() => openEntry()}>
+                    去录入
+                  </Button>
+                }
+              />
+            )
+          ) : visibleGroups.length === 0 && selectedIds.length === 0 ? (
             <EmptyState
               icon={LineChartIcon}
               title="请勾选策略"
@@ -723,8 +744,12 @@ export default function MetricsChart() {
           ) : visibleGroups.length === 0 ? (
             <EmptyState
               icon={LineChartIcon}
-              title="所选策略暂无数据"
-              description="换个日期范围，或勾选其他交易策略。"
+              title={metricSource === "auto" ? "所选策略该区间没有自动指标" : "所选策略暂无数据"}
+              description={
+                metricSource === "auto"
+                  ? "换一个日期范围，或在策略追踪页「历史 → 补齐历史」生成自动指标。"
+                  : "换个日期范围，或勾选其他交易策略。"
+              }
             />
           ) : (
             <ChartGrid

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   AlertTriangle,
   ChartNoAxesCombined,
@@ -749,6 +749,7 @@ export default function BacktestPage() {
   const [run, setRun] = useState<BacktestRun | null>(null)
   const [orders, setOrders] = useState<BacktestOrder[]>([])
   const [daily, setDaily] = useState<BacktestDaily[]>([])
+  const [chartMode, setChartMode] = useState<"return" | "equity">("return")
   const [loading, setLoading] = useState(true)
   const [loadingRun, setLoadingRun] = useState(false)
   const [running, setRunning] = useState(false)
@@ -846,24 +847,39 @@ export default function BacktestPage() {
     ]
   )
 
+  const loadSeq = useRef(0)
+  const loadedRunID = useRef<number | null>(null)
+
   const loadRun = useCallback(
     async (id: number) => {
+      const seq = ++loadSeq.current
+      // Switching records must not keep showing the previous run's curve while
+      // the new result loads, and a pending/running run has no daily rows yet.
+      if (loadedRunID.current !== id) {
+        loadedRunID.current = id
+        setOrders([])
+        setDaily([])
+      }
       setLoadingRun(true)
       try {
         const next = await getBacktest(id)
-        setRun(next)
+        if (seq !== loadSeq.current) return
+        let nextOrders: BacktestOrder[] = []
+        let nextDaily: BacktestDaily[] = []
         if (next.status === "success" || next.status === "failed" || next.status === "cancelled") {
-          const [nextOrders, nextDaily] = await Promise.all([
+          ;[nextOrders, nextDaily] = await Promise.all([
             getBacktestOrders(id),
             getBacktestDaily(id),
           ])
-          setOrders(nextOrders)
-          setDaily(nextDaily)
+          if (seq !== loadSeq.current) return
         }
+        setRun(next)
+        setOrders(nextOrders)
+        setDaily(nextDaily)
       } catch (err) {
-        toastApiError(err, "加载回测结果失败")
+        if (seq === loadSeq.current) toastApiError(err, "加载回测结果失败")
       } finally {
-        setLoadingRun(false)
+        if (seq === loadSeq.current) setLoadingRun(false)
       }
     },
     []
@@ -917,6 +933,7 @@ export default function BacktestPage() {
 
   useEffect(() => {
     if (selectedID == null) {
+      loadedRunID.current = null
       setRun(null)
       setOrders([])
       setDaily([])
@@ -1005,15 +1022,21 @@ export default function BacktestPage() {
 
   const summary =
     run && run.status !== "pending" && run.status !== "running" ? run.summary : null
-  const equity = useMemo(
-    () =>
-      daily.map((d) => ({
-        date: d.date.slice(5),
+  const equity = useMemo(() => {
+    // Only the selected record's window: a stale response or an older run's
+    // rows must never stretch the curve beyond from~to.
+    const fromDate = run?.from?.slice(0, 10) ?? ""
+    const toDate = run?.to?.slice(0, 10) ?? ""
+    const base = summary?.initial_capital ?? run?.config?.size?.initial_capital ?? 0
+    return daily
+      .filter((d) => (!fromDate || d.date >= fromDate) && (!toDate || d.date <= toDate))
+      .map((d) => ({
+        date: d.date,
         equity: d.equity,
+        return_pct: base > 0 ? ((d.equity - base) / base) * 100 : 0,
         drawdown: d.drawdown * 100,
-      })),
-    [daily]
-  )
+      }))
+  }, [daily, run, summary])
 
   if (loading) {
     return (
@@ -1472,13 +1495,13 @@ export default function BacktestPage() {
           </div>
         </div>
 
-        <div className="flex min-h-0 min-w-0 flex-col gap-4 xl:overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-col gap-4 xl:overflow-y-auto xl:pr-1">
           {!run ? (
             <div className="rounded-xl border border-border/60 bg-card py-16">
               <EmptyState
                 icon={FlaskConical}
                 title="选择或开始一次回测"
-                description="左侧配置候选策略、区间与仓位，运行后在右侧查看资金曲线、胜率和交易明细。"
+                description="左侧配置候选策略、区间与仓位，运行后在右侧查看收益曲线、胜率和交易明细。"
               />
             </div>
           ) : (
@@ -1646,30 +1669,66 @@ export default function BacktestPage() {
               </div>
 
               <div className="shrink-0 rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
-                <div className="mb-3 flex items-center justify-between gap-3">
-                  <div className="text-sm font-semibold">资金曲线</div>
-                  <div className="text-[11px] text-muted-foreground">
-                    {daily.length > 0 ? `${daily.length} 个交易日` : "暂无数据"}
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="text-sm font-semibold">收益曲线</div>
+                    <div
+                      className="inline-flex h-6 items-center rounded-lg border border-border bg-background p-0.5"
+                      role="group"
+                      aria-label="曲线口径"
+                    >
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={chartMode === "return" ? "default" : "ghost"}
+                        onClick={() => setChartMode("return")}
+                      >
+                        收益率
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={chartMode === "equity" ? "default" : "ghost"}
+                        onClick={() => setChartMode("equity")}
+                      >
+                        资金
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="text-[11px] tabular-nums text-muted-foreground">
+                    {equity.length > 0
+                      ? `${run.from} ~ ${run.to} · ${equity.length} 个交易日`
+                      : "暂无数据"}
                   </div>
                 </div>
                 {equity.length === 0 ? (
                   <div className="flex min-h-40 items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
                     {run.status === "success"
                       ? "没有完整的 T/T+1/T+2 数据窗口，未产生权益曲线。"
-                      : "回测运行中，完成后显示资金曲线。"}
+                      : "回测运行中，完成后显示收益曲线。"}
                   </div>
                 ) : (
                   <div className="h-64 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart data={equity} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                        <XAxis dataKey="date" tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} />
+                        <XAxis
+                          dataKey="date"
+                          tickFormatter={(v: string) => v.slice(5)}
+                          tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                          tickLine={false}
+                          axisLine={false}
+                        />
                         <YAxis
                           tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
                           tickLine={false}
                           axisLine={false}
-                          tickFormatter={(v: number) => `${Math.round(v / 10000)}万`}
-                          width={46}
+                          tickFormatter={(v: number) =>
+                            chartMode === "return"
+                              ? `${Math.abs(v) >= 10 ? Math.round(v) : Number(v.toFixed(2))}%`
+                              : `${Math.round(v / 10000)}万`
+                          }
+                          width={chartMode === "return" ? 52 : 46}
                         />
                         <Tooltip
                           contentStyle={{
@@ -1678,17 +1737,34 @@ export default function BacktestPage() {
                             borderRadius: 8,
                             fontSize: 12,
                           }}
-                          formatter={(value) => [`¥${fmtMoney(Number(value))}`, "权益"]}
-                          labelFormatter={(label) => `交易日 ${String(label)}`}
+                          formatter={(value) =>
+                            chartMode === "return"
+                              ? [
+                                  `${Number(value) >= 0 ? "+" : ""}${Number(value).toFixed(2)}%`,
+                                  "收益率",
+                                ]
+                              : [`¥${fmtMoney(Number(value))}`, "权益"]
+                          }
+                          labelFormatter={(label, payload) => {
+                            const item = Array.isArray(payload) ? payload[0] : undefined
+                            const full = (item?.payload as { date?: string } | undefined)?.date
+                            return `交易日 ${full ?? String(label)}`
+                          }}
                         />
-                        <Line type="monotone" dataKey="equity" stroke="var(--chart-1)" strokeWidth={2} dot={false} />
+                        <Line
+                          type="monotone"
+                          dataKey={chartMode === "return" ? "return_pct" : "equity"}
+                          stroke="var(--chart-1)"
+                          strokeWidth={2}
+                          dot={false}
+                        />
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
                 )}
               </div>
 
-              <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
+              <div className="flex shrink-0 flex-col rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)] xl:h-[420px]">
                 <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
                   <div className="text-sm font-semibold">成交明细</div>
                   <div className="text-[11px] text-muted-foreground">{orders.length} 条</div>
@@ -1699,16 +1775,16 @@ export default function BacktestPage() {
                   </div>
                 ) : (
                   <div className="min-h-0 flex-1 overflow-auto max-xl:max-h-[60vh]">
-                    <table className="w-full min-w-[680px] text-sm">
+                    <table className="w-full min-w-[620px] text-xs">
                       <thead className="sticky top-0 z-10 bg-muted text-left text-[11px] uppercase text-muted-foreground">
                         <tr>
-                          <th className="px-2.5 py-2 font-medium">日期</th>
-                          <th className="px-2.5 py-2 font-medium">代码 / 名称</th>
-                          <th className="px-2.5 py-2 font-medium">方向</th>
-                          <th className="px-2.5 py-2 text-right font-medium">价格</th>
-                          <th className="px-2.5 py-2 text-right font-medium">股数</th>
-                          <th className="px-2.5 py-2 text-right font-medium">盈亏</th>
-                          <th className="px-2.5 py-2 font-medium">原因</th>
+                          <th className="whitespace-nowrap px-2 py-2 font-medium">日期</th>
+                          <th className="whitespace-nowrap px-2 py-2 font-medium">代码 / 名称</th>
+                          <th className="whitespace-nowrap px-2 py-2 font-medium">方向</th>
+                          <th className="whitespace-nowrap px-2 py-2 text-right font-medium">价格</th>
+                          <th className="whitespace-nowrap px-2 py-2 text-right font-medium">股数</th>
+                          <th className="whitespace-nowrap px-2 py-2 text-right font-medium">盈亏</th>
+                          <th className="px-2 py-2 font-medium">原因</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1719,15 +1795,15 @@ export default function BacktestPage() {
                             onClick={() => setStock({ code: o.code, date: o.date })}
                             title="点击查看该日 K 线"
                           >
-                            <td className="px-2.5 py-2 tabular-nums text-muted-foreground">{o.date}</td>
-                            <td className="px-2.5 py-2">
+                            <td className="whitespace-nowrap px-2 py-1.5 tabular-nums text-muted-foreground">{o.date}</td>
+                            <td className="whitespace-nowrap px-2 py-1.5">
                               <span className="font-medium tabular-nums">{o.code}</span>
-                              <span className="ml-2 text-muted-foreground">{o.name}</span>
+                              <span className="ml-1.5 text-muted-foreground">{o.name}</span>
                             </td>
-                            <td className="px-2.5 py-2">
+                            <td className="whitespace-nowrap px-2 py-1.5">
                               <span
                                 className={cn(
-                                  "rounded px-1.5 py-0.5 text-[11px]",
+                                  "whitespace-nowrap rounded px-1.5 py-0.5 text-[11px]",
                                   o.side === "sell"
                                     ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
                                     : o.side === "add"
@@ -1738,11 +1814,11 @@ export default function BacktestPage() {
                                 {SIDE_LABEL[o.side] ?? o.side}
                               </span>
                             </td>
-                            <td className="px-2.5 py-2 text-right tabular-nums">{o.price.toFixed(2)}</td>
-                            <td className="px-2.5 py-2 text-right tabular-nums">{o.shares}</td>
+                            <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">{o.price.toFixed(2)}</td>
+                            <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">{o.shares}</td>
                             <td
                               className={cn(
-                                "px-2.5 py-2 text-right tabular-nums",
+                                "whitespace-nowrap px-2 py-1.5 text-right tabular-nums",
                                 o.side === "sell" || o.side === "reduce" || o.side === "clear"
                                   ? toneClass(o.pnl)
                                   : "text-muted-foreground"
@@ -1752,7 +1828,7 @@ export default function BacktestPage() {
                                 ? `${o.pnl >= 0 ? "+" : ""}${fmtMoney(o.pnl)}`
                                 : "—"}
                             </td>
-                            <td className="px-2.5 py-2 text-[11px] text-muted-foreground">
+                            <td className="px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
                               {describeOrderReason(o.reason, runRules)}
                             </td>
                           </tr>
