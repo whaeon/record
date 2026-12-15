@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Loader2, Plus, Trash2 } from "lucide-react"
 import {
   previewSelection,
@@ -88,6 +88,11 @@ export function StrategyIREditor({
   const [previewing, setPreviewing] = useState(false)
   const [preview, setPreview] = useState<PreviewResult | null>(null)
   const [previewError, setPreviewError] = useState("")
+
+  useEffect(() => {
+    setPreview(null)
+    setPreviewError("")
+  }, [previewDate])
 
   const conditions = value.conditions ?? []
 
@@ -233,7 +238,14 @@ export function StrategyIREditor({
           引擎只执行这些条件；所有条件同时满足才命中。
         </span>
         <div className="flex-1" />
-        <Button type="button" variant="outline" size="xs" onClick={() => void runPreview()} disabled={previewing}>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          onClick={() => void runPreview()}
+          disabled={previewing || conditions.length === 0}
+          title={conditions.length === 0 ? "先添加至少一个条件再预览" : undefined}
+        >
           {previewing ? <Loader2 className="animate-spin" /> : null}
           预览命中（{previewDate}）
         </Button>
@@ -293,24 +305,30 @@ export function StrategyIREditor({
       </div>
 
       {preview ? (
-        <div className="rounded-md border bg-muted/30 px-2.5 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <span>
-              命中 <span className="font-semibold tabular-nums">{preview.total_picks}</span> 只
-            </span>
-            <span className="text-red-600 dark:text-red-400">涨停 {preview.limit_up_count}</span>
-            <span className="text-amber-600 dark:text-amber-400">炸板 {preview.failed_limit_count}</span>
-          </div>
-          {preview.picks.length > 0 ? (
-            <p className="mt-1 text-muted-foreground">
-              {preview.picks
-                .slice(0, 10)
-                .map((p) => `${p.name}(${p.code})`)
-                .join("、")}
-              {preview.picks.length > 10 ? "…" : ""}
-            </p>
-          ) : null}
-        </div>
+        (() => {
+          const picks = preview.picks ?? []
+          return (
+            <div className="rounded-md border bg-muted/30 px-2.5 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-muted-foreground">预览 {preview.date}</span>
+                <span>
+                  命中 <span className="font-semibold tabular-nums">{preview.total_picks}</span> 只
+                </span>
+                <span className="text-red-600 dark:text-red-400">涨停 {preview.limit_up_count}</span>
+                <span className="text-amber-600 dark:text-amber-400">炸板 {preview.failed_limit_count}</span>
+              </div>
+              {picks.length > 0 ? (
+                <p className="mt-1 text-muted-foreground">
+                  {picks
+                    .slice(0, 10)
+                    .map((p) => `${p.name}(${p.code})`)
+                    .join("、")}
+                  {picks.length > 10 ? "…" : ""}
+                </p>
+              ) : null}
+            </div>
+          )
+        })()
       ) : null}
       {previewError ? <p className="text-xs text-destructive">{previewError}</p> : null}
     </div>

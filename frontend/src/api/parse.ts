@@ -56,21 +56,3 @@ export async function saveParseLexicon(input: {
   })
   return parseJson<ParseLexiconEntry>(res)
 }
-
-export async function setParseLexiconEnabled(id: number, enabled: boolean): Promise<void> {
-  const res = await apiFetch(`/api/parse/lexicon/${id}/enabled`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled }),
-  })
-  if (!res.ok) {
-    throw new ApiError(res.status, await readError(res))
-  }
-}
-
-export async function deleteParseLexicon(id: number): Promise<void> {
-  const res = await apiFetch(`/api/parse/lexicon/${id}`, { method: "DELETE" })
-  if (!res.ok) {
-    throw new ApiError(res.status, await readError(res))
-  }
-}
