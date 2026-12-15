@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"hash/fnv"
 	"math"
+	"math/rand"
 	"sort"
 	"time"
 
@@ -208,21 +210,17 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		}
 	}
 
-	// 2. New entries: the first matching open rule per stock, then the usual
-	// streak/open-pct ranking until cash or position limits stop us.
+	// 2. New entries: the first matching open rule per stock, then the hit pool
+	// is shuffled before filling until cash or position limits stop us. Real
+	// execution does not rank a whole day's hit pool by code or streak; a
+	// deterministic sort would always pick the same first few names. The seed
+	// comes from run id + date so one run stays reproducible while separate runs
+	// draw different candidates.
 	if eligible {
 		cands := e.collectEntries(input, date, daySkips)
 		e.signals += len(cands)
 		daySignals = len(cands)
-		sort.SliceStable(cands, func(i, j int) bool {
-			if derefInt(cands[i].Bar.ConsecutiveCount) != derefInt(cands[j].Bar.ConsecutiveCount) {
-				return derefInt(cands[i].Bar.ConsecutiveCount) > derefInt(cands[j].Bar.ConsecutiveCount)
-			}
-			if math.Abs(cands[i].Bar.OpenPct-cands[j].Bar.OpenPct) > 1e-9 {
-				return cands[i].Bar.OpenPct > cands[j].Bar.OpenPct
-			}
-			return cands[i].Bar.Code < cands[j].Bar.Code
-		})
+		e.shuffleCandidates(cands, date)
 		for _, c := range cands {
 			if _, held := e.positions[c.Bar.Code]; held {
 				e.bump(daySkips, "already_held")
@@ -595,6 +593,22 @@ func (e *backtestEngine) sortedPositions() []string {
 	}
 	sort.Strings(codes)
 	return codes
+}
+
+// shuffleCandidates draws the day's hit pool in random order. The RNG is seeded
+// by (run id, date): reruns of the same run record reproduce the same orders,
+// while a new run id gets a fresh draw each day.
+func (e *backtestEngine) shuffleCandidates(cands []btCandidate, date string) {
+	if len(cands) < 2 {
+		return
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(date))
+	seed := int64(uint64(e.runID)*0x9e3779b97f4a7c15 ^ h.Sum64())
+	rng := rand.New(rand.NewSource(seed))
+	rng.Shuffle(len(cands), func(i, j int) {
+		cands[i], cands[j] = cands[j], cands[i]
+	})
 }
 
 func (e *backtestEngine) nextDate(idx int) string {

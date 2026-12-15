@@ -43,6 +43,16 @@ import { EmptyState } from "@/components/empty-state"
 import { StockDetailDialog } from "@/components/stock-detail-dialog"
 import { PageHeader } from "@/components/page-header"
 import { ListSkeleton } from "@/components/skeletons"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -753,6 +763,8 @@ export default function BacktestPage() {
   const [loading, setLoading] = useState(true)
   const [loadingRun, setLoadingRun] = useState(false)
   const [running, setRunning] = useState(false)
+  const [deletingRun, setDeletingRun] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<BacktestRun | null>(null)
   const [loadError, setLoadError] = useState("")
   const [stock, setStock] = useState<{ code: string; date: string } | null>(null)
 
@@ -1004,19 +1016,23 @@ export default function BacktestPage() {
   }
 
   async function removeRun(id: number) {
-    if (!window.confirm("删除这次回测记录？")) return
+    setDeletingRun(true)
     try {
       await deleteBacktest(id)
       setRuns((prev) => prev.filter((r) => r.id !== id))
       if (selectedID === id) {
+        loadedRunID.current = null
         setSelectedID(null)
         setRun(null)
         setOrders([])
         setDaily([])
       }
+      setDeleteTarget(null)
       toast.success("已删除")
     } catch (err) {
       toastApiError(err, "删除失败")
+    } finally {
+      setDeletingRun(false)
     }
   }
 
@@ -1302,7 +1318,7 @@ export default function BacktestPage() {
                     />
                   </div>
                   <div className="grid gap-1.5">
-                    <Label htmlFor="bt-complete" className="text-xs">完整度阈值 %</Label>
+                    <Label htmlFor="bt-complete" className="text-xs" title="低于该覆盖率的交易日仍按现有数据回测，并在结果中提示">完整度告警阈值 %</Label>
                     <Input
                       id="bt-complete"
                       type="number"
@@ -1484,7 +1500,7 @@ export default function BacktestPage() {
                       type="button"
                       className="rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-destructive group-hover:opacity-100"
                       aria-label={`删除回测 #${item.id}`}
-                      onClick={() => void removeRun(item.id)}
+                      onClick={() => setDeleteTarget(item)}
                     >
                       <Trash2 className="size-3.5" />
                     </button>
@@ -1859,6 +1875,35 @@ export default function BacktestPage() {
         markers={stockMarkers}
         onClose={() => setStock(null)}
       />
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => !open && !deletingRun && setDeleteTarget(null)}
+      >
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除回测记录</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget
+                ? `将删除 #${deleteTarget.id}（${deleteTarget.strategy_name}，${deleteTarget.from} ~ ${deleteTarget.to}）的回测结果、收益曲线与成交明细，删除后不可恢复。`
+                : "删除后不可恢复。"}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingRun}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deletingRun}
+              onClick={(event) => {
+                event.preventDefault()
+                if (deleteTarget) void removeRun(deleteTarget.id)
+              }}
+            >
+              {deletingRun ? <Loader2 className="animate-spin" /> : <Trash2 />}
+              确认删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

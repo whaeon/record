@@ -110,6 +110,73 @@ func TestSellSharesFIFO(t *testing.T) {
 	}
 }
 
+func TestAddSkipsOneWordLimitUp(t *testing.T) {
+	plan := &backtestPlan{dates: []string{"2026-12-10", "2026-12-11"}}
+	cfg := defaultBacktestConfig()
+	cfg.Rules = []model.TradeActionRule{
+		{ID: "add", Action: "add", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "holding_days", Op: "eq", Value: 1.0},
+			{Field: "prev_sealed", Op: "eq", Value: true},
+			{Field: "touched_limit", Op: "eq", Value: true},
+		}}},
+	}
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
+	e.cash = 100000
+	e.positions["000001"] = &btPosition{
+		Code: "000001", Name: "x", Board: "main", Shares: 1000, Cost: 10000, EntryCost: 10000,
+		Tranches: 1, EntryIndex: 0, LastAddIndex: -1, PrevSealed: true, LastPrice: 11,
+		Lots: []btLot{{Date: "2026-12-10", Shares: 1000, Cost: 10000}},
+	}
+	// 2026-12-11 一字涨停：pre_close 10, limit_up 11, O=H=L=C=11.
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{
+		"000001": {Code: "000001", Board: "main", PreClose: 10, Open: 11, High: 11, Low: 11, Close: 11},
+	}}
+	e.processDay("2026-12-11", 1, input, false)
+	if e.adds != 0 || e.positions["000001"].Tranches != 1 {
+		t.Fatalf("adds=%d tranches=%d, want 0/1 on a one-word board", e.adds, e.positions["000001"].Tranches)
+	}
+	if e.skipped["open_limit"] != 1 {
+		t.Fatalf("open_limit skips=%d, want 1", e.skipped["open_limit"])
+	}
+}
+
+func TestShuffleCandidatesDeterministicPerRunDate(t *testing.T) {
+	makeCands := func() []btCandidate {
+		out := make([]btCandidate, 0, 20)
+		for i := 0; i < 20; i++ {
+			out = append(out, btCandidate{Bar: model.SelectionBar{Code: string(rune('A' + i))}})
+		}
+		return out
+	}
+	order := func(runID int64) []string {
+		e := newBacktestEngine(runID, model.StrategyIR{}, defaultBacktestConfig(), &backtestPlan{})
+		cands := makeCands()
+		e.shuffleCandidates(cands, "2026-12-10")
+		out := make([]string, len(cands))
+		for i, c := range cands {
+			out[i] = c.Bar.Code
+		}
+		return out
+	}
+	a1, a2 := order(7), order(7)
+	for i := range a1 {
+		if a1[i] != a2[i] {
+			t.Fatalf("same run/date order differs: %v vs %v", a1, a2)
+		}
+	}
+	b := order(8)
+	same := true
+	for i := range a1 {
+		if a1[i] != b[i] {
+			same = false
+			break
+		}
+	}
+	if same {
+		t.Fatal("different run ids should draw a different order")
+	}
+}
+
 func TestGroupOrderClearBeforeAdd(t *testing.T) {
 	plan := &backtestPlan{dates: []string{"2026-12-10", "2026-12-11"}}
 	cfg := defaultBacktestConfig()

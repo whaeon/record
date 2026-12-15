@@ -55,6 +55,19 @@ func (e *backtestEngine) runGroup(
 		}
 		if action == "add" {
 			price = e.buyFill(price, up, bar.High)
+			// Daily approximation: a buy at the limit-up price follows the same
+			// touch fill rule as entries. One-word / open-limit boards cannot be
+			// bought, so an "add on limit touch" must not fill on them. Minute
+			// fills already require an unlocked minute, so this guard is daily
+			// only.
+			if mode == "daily" && up > 0 && price >= up-amountEpsilon && !fillableSeal(bar, up) {
+				if openAtLimit(bar, up) {
+					e.bump(skips, "open_limit")
+				} else {
+					e.bump(skips, "no_fill")
+				}
+				return true
+			}
 		} else {
 			price = e.sellFill(price, down, bar.Low)
 		}

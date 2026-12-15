@@ -230,6 +230,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	if len(plan.eligible) == 0 {
 		summary := baselineSummary(run.Config.Size.InitialCapital)
 		summary.Warnings = append(summary.Warnings, plan.warning)
+		summary.Warnings = append(summary.Warnings, plan.warnings...)
 		_ = s.runs.UpdateDataVersions(ctx, runID, run.DataVersions)
 		return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), 0, 0)
 	}
@@ -286,6 +287,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	if summary.Warnings == nil {
 		summary.Warnings = []string{}
 	}
+	summary.Warnings = append(summary.Warnings, plan.warnings...)
 	if plan.warning != "" {
 		summary.Warnings = append(summary.Warnings, plan.warning)
 	}
@@ -303,7 +305,14 @@ type backtestPlan struct {
 	eligible map[string]bool
 	windows  []int
 	warning  string
+	warnings []string
 }
+
+// backtestMinDailyBars is the minimum daily_bars coverage for a trading day to
+// take part in backtesting, matching the screening history readiness floor. The
+// completeness ratio stays as a coverage warning instead of silently dropping
+// valid strategy-hit days when the whole market history is partial.
+const backtestMinDailyBars = 100
 
 func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRun) (*backtestPlan, error) {
 	dates := tradingDaysBetween(run.From, run.To)
@@ -337,11 +346,13 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 			return nil, err
 		}
 	}
+	lowCoverage := 0
 	for i, date := range dates {
 		if i+2 >= len(dates) {
 			continue
 		}
-		if counts[date] < threshold || counts[dates[i+1]] < threshold || counts[dates[i+2]] < threshold {
+		next1, next2 := dates[i+1], dates[i+2]
+		if counts[date] < backtestMinDailyBars || counts[next1] < backtestMinDailyBars || counts[next2] < backtestMinDailyBars {
 			continue
 		}
 		prev := previousTradingDay(date)
@@ -352,14 +363,24 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 			continue
 		}
 		plan.eligible[date] = true
+		if counts[date] < threshold || counts[next1] < threshold || counts[next2] < threshold {
+			lowCoverage++
+		}
+	}
+	if lowCoverage > 0 {
+		plan.warnings = append(plan.warnings, fmt.Sprintf(
+			"%d 个交易日的全市场日线覆盖低于 %d%%（%d 行），已按现有数据回测",
+			lowCoverage, int(math.Round(run.Config.Data.CompletenessRatio*100)), threshold,
+		))
 	}
 	if len(plan.eligible) == 0 {
-		plan.warning = fmt.Sprintf("没有完整的 T/T+1/T+2 数据窗口（每日至少 %d 行）；请先补齐日线", threshold)
+		plan.warning = fmt.Sprintf("没有完整的 T/T+1/T+2 交易日（每日至少 %d 行）；请先补齐日线", backtestMinDailyBars)
 	}
 	run.DataVersions = map[string]any{
 		"active_securities": active,
-		"daily_bars_min":    threshold,
+		"daily_bars_min":    backtestMinDailyBars,
 		"completeness":      run.Config.Data.CompletenessRatio,
+		"candidate_order":   "random",
 		"from":              run.From,
 		"to":                run.To,
 	}
