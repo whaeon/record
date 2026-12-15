@@ -16,18 +16,6 @@
 
 ## 任务简报
 
-### T-119 数据集元数据单一来源与展示去重
-
-- **目标**：按 `docs/DATASOURCE.md` 把数据集展示元数据（中文名/用途/字段中文名/诊断源名显示）收口到 datasource 数据集声明，经 Go 暴露给前端；删除前端本地字典、死常量与过期文档副本（同步修改 SPEC 数据源接口/元数据契约与 DATASETS/README 文档）。
-- **范围边界**：允许修改 `services/datasource/app/{catalog.py,contract.py,api_datasets.py,provider/base.py,ingestion.py}`、`internal/{service/datasource.go,handler/datasource.go}`、`frontend/src/{lib/datasets.ts,api/datasource.ts,pages/{Datasource.tsx,DatasetDetail.tsx,CollectionRecords.tsx},components/{backfill-job-dialog.tsx,data-browser.tsx}}`、`docs/{SPEC.md,DATASETS.md,DATASOURCE.md,README.md}` 及对应测试；禁止修改采集/补齐/调度业务逻辑、上游映射与单位换算、表结构、解析与条件契约；禁止改 `docs/PARSER.md` 所属解析规则。
-- **关键约束**：
-  1. datasource 的数据集声明补齐展示元数据并与 contract / READ_SPECS / WRITE_SPECS 同源校验；通过统一元数据接口返回全部 7 个数据集的中文名、用途、字段中文名与诊断源名显示（上游源名仍不得进入数据集契约本身，仅用于运行记录/路由诊断展示）。
-  2. 删除 `frontend/src/lib/datasets.ts` 的 `DATASET_META` / `FIELD_LABELS` / `SOURCE_LABELS` 本地事实来源；前端只保留接口类型、加载逻辑与未知项原始标识兜底；确保新源 `ths_limit`、`sina_minute`、`tencent_minute` 等都有中文显示。
-  3. 删除 `services/datasource/app/catalog.py` 中已无使用的 `SNAPSHOT_DATE` 及 `ingestion.py` 的 import；不保留 deprecated 副本。
-  4. 修正过期文档副本：`SPEC.md` 调度章节的旧「当前契约值」、旧 `AUTO_BACKFILL_DATASETS` 缺省列表与旧 `daily_bars rows>=500` 表述改为引用 `/contract`；`DATASETS.md` 顶部数据集枚举补全 `limit_reason` 且不再复制契约字段表/阈值（引用 SPEC/DATASOURCE）；`README.md` 同步当前校验与备份保留说明（保留最近 1 份）。
-- **验收标准**：数据源页、数据集详情、采集记录、导入等页面所有 7 个数据集与全部内部源名均中文显示，未知项安全兜底；接口元数据与 datasource 声明一致，新增展示字段只改声明即可生效；前端无本地数据集/字段/源展示字典；`SNAPSHOT_DATE` 无残留；Go/Python 测试与前端 `tsc -b && vite build` 通过；文档无与 `/contract` 冲突的当前值/缺省列表副本。
-- **完成后**：自检通过后停止等待验收；清理只在人工「T-119 验收通过」后按 WORKFLOW 执行。
-
 ### T-120 契约驱动的调度、补齐与台账判定
 
 - **目标**：按 `docs/DATASOURCE.md` 消除 Go 与 datasource 内部按数据集名硬编码的调度、自动补齐、台账自愈和健康判定规则，改为由数据集声明与 `/contract` 驱动（同步修改 SPEC 数据源服务契约/调度接口说明与 DATASETS 契约说明）。
