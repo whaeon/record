@@ -13,7 +13,7 @@
 - 连接同一 PostgreSQL，独占写入 `datasource` schema（全市场公共数据，不按用户分）；主应用只读该 schema。服务不可用不影响主应用查图与录入。
 - 对外契约按「数据集」命名（`securities` / `daily_bars` / `limit_pool` / `free_float` 等），不暴露上游源名。上游源差异封装在 Provider 适配层。
 - 分钟线采集形态（T-91）：服务内独立后台线程在交易时段（09:15–11:32、12:58–15:02，含开盘/收盘集合竞价）轮询全市场快照，写入本地 spool 后聚合成 `minute_bars`；非交易时段不发起任何上游请求。收盘后（`15:05` 起）对当日按 `date+code` 对账，用上游分钟 K 线补缺，补不到的缺口如实留空。详见 SPEC「分钟线采集」。
-- 详细架构约定见 QUEUE「数据源服务架构约定」；字段字典与上游映射见 `docs/DATASETS.md`。
+- 服务边界、数据集契约与跨层维护约定见 `docs/DATASOURCE.md`；字段字典与上游映射见 `docs/DATASETS.md`。
 
 ### 解析服务（parser）［已实现·T-115］
 - 独立进程，Python + FastAPI，与 Go 主应用分离部署；缺省端口 `8091`（环境变量 `PARSER_PORT`），主应用侧 `PARSER_URL` 缺省 `http://parser:8091`。
@@ -167,8 +167,8 @@ JSON：`{version, logic, conditions:[{field, op, value}]}`；`version=1`，`logi
 - 正文与条件的一致性：更新策略时，若正文有改动且客户端提交的 IR 与库中现存 IR 相同（说明没动条件、只是把旧条件回传），按新正文重新解析并覆盖 IR；若客户端提交了不同的 IR（手动在「高级」里调整过），以提交的 IR 为准。前端编辑正文会清空本地 IR，保存后立即回显服务端实际存储的条件
 - 启动修复（策略 IR）：仅凭 `params` 编译会把「从未保存过参数」的老策略（`params` 为空或 `{}`）统一成默认条件，表现为多个策略筛出同一批票。启动时对满足「`params` 为空/`{}`、存储 IR 与默认参数编译结果逐字节相同、正文非空」的策略，按 `current_detail` 经 parser 重新解析（`record=false`，维护性重放不污染未识别统计）并覆盖 IR；parser 不可用或解析失败时跳过并记日志，不阻塞启动；其余策略不动，幂等
 - 文本解析（已实现·T-115/T-116）：独立 parser 服务负责正文 → IR（声明式语法与版本化词条），主应用不内置解析规则；`ParseStrategyText`/`parseRules`/`synonymPairs` 等 Go 旧解析实现已删除。主应用通过 `PARSER_URL` 调用 `POST /parse`，并用统一条件核心校验返回 IR；未识别片段以 `warnings` 返回，不阻断保存。解析规则/词条维护见 `services/parser` 与 `docs/PARSER.md`
-- 未识别记录（T-116 起由 parser schema 记录）：策略保存/更新时调用 parser `record=true`，写入 `parser.parse_unknowns` / `parse_unknown_samples`（截断样本与保留上限见 parser schema）；解析预览/回放/管理测试 `record=false` 不记录。旧 `strategy_parse_unknowns` 用户表已停止写入，数据迁移与删表在 T-118
-- 用户词条（T-116 已移除普通用户入口与后端接口）：旧 `strategy_parse_lexicon` 用户表已停止使用（T-118 迁移/删表）；词条/同义词/模板仅由维护者在 parser 语法版本中维护，发布新语法版本热加载，不改写历史 IR
+- 未识别记录（T-116 起由 parser schema 记录）：策略保存/更新时调用 parser `record=true`，写入 `parser.parse_unknowns` / `parse_unknown_samples`（截断样本与保留上限见 parser schema）；解析预览/回放/管理测试 `record=false` 不记录。旧 `strategy_parse_unknowns` 用户表已停止写入，T-118 已将其历史数据迁移到 parser schema 后删除（旧状态 new/mapped/ignored 映射为 open/resolved/ignored，样本按 parser 上限截断，历史样本 `grammar_version=0`）
+- 用户词条（T-116 已移除普通用户入口与后端接口）：旧 `strategy_parse_lexicon` 用户表已由 T-118 迁移脚本报告后删除；旧自定义词条不自动迁入语法（避免静默改变解析语义），需由维护者按 `/parse-admin` 在语法版本中重建；词条/同义词/模板仅由维护者在 parser 语法版本中维护，发布新语法版本热加载，不改写历史 IR
 - 兼容：创建/更新未提交 `ir` 时调用 parser 解析正文；显式提交与库中不同的 `ir` 时按统一条件核心校验后采用（不调用 parser）；正文与 IR 均未变化不触发解析。响应附带瞬态 `warnings`（不入库），提示未识别片段
 
 ### 统一条件契约（T-112 约定）［已实现·T-113/T-114］
@@ -366,6 +366,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - seen_at TEXT NOT NULL（ISO8601）
 - 索引：idx_parse_unknown_samples_normalized (normalized, seen_at DESC)
 - 保留规则：每个 `normalized` 仅保留最近 N 条样本（默认 20，可由 `PARSER_UNKNOWN_SAMPLE_LIMIT` 调整）、样本截断上限默认 500 字符（`PARSER_UNKNOWN_SAMPLE_MAX_CHARS`）；超出删除最旧；只在策略保存/更新触发解析且 `record=true` 时写入，解析预览/回放/管理测试 `record=false` 不写。
+
+#### 历史数据迁移（T-118）［已实现］
+- 一次性迁移脚本 `python migrate_legacy.py`（位于 `services/parser/`，独立于运行时 `app`，可重复执行）：扫描 `user_<id>` schema 的旧 `strategy_parse_unknowns`，将记录迁入 `parser.parse_unknowns`（状态 `new→open`、`mapped→resolved`、`ignored→ignored`，保留 `count`、`first_seen`、`last_seen`），把 `sample_detail` 按 `PARSER_UNKNOWN_SAMPLE_MAX_CHARS` 截断写入 `parser.parse_unknown_samples`（`grammar_version=0` 表示旧解析器历史样本），成功后删除旧用户表。
+- 旧 `strategy_parse_lexicon` 自定义词条不自动迁入语法版本；脚本把词条输出到迁移报告（`action=reported_only`，并标注当前 active 语法是否已能识别），由维护者在 `/parse-admin` 重建或确认已被现有语法覆盖，随后删除旧表。
+- 旧表不存在时脚本无操作；迁移不修改历史策略 IR 与回测结果。
 
 ### datasource schema（数据源服务，全局共享，非用户 schema）［已实现］
 独立于 `user_<id>`，由数据源服务独占写入，主应用只读。规范数据集按「数据集」命名，上游源差异不下沉到表结构。建表 SQL 在 `services/datasource/app/schema.sql`，幂等执行；字段语义与上游映射见 `docs/DATASETS.md`。规范数据集表带 `schema_version`（INTEGER）与 `fetched_at`（ISO8601 TEXT）；唯一例外是 `minute_bars`：高基数分钟行不存逐行 `fetched_at`（采集时间记在 `fetch_runs` 与原始快照 spool），避免每年数亿行重复元数据。`fetch_runs` 与 `dataset_days` 是服务内部运行/覆盖台账，不参与数据集契约。

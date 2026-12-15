@@ -18,7 +18,7 @@
 2. **数据访问层用真实 PostgreSQL**：分区裁剪、as-of 区间、幂等 upsert、`ON CONFLICT` 语义这类只有真库才能验证，不用 mock 数据库。测试库可用临时 schema，跑完即删。
 3. **接口层用 `httptest`**：覆盖状态码、错误码、返回结构，替代逐个 curl。curl 仍可用于连真实环境的排查，但不作为验收依据。
 4. **前端以页面手动验证为主**；纯计算/解析类 TS 函数（如 `lib/strategy-ir.ts`、日期与格式化工具）允许补单元测试。
-5. **已有测试是回归网，不得删除**（如 `internal/service/strategy_parse_test.go`）；改写行为时要同步改写用例，并在任务汇报里说明。
+5. **已有测试是回归网，不得删除**（如 `internal/condition/condition_test.go`、`internal/service/parser_client_test.go`、`services/parser/tests/`）；改写行为时要同步改写用例，并在任务汇报里说明。
 6. **每个任务的自检必须写清验证方式**：跑了哪些测试、点了哪些页面、看了哪些接口与返回。
 7. 本地验证命令（无宿主 Go 工具链时走容器）：
    - `go build` / `go vet` / `go test`：`docker run --rm --network host -v "$PWD":/src -w /src -v go_mod_cache:/go/pkg/mod -e GOPROXY=https://goproxy.cn,direct golang:1.25-bookworm sh -c "go test -buildvcs=false ./..."`
@@ -135,6 +135,15 @@
 - 禁止在主应用恢复硬编码解析规则；禁止前端手写字段/操作符清单；禁止 parser 服务访问行情/用户业务表或执行选股/回测/持有回测状态；禁止自动改写历史 `strategy_revisions.ir`；重新解析必须显式触发生成新修订。
 - 未识别统计只在策略保存/更新时记录（预览/回放/管理测试不记），样本按 SPEC 约定截断与限量保留。
 - 解析/条件相关的数据模型、API、技术栈变更必须同步 SPEC 并遵守验收后写 CHANGELOG 的流程。
+
+## 数据源与数据集边界约定
+
+`docs/DATASOURCE.md` 是数据源服务职责、数据集边界、单一数据集声明与跨层引用规则的唯一约定来源；正式表结构/API 契约见 `docs/SPEC.md`，字段语义与上游映射见 `docs/DATASETS.md`。
+
+- 涉及数据源服务、数据集清单/契约、调度/补齐/健康判定、展示元数据（中文名/字段中文名/源名显示）或跨层服务边界的任务，开工前必读 `docs/DATASOURCE.md`，并按其中「维护清单」判定改动落点。
+- 数据集知识归 datasource 一处：Go 调度/补齐/台账/健康与前端展示从 datasource 契约/元数据接口派生或读取；禁止按数据集名硬编码清单、齐全阈值、采集/补齐单元形状或在前端维护第二份展示字典。
+- 条件字段/操作符表归 `/api/ir/schema` 与统一条件核心；数据集展示与契约归 datasource 接口与 `docs/DATASOURCE.md`，两类信息都不得在前端或 Go 另存一份。
+- 文档中引用 `/contract` 而不复制当前契约值、齐全阈值、缺省数据集列表；涉及数据模型/API/技术栈变更必须同步 `docs/SPEC.md` 并在验收后写 CHANGELOG。
 
 ## 数据字典与映射变更约定
 
