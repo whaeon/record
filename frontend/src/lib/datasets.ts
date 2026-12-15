@@ -11,6 +11,7 @@ export const DATASET_META: Record<string, DatasetMeta> = {
   daily_bars: { label: "每日行情", purpose: "用于看开高低收" },
   minute_bars: { label: "分钟行情", purpose: "用于分钟级回看与回测" },
   limit_pool: { label: "涨跌停名单", purpose: "用于看当日涨停跌停" },
+  limit_reason: { label: "涨跌停原因", purpose: "涨跌停原因（来自同花顺）" },
   free_float: { label: "自由流通", purpose: "用于算真实换手和盘子大小" },
   suspension: { label: "停复牌", purpose: "用于判断当日是否停牌" },
 }

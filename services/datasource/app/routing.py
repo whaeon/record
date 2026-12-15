@@ -35,6 +35,9 @@ from .provider.registry import ProviderRegistry
 # and ``DATASOURCE_SOURCE_PRIORITY`` still overrides these defaults.
 DEFAULT_PRIORITY: dict[str, list[str]] = {
     "daily_bars": ["tencent_batch", "sina_batch", "akshare"],
+    # Eastmoney keeps the primary limit_pool (it also has the failed pool and
+    # industry); 同花顺 is the historical fallback when it is out_of_range.
+    "limit_pool": ["akshare", "ths_limit"],
     # Sina's kline endpoint is not push2-limited, carries per-minute amount and
     # covers the Beijing exchange, so it leads the rescue path; Tencent is the
     # faster fallback (no amount, no BSE); Eastmoney is last (push2 limits).

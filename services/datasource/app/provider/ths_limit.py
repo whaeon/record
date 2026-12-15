@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -18,10 +19,16 @@ import urllib.request
 from datetime import datetime
 from typing import Any
 
-from .akshare_provider import MARKET_TZ, normalize_code
+from .akshare_provider import (
+    LIMIT_POOL_SCHEMA_VERSION,
+    MARKET_TZ,
+    normalize_code,
+)
 from .base import FetchResult, ParamSpec, ProviderError, UnsupportedDataset
 
 LIMIT_REASON_SCHEMA_VERSION = 1
+PAGE_SIZE = 200
+MAX_PAGES = 50
 
 UP_URL = "https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool"
 DOWN_URL = "https://data.10jqka.com.cn/dataapi/limit_up/lower_limit_pool"
@@ -71,21 +78,54 @@ def _get(url: str) -> Any:
 
 
 def _pool(url: str, day: str, extra: dict[str, str]) -> list[dict[str, Any]]:
-    query = {"page": "1", "limit": "200", "filter": "HS,GEM2STAR", "date": day.replace("-", "")}
-    query.update(extra)
-    payload = _get(url + "?" + urllib.parse.urlencode(query))
-    status = int(payload.get("status_code") or 0)
-    if status != 0:
-        raise ProviderError(
-            "upstream_error", f"ths status_code {status}", source="ths_limit"
-        )
-    data = payload.get("data") or {}
-    info = data.get("info")
-    if info is None:
-        return []
-    if not isinstance(info, list):
-        raise ProviderError("upstream_error", "ths payload shape changed", source="ths_limit")
-    return info
+    rows: list[dict[str, Any]] = []
+    for page in range(1, MAX_PAGES + 1):
+        query = {
+            "page": str(page),
+            "limit": str(PAGE_SIZE),
+            "filter": "HS,GEM2STAR",
+            "date": day.replace("-", ""),
+        }
+        query.update(extra)
+        payload = _get(url + "?" + urllib.parse.urlencode(query))
+        status = int(payload.get("status_code") or 0)
+        if status != 0:
+            raise ProviderError(
+                "upstream_error", f"ths status_code {status}", source="ths_limit"
+            )
+        data = payload.get("data") or {}
+        info = data.get("info")
+        if info is None:
+            break
+        if not isinstance(info, list):
+            raise ProviderError("upstream_error", "ths payload shape changed", source="ths_limit")
+        rows.extend(info)
+        # A full page means there may be more; a short page is the last one.
+        if len(info) < PAGE_SIZE:
+            break
+    return rows
+
+
+def _consecutive_from_high_days(raw: Any) -> int | None:
+    """Parse 同花顺 ``high_days`` (首板 / 2天2板 / 4天3板) into 连板数."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    match = re.search(r"(\d+)\s*板", text)
+    if match:
+        return int(match.group(1))
+    if "首板" in text:
+        return 1
+    return None
+
+
+def _num(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 class ThsLimitProvider:
@@ -95,12 +135,20 @@ class ThsLimitProvider:
         return {
             "limit_reason": [
                 ParamSpec("date", required=True, description="交易日 YYYY-MM-DD"),
-            ]
+            ],
+            "limit_pool": [
+                ParamSpec("date", required=True, description="交易日 YYYY-MM-DD"),
+            ],
         }
 
     def fetch(self, dataset: str, params: dict[str, Any]) -> FetchResult:
-        if dataset != "limit_reason":
-            raise UnsupportedDataset(dataset, source=self.name)
+        if dataset == "limit_reason":
+            return self._fetch_limit_reason(params)
+        if dataset == "limit_pool":
+            return self._fetch_limit_pool(params)
+        raise UnsupportedDataset(dataset, source=self.name)
+
+    def _fetch_limit_reason(self, params: dict[str, Any]) -> FetchResult:
         date = _norm_date(params.get("date"))
         if not date:
             raise ProviderError(
@@ -134,6 +182,79 @@ class ThsLimitProvider:
             raw=f"{date}: limit_up={len(up)} limit_down={len(down)}" + (" " + ";".join(errors) if errors else ""),
             schema_version=LIMIT_REASON_SCHEMA_VERSION,
             meta={"path": "ths_limit_reason", "up": len(up), "down": len(down)},
+        )
+
+    def _fetch_limit_pool(self, params: dict[str, Any]) -> FetchResult:
+        """同花顺涨跌停池作为 limit_pool 的历史回退源。
+
+        东财三池只保留近期交易日；同花顺数据中心按日期可回补到 2025-12。
+        同花顺没有独立的炸板池，故只写 limit_up / limit_down（failed 留空，
+        不做推断）；行业字段也留空。极端多页时按页取全。
+        """
+        date = _norm_date(params.get("date"))
+        if not date:
+            raise ProviderError(
+                "invalid_params",
+                "limit_pool requires date (YYYY-MM-DD)",
+                dataset="limit_pool",
+                source=self.name,
+            )
+        up = _pool(UP_URL, date, {"field": FIELD, "order_field": "330324", "order_type": "0"})
+        down = _pool(DOWN_URL, date, {"field": FIELD})
+        if not up and not down:
+            raise ProviderError(
+                "out_of_range",
+                f"ths limit_pool has no rows for {date}",
+                dataset="limit_pool",
+                source=self.name,
+            )
+        now = datetime.now(MARKET_TZ).isoformat()
+        rows: list[dict[str, Any]] = []
+        for item in up:
+            code = normalize_code(item.get("code"))
+            if not code:
+                continue
+            close = _num(item.get("latest"))
+            rows.append(
+                {
+                    "date": date,
+                    "code": code,
+                    "status": "limit_up",
+                    "limit_price": close,
+                    "close": close,
+                    "pct": _num(item.get("change_rate")),
+                    "consecutive_count": _consecutive_from_high_days(item.get("high_days")),
+                    "industry": None,
+                    "schema_version": LIMIT_POOL_SCHEMA_VERSION,
+                    "fetched_at": now,
+                }
+            )
+        for item in down:
+            code = normalize_code(item.get("code"))
+            if not code:
+                continue
+            close = _num(item.get("latest"))
+            rows.append(
+                {
+                    "date": date,
+                    "code": code,
+                    "status": "limit_down",
+                    "limit_price": close,
+                    "close": close,
+                    "pct": _num(item.get("change_rate")),
+                    "consecutive_count": None,
+                    "industry": None,
+                    "schema_version": LIMIT_POOL_SCHEMA_VERSION,
+                    "fetched_at": now,
+                }
+            )
+        return FetchResult(
+            dataset="limit_pool",
+            source=self.name,
+            rows=rows,
+            raw=f"{date}: limit_up={len(up)} limit_down={len(down)}",
+            schema_version=LIMIT_POOL_SCHEMA_VERSION,
+            meta={"path": "ths_limit_pool", "up": len(up), "down": len(down)},
         )
 
     @staticmethod

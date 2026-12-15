@@ -1,0 +1,34 @@
+{
+  "note": "同花顺 limit_up_pool / lower_limit_pool 真实响应样本（2026-11-04，截断脱敏，保留映射所需字段）",
+  "date": "2026-11-04",
+  "source": "ths_limit",
+  "limit_up_pool": [
+    {
+      "code": "002436",
+      "name": "兴森科技",
+      "latest": 27.98,
+      "change_rate": 9.9843,
+      "high_days": "首板",
+      "limit_up_type": "换手板",
+      "reason_type": "超跌修复+封装基板+印制电路板+光模块基板"
+    },
+    {
+      "code": "300426",
+      "name": "华智数媒",
+      "latest": 12.31,
+      "change_rate": 19.9791,
+      "high_days": "3天2板",
+      "limit_up_type": "换手板",
+      "reason_type": "AI漫剧+互动影游+短剧出海+浙江国资"
+    }
+  ],
+  "lower_limit_pool": [
+    {
+      "code": "002949",
+      "name": "华阳国际",
+      "latest": 13.81,
+      "change_rate": -9.9739,
+      "high_days": null
+    }
+  ]
+}

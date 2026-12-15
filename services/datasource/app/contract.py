@@ -93,7 +93,7 @@ DATASET_CONTRACTS: dict[str, DatasetContract] = {
     ),
     "limit_reason": DatasetContract(
         name="limit_reason",
-        purpose="涨跌停原因（同花顺）",
+        purpose="涨跌停原因（来自同花顺）",
         default_scheduled=True,
         min_rows=0,
         empty_ok=True,

@@ -746,14 +746,30 @@ func (r *MetricRepository) HasPicksForDate(ctx context.Context, date string) (bo
 }
 
 func (r *MetricRepository) PickDays(ctx context.Context, strategyID int64, from, to string) ([]model.SelectionPickDay, error) {
+	// A snapshot exists for a strategy/date when either its funnel row (written
+	// for every screened day, including zero-pick days) or pick rows exist.
+	// Starting from the union keeps zero-hit snapshots visible as 0 instead of
+	// "not computed", which is how a history backfill used to look missing.
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT date, COUNT(*), COUNT(*) FILTER (WHERE is_limit_up)
-		 FROM selection_picks
-		 WHERE strategy_id = $1
-		   AND ($2 = '' OR date >= $2)
-		   AND ($3 = '' OR date <= $3)
-		 GROUP BY date
-		 ORDER BY date DESC
+		`WITH days AS (
+		   SELECT date FROM selection_funnels
+		    WHERE strategy_id = $1
+		      AND ($2 = '' OR date >= $2)
+		      AND ($3 = '' OR date <= $3)
+		   UNION
+		   SELECT date FROM selection_picks
+		    WHERE strategy_id = $1
+		      AND ($2 = '' OR date >= $2)
+		      AND ($3 = '' OR date <= $3)
+		 ), counts AS (
+		   SELECT date, COUNT(*) AS total, COUNT(*) FILTER (WHERE is_limit_up) AS limit_up
+		   FROM selection_picks
+		   WHERE strategy_id = $1
+		   GROUP BY date
+		 )
+		 SELECT d.date, COALESCE(c.total, 0)::int, COALESCE(c.limit_up, 0)::int
+		 FROM days d LEFT JOIN counts c ON c.date = d.date
+		 ORDER BY d.date DESC
 		 LIMIT 200`, strategyID, from, to)
 	if err != nil {
 		return nil, err

@@ -520,6 +520,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 | 源 | securities | daily_bars | minute_bars | limit_pool | free_float | suspension | 备注 |
 |---|---|---|---|---|---|---|---|
 | akshare | 已实现 | 已实现 | 已实现（东财 1 分钟，仅抢救窗口内历史） | 已实现 | — | 已实现 | securities 走交易所列表接口；daily_bars 新浪主/东财备；minute_bars 东财 1 分钟历史（上游仅保留数日）；limit_pool 东财涨停池/炸板池/跌停池；suspension 东财停复牌；自由流通市值不由 akshare 提供 |
+| ths_limit（同花顺） | — | — | — | 已实现（历史回退） | — | — | `data.10jqka.com.cn` 涨停池/跌停池分页取全；`limit_pool` 仅在东财 `out_of_range` 时回退（无炸板池/行业）；`limit_reason` 主源（含 `reason_type`/`limit_up_type`） |
 | sina_minute（新浪） | — | — | 已实现（抢救主源，仅窗口内历史） | — | — | — | `quotes.sina.cn` 1 分钟 K 线，最近 1023 点（约 4 个交易日），真实 OHLCV **且带逐分钟成交额**，**覆盖北交所**；不受东财 push2 限流影响 |
 | tencent_minute（腾讯） | — | — | 已实现（抢救备源，仅窗口内历史） | — | — | — | `ifzq.gtimg.cn` mkline m1，最近约 800 点（约 3 个交易日），真实 OHLCV、无逐分钟成交额、不覆盖北交所；不受东财 push2 限流影响 |
 | eastmoney_ff（HTTP） | — | — | — | — | 已实现 | — | 东财 F10 自由流通股本变更点；按变更生效日存储，不拉收盘价 |
@@ -586,7 +587,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - DELETE /api/strategies/:id?confirm=true ［已实现］　未带 confirm 且存在关联数据 409；带 confirm 级联删除
 - GET    /api/strategies/:id/revisions ［已实现］　changed_at 倒序，每条含 detail、ir 与 params 快照
 - GET    /api/strategies/:id/picks ［已实现·T-80/T-101］　查询参数 `date`（必填）、`forward_days`（可选，0–5，缺省 3）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照，`funnel` 为条件漏斗 `[{field, op, window?, value, count}]`（累计通过票数），`picks[].evidence` 为逐条件判定明细 `[{field, op, window?, value, actual, pass, missing?}]`；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404。T-101：`forward_days` 指定「后续表现」列数（命中日之后的交易日数，缺省 3、最多 5）；返回 `forward_dates`（仅包含确有行情的日期）与每只票的 `forward:[{date, close, pct_chg}]`（逐日自身涨跌幅，不计算累计值/相邻差值）；某日无行情的票该日 `close=0`；越界 400。另返回同日指标的手动值 `metric_total / metric_limit_up / metric_failed_limit`，供「显示手动录入」使用
-- GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up}]`，按日期倒序，最多 200 条；策略不存在 404
+- GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up}]`，按日期倒序，最多 200 条；快照包含 `selection_funnels` 中已计算但 0 命中的日期（`total=0`），只有未计算的日子不出现在列表中；策略不存在 404
 
 ### 指标
 - GET  /api/metrics?from=&to=&strategy_id=&source= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate（当日任一条 source=auto 则聚合 source=auto）；省略或数字为单策略/未筛选明细；`source=manual|auto` 只看对应来源（回顾页通过「手动 / 自动」切换传入，默认 `manual`）；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source
