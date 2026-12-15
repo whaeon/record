@@ -58,6 +58,17 @@ export type DatasetSummary = {
   contract?: DatasetContract
 }
 
+export type DatasetDisplayMeta = {
+  label: string
+  purpose: string
+}
+
+export type DatasetMetadata = {
+  datasets: Record<string, DatasetDisplayMeta>
+  fields: Record<string, string>
+  sources: Record<string, string>
+}
+
 export type FetchRun = {
   id: number
   dataset: string
@@ -156,6 +167,16 @@ export async function getDatasets(): Promise<DatasetSummary[]> {
   const res = await apiFetch("/api/datasource/datasets")
   const body = await parseJson<{ datasets: DatasetSummary[] }>(res)
   return body.datasets ?? []
+}
+
+export async function getDatasetMetadata(): Promise<DatasetMetadata> {
+  const res = await apiFetch("/api/datasource/metadata")
+  const body = await parseJson<Partial<DatasetMetadata>>(res)
+  return {
+    datasets: body.datasets ?? {},
+    fields: body.fields ?? {},
+    sources: body.sources ?? {},
+  }
 }
 
 export type CollectResult = {

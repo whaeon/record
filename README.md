@@ -178,7 +178,7 @@ APT_MIRROR=http://mirrors.tuna.tsinghua.edu.cn
 | `AUTO_BACKFILL_LOOKBACK_DAYS` | `365` | 回看上限 |
 | `AUTO_BACKFILL_RANGE_DAYS` | `20` | 单次区间交易日数 |
 | `AUTO_BACKFILL_MAX_ATTEMPTS` | `3` | 同一区间最多尝试次数 |
-| `AUTO_BACKFILL_DATASETS` | `daily_bars,limit_pool,limit_reason,suspension,free_float` | 数据集优先级 |
+| `AUTO_BACKFILL_DATASETS` | 空（见 `/api/datasource/auto-backfill` 返回的 `datasets`） | 显式覆盖补齐集合，规划顺序即优先级 |
 
 调度与补齐状态在「数据健康 / 采集记录」查看；失败单元可单独重试。
 
@@ -246,7 +246,7 @@ curl -sS http://127.0.0.1:8090/healthz
 
 ## 备份与恢复
 
-api 每小时备份数据库，按天保留、最多 14 天，文件落在 `./backups/record-YYYY-MM-DD.sql`。
+api 每小时检查备份，当日尚无文件时执行一次，只保留最近 1 份（更早的自动删除），文件落在 `./backups/record-YYYY-MM-DD.sql`。
 
 ```bash
 docker compose exec -T db psql -U record -d record < backups/record-2026-12-03.sql

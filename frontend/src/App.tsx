@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/sheet"
 import { subscribeUnauthorized } from "@/lib/http"
 import { loadCalendar } from "@/lib/date"
+import { loadDatasetMetadata } from "@/lib/datasets"
 import MetricsChart from "@/pages/MetricsChart"
 import { Login } from "@/pages/Login"
 import ReviewNotes from "@/pages/ReviewNotes"
@@ -80,7 +81,7 @@ function App() {
   useEffect(() => {
     if (!me) return
     let cancelled = false
-    loadCalendar()
+    Promise.all([loadCalendar(), loadDatasetMetadata()])
       .then(() => {
         if (!cancelled) setCalReady(true)
       })

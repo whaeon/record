@@ -1,35 +1,22 @@
 # DATASETS · 数据字典与上游映射
 
-> 最后更新：2026-12-13
+> 最后更新：2026-12-15
 > 本文件是数据源规范数据集「字段语义、上游来源、转换规则、范围限制、schema_version」的唯一来源；表结构以 `docs/SPEC.md` 为准。
 > 服务边界、数据集声明与跨层引用规则见 `docs/DATASOURCE.md`；变更留痕规则见 `docs/WORKFLOW.md`「数据字典与映射变更约定」。变更记录只增不改。
 > 上游具体字段以各适配任务的实测响应为准：T-46 akshare 证券/日线（已完成，见 `docs/archive/datasets/`），T-47 涨停池（已完成），T-48 自由流通（T-69 改为股本变更点），T-62 停复牌。
 
 ## 约定
 
-- 数据集名：`securities` / `daily_bars` / `minute_bars` / `limit_pool` / `free_float` / `suspension`。`securities_memberships` 是 `securities` 的派生历史表（非独立上游数据集），见下文。
+- 数据集名：`securities` / `daily_bars` / `minute_bars` / `limit_pool` / `limit_reason` / `free_float` / `suspension`。`securities_memberships` 是 `securities` 的派生历史表（非独立上游数据集），见下文。
 - 每个数据集 `schema_version` 独立编号，从 1 起整数递增。
 - 时间一律 ISO8601 TEXT：日期 `YYYY-MM-DD`，时间戳带时区。唯一例外是 `minute_bars.ts`：`TIMESTAMPTZ`（分钟开始时间，`Asia/Shanghai`），用于 TimescaleDB 分块与压缩；见 SPEC「SQL 方言」。
 - 金额单位：元；比率单位：百分数（如涨跌幅 5.23 表示 5.23%）。
 - 上游源名不得进入表结构；上游字段只在「上游来源」列出现。
 - 变更类型枚举：新增字段 / 字段改名 / 语义变更 / 类型或单位变更 / 上游字段变更 / 范围限制变更 / 废弃字段 / 文档澄清。
 
-## 采集契约（机器可读）
+## 采集契约
 
-数据源服务 `services/datasource/app/contract.py` 是「有哪些数据集、哪些自动采集、齐全怎么判」的唯一来源，通过 `GET /contract` 暴露（详见 SPEC「数据源服务」）。数值型阈值不在本文件重复登记，避免再次漂移；新增数据集必须同时补齐 `contract.py` 与本文件的字段字典，否则服务启动断言失败。
-
-| 字段 | 含义 |
-|---|---|
-| `default_scheduled` | 是否纳入盘后自动采集；`SCHEDULE_DATASETS` 仅作显式覆盖 |
-| `min_rows` | 当日齐全的绝对行数下限 |
-| `coverage_of` / `coverage_ratio` | 相对覆盖要求：行数还须达到被引用数据集行数的指定比例 |
-| `empty_ok` | 空结果是否合法；仅表示「允许空」，仍要求当日有成功采集记录 |
-| `supports_range` | fetch 是否支持 `start` / `end` 区间 |
-| `backfillable` | 是否允许历史补齐 |
-| `snapshot` | 是否为无 date 列的全局快照（如 `securities`） |
-
-- `empty_ok` 数据集必须同时令 `min_rows=0`；「从未采集」永远不算齐全。
-- 契约在服务启动时断言与 `DATASETS` / `READ_SPECS` / `WRITE_SPECS` 一致，缺元数据直接失败。
+数据集清单、是否自动采集、齐全判据与展示元数据的唯一来源是 datasource 服务的数据集声明（`services/datasource/app/{catalog.py,contract.py}`，通过 `GET /contract` 与 `GET /metadata` 暴露）；字段含义与 API 契约见 `docs/SPEC.md`「数据源服务」，跨层边界与维护清单见 `docs/DATASOURCE.md`。本文件不复制契约字段表、数值阈值或当前缺省值；新增数据集必须同时补齐 datasource 数据集声明与本文件的字段字典，否则服务启动断言失败。
 
 ---
 

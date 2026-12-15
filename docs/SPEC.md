@@ -831,8 +831,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 休市短路：手动/重试/自动运行统一先判断交易日；非交易日直接记录 `skipped`（原因「非交易日，跳过采集」），不创建采集会话、不调用数据源。自动 tick 原本已跳过休市，本规则补齐手动与重试入口。
 - 执行流程：每轮只采集「当日未齐」的数据集（依赖 T-58 增量，已齐不重复抓）→ 重新判定各数据集是否齐全 → 全部齐全才调选股引擎写 `source='auto'` 指标；数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
 - 客户端超时：主应用调用数据源服务普通请求 600s、回填请求 600s；全市场快照/长批次在数据源服务单锁后排队时，不再因 120s 被误报为 `datasource_unavailable`。
-- 齐全判据：按契约逐数据集计算，`rows >= min_rows`，若声明 `coverage_of` 还要求覆盖被引用数据集行数的 `coverage_ratio`；被引用数据集为快照（`securities`）时按活跃票数（`retired_date IS NULL`）计算；`empty_ok=true` 的数据集（如 `suspension`）必须有当日成功采集记录，空结果才合法，「从未采集」不算齐全
-- 当前契约值：`securities` min_rows=500（快照）；`daily_bars` min_rows=500 且覆盖 `securities` 的 0.9；`limit_pool` min_rows=1；`free_float` min_rows=500；`suspension` min_rows=0 且 `empty_ok=true`
+- 齐全判据：按契约逐数据集计算，`rows >= min_rows`，若声明 `coverage_of` 还要求覆盖被引用数据集行数的 `coverage_ratio`；被引用数据集为快照（`securities`）时按活跃票数（`retired_date IS NULL`）计算；`empty_ok=true` 的数据集（如 `suspension`）必须有当日成功采集记录，空结果才合法，「从未采集」不算齐全；当前契约值以数据源服务 `GET /contract` 为准，本文不抄录
 - 状态：会话 `pending`（等待下一轮）/ `running` / `success`（全部齐全且选股成功）/ `needs_attention`（截止仍不齐或选股失败，需人工关注，不阻塞其它流程）；单轮 run 仍为 success / failed / skipped / running
 - 互斥与幂等：单进程内互斥，自动/手动/重试不并发；会话按 date 持久化，重启后读回状态，不重复全量重跑；手动与重试强制全量采集，不受「已齐跳过」限制，但仍受互斥保护
 - GET  /api/schedule/config　［已实现］　返回 `{enabled, time, deadline, retry_interval_seconds, datasets, default_datasets, excluded_datasets, unknown_override, explicit_override, contract:{status, error, fetched_at}}`；`datasets` 为当前生效采集集合，`contract.status` 为 `ok` / `unavailable`
@@ -849,8 +848,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - `AUTO_BACKFILL_LOOKBACK_DAYS`（缺省 365）：只规划最近 N 天内的缺口
 - `AUTO_BACKFILL_RANGE_DAYS`（缺省 20）：单次作业最多覆盖的交易日数（`daily_bars` / `free_float` 除外）
 - `AUTO_BACKFILL_MAX_ATTEMPTS`（缺省 3）：同一区间（数据集+起止）最多创建/重试次数，按作业历史累计（跨日、跨重启），超过后跳过，避免死循环
-- `AUTO_BACKFILL_DATASETS`（缺省 `daily_bars,limit_pool,suspension,free_float`）：规划顺序即优先级；`securities` 为快照，不参与按日补齐
-- 缺口来源：`datasource.dataset_days` 中 `no_data` 视为已覆盖；`success` 默认视为已覆盖，但 `daily_bars` 额外要求该日 `rows >= 500`（区间批次会让整段日期先出现少量行，行数达到可交易规模才算补齐）；覆盖按数据集分别计算，新增数据集不需改动规划器
+- `AUTO_BACKFILL_DATASETS`（缺省集合以 `/api/datasource/auto-backfill` 返回的 `datasets` 为准；显式设置时规划顺序即优先级）：`securities` 为快照，不参与按日补齐
+- 缺口来源：`datasource.dataset_days` 中 `no_data` 视为已覆盖；`success` 默认视为已覆盖，声明相对覆盖契约的数据集（如 `daily_bars`）还须达到契约有效门槛（`max(min_rows, coverage_of 行数 × coverage_ratio)`，区间批次会让整段日期先出现少量行，达到可交易规模才算补齐）；覆盖按数据集分别计算，新增数据集不需改动规划器
 - 规划规则：每分钟检查一次；仅当处于运行窗口、不在盘后自动采集时段（`SCHEDULE_TIME` ~ `SCHEDULE_DEADLINE`，即窗口与采集时段重叠时等到当日截止后再补）、无 pending/running 作业、且当日配额未用完时，取每个数据集「最近的缺口日」为一个区间终点，向过去取至多 `RANGE_DAYS` 个交易日；`daily_bars` 用全市场代码批（自动补齐固定批大小 100，批数超过当日剩余配额则跳过该数据集，留给次日）；`free_float` 整段区间为 1 个单元；数据集按配置顺序轮转（每次创建作业后切到下一个），避免单个大数据集的积压长期饿死其它数据集
 - 重试与熔断：自动作业失败后，下次运行时优先重试其失败单元，直至该区间达到 `MAX_ATTEMPTS`（按作业历史累计，跨日与重启后仍生效）；上游不可用/限流沿用采集器熔断，恢复后继续
 - 优先级与互斥：手动创建回填作业时，若当前活动作业是自动作业，先取消自动作业（单元边界生效）再创建手动作业；自动规划器不会在手动作业活动时创建新作业
@@ -881,7 +880,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /memberships　［已实现·T-93］　查询参数 `date`（`YYYY-MM-DD`，缺省今天）、`limit`（默认 6000，上限 10000）；返回该日股票池区间：`{date, total, rows:[{code, name, board, list_date, is_st, valid_from, valid_to}]}`；口径 `valid_from <= date AND (valid_to IS NULL OR valid_to > date)`；日期非法 400 `invalid_params`
 - GET  /intraday　［已实现·T-91］　分钟线采集线程诊断：`{enabled, running, phase, in_session, trading_day, interval_seconds, poll_seconds, fast_seconds, backoff_seconds, consecutive_success, polls, bars, codes_last, last_poll_at, last_success_at, last_source, last_minute, last_error, rate_limited_at, rate_limit, breakers, spool, ledger_at, reconcile}`；采集关闭时返回 `{enabled:false}`。`phase` 为 `morning`/`lunch`/`afternoon`/`closed`
 - GET  /datasets　［已实现］　返回 `{datasets:[{name, supported, fetch_params, read_params, contract}]}`，覆盖全部规范数据集与当前可采集/可读取参数；`contract` 为该数据集的机器可读采集契约（见 `GET /contract`）
-- GET  /contract　［已实现］　返回 `{datasets:[{name, purpose, default_scheduled, min_rows, coverage_of, coverage_ratio, empty_ok, supports_range, backfillable, snapshot}]}`；这是数据集清单与调度齐全判据的唯一来源，主应用调度器据此决定采集集合与齐全判定，不得内置副本
+- GET  /metadata　［已实现·T-119］　返回展示元数据 `{datasets:{name:{label,purpose}}, fields:{column:中文名}, sources:{source:显示名}}`；这是数据集中文名/用途、字段中文名与诊断源名显示的唯一来源，与 `contract` / `READ_SPECS` / `WRITE_SPECS` 启动断言一致，前端经 Go 代理读取，不本地维护字典；`sources` 仅用于运行记录/路由诊断展示，上游源名不进入数据集契约与数据读取接口
+- GET  /contract　［已实现］　返回 `{datasets:[{name, purpose, default_scheduled, min_rows, coverage_of, coverage_ratio, empty_ok, supports_range, backfillable, snapshot}]}`；这是数据集清单与调度齐全判据的唯一来源，主应用调度器据此决定采集集合与齐全判定，不得内置副本；`purpose` 取自同一份数据集展示元数据
   - `default_scheduled`：是否纳入盘后自动采集；`SCHEDULE_DATASETS` 仅作显式覆盖
   - `min_rows` / `coverage_of` / `coverage_ratio`：齐全行数下限与相对覆盖要求
   - `empty_ok`：空结果是否合法（仍须有当日成功采集记录）
@@ -914,6 +914,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/datasource/collect　［已实现］　body `{dataset, date?}`；对单个数据集执行一次正常采集（不透传 `force`，已齐时返回 `skipped:"already_complete"`）；快照数据集（如 `securities`）忽略 `date`，只刷新当日快照并回写快照台账；按日数据集透传 `date`；返回 `{dataset, run_id, rows_written, schema_version, skipped?, diff?}`；未知数据集 400，服务不可达 503。数据健康页「采集快照」与数据集详情页快照采集走此入口，不启动整轮调度采集
 - POST /api/datasource/recollect　［已实现·T-92］　body `{dataset, date}`；对单数据集单日强制重采（透传服务 `force:true`），返回 `{dataset, run_id, rows_written, schema_version, skipped?, diff?}`；成功后会立即触发一次完整台账自愈；参数非法 400，服务不可达 503
 - GET  /api/datasource/datasets　［已实现］　透传服务 `/datasets`
+- GET  /api/datasource/metadata　［已实现·T-119］　透传服务 `/metadata`（数据集/字段/诊断源名展示元数据）
 - GET  /api/datasource/runs　［已实现］　读 `datasource.fetch_runs`，查询参数 `dataset` / `status` / `from` / `to`（均可选，`from`/`to` 为 `YYYY-MM-DD` 含端点）/ `limit`（默认 50，上限 500）；返回运行记录数组，按 id 倒序（含 `attempts`、`raw_payload`）；`from`/`to` 非法返回 400 `invalid_params`
 - GET  /api/datasource/runs/{id}　［已实现］　读单条运行记录；非法 id 400，不存在 404
 - GET  /api/datasource/data/{dataset}　［已实现］　代理服务 `/datasets/{name}` 只读浏览，透传 `date/start/end/code/codes/board/status/limit/offset`；返回 `{dataset, rows, total, limit, offset}`；上游错误码与状态原样透传（未知数据集 404、参数非法 400）

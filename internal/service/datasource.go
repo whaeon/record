@@ -263,6 +263,11 @@ func (s *DatasourceService) Datasets(ctx context.Context) (json.RawMessage, erro
 	return s.get(ctx, "/datasets")
 }
 
+// Metadata proxies GET /metadata (dataset/field/source display metadata).
+func (s *DatasourceService) Metadata(ctx context.Context) (json.RawMessage, error) {
+	return s.get(ctx, "/metadata")
+}
+
 // DatasetContract is the collection policy the datasource service publishes for
 // one canonical dataset. The scheduler derives its dataset list and
 // completeness rules from these values instead of hard-coding them.

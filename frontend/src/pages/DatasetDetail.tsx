@@ -52,7 +52,7 @@ import {
   noteDateLabel,
   todayISO,
 } from "@/lib/date"
-import { DATASET_META, datasetPurpose, datasetShortLabel, fieldLabel, sourceLabel } from "@/lib/datasets"
+import { datasetPurpose, datasetShortLabel, fieldLabel, sourceLabel } from "@/lib/datasets"
 import { toastApiError } from "@/lib/notify"
 import { toast } from "sonner"
 import { cn } from "cn"
@@ -497,9 +497,8 @@ export default function DatasetDetailPage() {
     )
   }
 
-  const meta = DATASET_META[dataset]
   const purpose = datasetPurpose(dataset) || summary?.contract?.purpose || ""
-  const title = meta ? datasetShortLabel(dataset) : dataset
+  const title = datasetShortLabel(dataset)
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
@@ -518,10 +517,10 @@ export default function DatasetDetailPage() {
             <HealthBadge state={state} />
           </div>
           <p className="text-sm text-muted-foreground">{purpose || "暂无用途说明"}</p>
-          {!meta ? (
+          {datasetShortLabel(dataset) === dataset ? (
             <p className="inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400">
               <AlertTriangle className="size-3" />
-              服务端契约里有该数据集，但前端暂无中文名与用途翻译，暂以原名显示。
+              元数据暂不可用，暂以原始标识显示。
             </p>
           ) : null}
         </div>

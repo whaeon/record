@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from . import db
 from .api_datasets import router as datasets_router
 from .api_uploads import router as uploads_router
+from .catalog import metadata_payload
 from .config import load_settings
 from .contract import contract_payload
 from .ingestion import get_router
@@ -56,6 +57,16 @@ def contract() -> dict:
     completeness policy; the scheduler must not duplicate these rules.
     """
     return {"datasets": contract_payload()}
+
+
+@app.get("/metadata")
+def metadata() -> dict:
+    """Dataset/field/source display metadata owned by this service.
+
+    The web UI reads labels and purposes from here (through the Go proxy)
+    instead of keeping a local dictionary.
+    """
+    return metadata_payload()
 
 
 @app.get("/capabilities")

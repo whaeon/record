@@ -23,7 +23,7 @@ from typing import Any
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from .catalog import READ_SPECS, SNAPSHOT_DATE, WRITE_SPECS, WriteSpec
+from .catalog import READ_SPECS, WRITE_SPECS, WriteSpec
 from .config import Settings
 from .contract import DATASET_CONTRACTS
 from .db import connect

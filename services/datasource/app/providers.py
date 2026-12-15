@@ -6,6 +6,7 @@ itself is source-agnostic; adding a source means calling ``registry.register``.
 
 from __future__ import annotations
 
+from .catalog import SOURCE_LABELS
 from .config import load_settings
 from .provider import ProviderRegistry
 from .provider.akshare_provider import AkshareProvider
@@ -27,3 +28,9 @@ registry.register(ThsLimitProvider())
 registry.register(AkshareProvider())
 registry.register(EastmoneyFreeFloatProvider())
 registry.register(CsvFreeFloatProvider(load_settings().free_float_csv_dir))
+
+# Every registered provider needs a diagnostic display label in the single
+# datasource metadata declaration; fail fast when a new adapter forgets it.
+assert set(registry.names()) == set(SOURCE_LABELS), (
+    "provider display labels out of sync with registered sources"
+)

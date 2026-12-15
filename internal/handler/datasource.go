@@ -17,6 +17,7 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.GET("/datasource/capabilities", h.DatasourceCapabilities)
 	api.GET("/datasource/routing", h.DatasourceRouting)
 	api.GET("/datasource/datasets", h.DatasourceDatasets)
+	api.GET("/datasource/metadata", h.DatasourceMetadata)
 	api.GET("/datasource/runs", h.DatasourceRuns)
 	api.GET("/datasource/runs/:id", h.DatasourceRun)
 	api.POST("/datasource/test", h.DatasourceTest)
@@ -104,6 +105,15 @@ func (h *Handler) DatasourceRouting(c *gin.Context) {
 
 func (h *Handler) DatasourceDatasets(c *gin.Context) {
 	raw, err := h.svc.Datasource().Datasets(c.Request.Context())
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+}
+
+func (h *Handler) DatasourceMetadata(c *gin.Context) {
+	raw, err := h.svc.Datasource().Metadata(c.Request.Context())
 	if err != nil {
 		writeDatasourceError(c, err)
 		return

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .catalog import DATASET_DISPLAY
 from .provider.base import DATASETS
 
 
@@ -29,7 +30,6 @@ class DatasetContract:
     """
 
     name: str
-    purpose: str
     default_scheduled: bool
     min_rows: int
     coverage_of: str | None = None
@@ -42,7 +42,7 @@ class DatasetContract:
     def as_dict(self) -> dict:
         return {
             "name": self.name,
-            "purpose": self.purpose,
+            "purpose": DATASET_DISPLAY[self.name].purpose,
             "default_scheduled": self.default_scheduled,
             "min_rows": self.min_rows,
             "coverage_of": self.coverage_of,
@@ -57,14 +57,12 @@ class DatasetContract:
 DATASET_CONTRACTS: dict[str, DatasetContract] = {
     "securities": DatasetContract(
         name="securities",
-        purpose="证券基础名单",
         default_scheduled=True,
         min_rows=500,
         snapshot=True,
     ),
     "daily_bars": DatasetContract(
         name="daily_bars",
-        purpose="全市场日线行情",
         default_scheduled=True,
         min_rows=500,
         coverage_of="securities",
@@ -74,7 +72,6 @@ DATASET_CONTRACTS: dict[str, DatasetContract] = {
     ),
     "minute_bars": DatasetContract(
         name="minute_bars",
-        purpose="全市场 1 分钟 K 线",
         # Collected by the datasource service's intraday loop, not the
         # post-close scheduler; coverage is still tracked in dataset_days.
         default_scheduled=False,
@@ -86,14 +83,12 @@ DATASET_CONTRACTS: dict[str, DatasetContract] = {
     ),
     "limit_pool": DatasetContract(
         name="limit_pool",
-        purpose="涨停 / 炸板 / 跌停名单",
         default_scheduled=True,
         min_rows=1,
         backfillable=True,
     ),
     "limit_reason": DatasetContract(
         name="limit_reason",
-        purpose="涨跌停原因（来自同花顺）",
         default_scheduled=True,
         min_rows=0,
         empty_ok=True,
@@ -101,14 +96,12 @@ DATASET_CONTRACTS: dict[str, DatasetContract] = {
     ),
     "free_float": DatasetContract(
         name="free_float",
-        purpose="自由流通股本与市值",
         default_scheduled=True,
         min_rows=500,
         backfillable=True,
     ),
     "suspension": DatasetContract(
         name="suspension",
-        purpose="停复牌信息",
         default_scheduled=True,
         min_rows=0,
         empty_ok=True,
