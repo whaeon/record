@@ -1,6 +1,6 @@
 # QUEUE · 任务队列
 
-> 最后更新：2026-12-14
+> 最后更新：2026-12-15
 > 本文件只放未完成任务与未排期想法。任务完成后，概览行和简报块一并删除，记录写入 CHANGELOG。
 > AI 按概览表从上到下执行，一次只做一个，做完停止，等人工验收。批次范围由人工指定，见 WORKFLOW「批次模式」。
 > 未排期的想法写文末「想法池」，确认要做时移入概览并从想法池删除。
@@ -9,6 +9,12 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
+| T-113 | 主应用统一条件核心 | 后端架构 | 高 | — |
+| T-114 | 前端条件编辑器动态化 | 前端重构 | 中 | T-113 |
+| T-115 | 独立 parser 服务与语法 v1 | 服务/解析 | 高 | — |
+| T-116 | 主应用接入 parser 并移除用户词条入口 | 集成 | 高 | T-113, T-115 |
+| T-117 | 解析维护管理界面 | 前端/管理 | 高 | T-116 |
+| T-118 | 解析迁移清理与最终验收 | 清理/文档 | 中 | T-114, T-117 |
 
 ## 数据源服务架构约定（长期遵守）
 
@@ -23,6 +29,82 @@
 - 数据字典与映射的唯一来源是 `docs/DATASETS.md`。字段语义、上游来源、转换规则、范围限制与 `schema_version` 都以它为准；表结构以 SPEC 为准。任何字段或映射改动必须按 WORKFLOW「数据字典与映射变更约定」升版本并追加变更记录，禁止就地抹改。
 
 ## 任务简报
+
+### T-113 主应用统一条件核心
+
+- **目标**：按 `docs/PARSER.md` 在主应用内建立统一条件核心（字段注册表 + 共享条件 AST/校验/解释/比较求值），让选股 IR 与回测交易规则 trigger 共用同一套字段元数据与条件求值语义，并提供 `GET /api/ir/schema`；同步 SPEC 技术栈/数据模型/API 章节。
+- **范围边界**：允许修改 `internal/model`、`internal/service`（选股与回测相关文件及新增条件核心包）、`internal/handler`（schema 接口）、`internal/repository`（仅必要只读辅助）、`internal/db`（不新增用户表，除非契约要求）、`docs/SPEC.md`；禁止修改 parser 服务（尚不存在）、前端、回测动作/仓位/成交语义（除触发条件改用共享求值外）。
+- **关键约束**：
+  1. 字段注册表：登记现有全部选股字段与交易规则字段，含 `id/label/value_type/ops/domains/known_at/window/missing_semantics/explain/取值方式`；新增字段必须有明确注册位置，前端与 parser 不再各自维护字段清单。
+  2. 共享条件核心：`{logic: and|or, conditions:[{field,op,value,window?}]}` 的统一校验、解释与比较求值（`eq/neq/gt/gte/lt/lte/in/between`、数值/布尔/板块/窗口/缺失值）；选股 `ValidateIR/EvaluateIR/ExplainIR` 与回测 `validateTradeRule`/`evalTradeRule`/`compareTradeNumber` 改走共享核心；交易动作、`at=open|close`、仓位、成交、执行循环仍保留在回测域。
+  3. 字段领域与时点约束：交易规则字段按 `known_at` 保留「收盘后才可确定字段仅可卖出规则使用」等限制；选股字段与交易字段的 domain 校验拒绝跨域引用；现有 `StrategyIR`/`TradeRule` JSON 请求与响应结构保持兼容。
+  4. 保持现有筛选与回测行为一致，已有测试全部保持通过（除非用例明确适配结构）；新增字段注册、跨域拒绝、操作符/区间/in/布尔/窗口/时点校验与共享求值的纯函数测试（按 WORKFLOW 测试策略）。
+  5. `GET /api/ir/schema` 返回主应用当前字段元数据（选股 + 交易触发，含 domains/knownAt/ops/type/window/board options 等），供前端 T-114 动态渲染和 parser T-115/T-116 校验；SPEC 同步该接口与条件核心约定，技术栈如有变动同步登记。
+- **验收标准**：`go test -buildvcs=false ./...` 通过；新增/改写单测覆盖共享条件核心与两域校验；`GET /api/ir/schema` 返回完整字段；现有回测与筛选接口结果不因重构变化（可用真实回测/预览对比）；选股与交易触发条件不再各自维护字段表与比较实现；SPEC 已同步。
+- **不在本期**：前端动态编辑器（T-114）、独立 parser 服务（T-115）、主应用接入 parser（T-116）、交易规则业务语义变更。
+
+### T-114 前端条件编辑器动态化
+
+- **目标**：把选股 IR 编辑器与回测交易规则编辑器的字段、操作符、类型、窗口、板块、时点限制全部改为读取 `GET /api/ir/schema`，删除前端手写字段/操作符清单，保持现有页面交互与保存结果兼容。
+- **范围边界**：允许修改 `frontend/src/components/strategy-ir-editor.tsx`、`frontend/src/pages/Backtest.tsx`、`frontend/src/api/`（schema 类型与获取）、`frontend/src/lib/`（条件展示辅助）、`docs/SPEC.md`；禁止修改后端条件核心语义（除发现 T-113 漏项按冲突处理）与 parser 服务。
+- **关键约束**：
+  1. 选股编辑器只展示 `domains` 含 `screening` 的字段，回测规则编辑器只展示 `domains` 含 `trade_trigger` 的字段；操作符、值控件类型（数字/布尔/板块多选/区间/窗口）、`knownAt=close` 仅允许清仓/减仓规则的约束由 schema 驱动。
+  2. 删除两处硬编码 `FIELDS`/`OPS`/板块常量（选股与回测），不再复制字段中文名与操作符列表；schema 加载失败有明确提示/重试，不导致页面白屏。
+  3. 维持现有 JSON 数据格式与用户编辑体验；保存策略、筛选预览、回测创建/编辑规则、回测配置回显与运行记录配置还原保持可用。
+  4. 前端纯计算/格式化函数有测试或保留回归校验；`tsc -b && vite build` 通过。
+- **验收标准**：前端源码中选股与回测均不再存在手写条件字段/操作符清单；schema 返回变化时两处编辑器自动跟随；构建通过；浏览器实测策略管理编辑条件、回测页编辑建仓/加仓/减仓/清仓规则、保存与运行正常；SPEC 页面说明同步。
+- **不在本期**：解析维护管理界面（T-117）、新字段业务能力、条件核心后端改动。
+
+### T-115 独立 parser 服务与语法 v1
+
+- **目标**：新建独立 `services/parser`（Python FastAPI，独立端口/容器），实现版本化语法/词条、解析引擎 v1、未识别与截断样本收集、parse/guide/admin API 与热加载；同步 SPEC 技术栈登记、数据模型、API 契约。
+- **范围边界**：允许新增/修改 `services/parser/**`、`docker-compose.yml`、`.env.example`、`README.md`、`docs/SPEC.md`、`docs/PARSER.md`（仅补充实现细节/与约定保持一致）；禁止修改 Go 主应用业务逻辑（接入在 T-116）、前端、datasource 服务。
+- **关键约束**：
+  1. `parser` schema 按 T-112 定义：`grammar_versions`（draft/active/archived，发布后不可变，单 active）、`parse_unknowns`、`parse_unknown_samples`（截断样本、每片段保留条数可配置）；发布新 active 版本后 parser 热加载，无需重启容器/重建主应用；支持回滚。
+  2. 解析引擎 v1 为声明式数据驱动：语法 JSON 含 fields/operators/units/synonyms/templates/examples/priority；模板声明式槽位并校验字段 ID/操作符；支持中文数字、单位/范围、排除/否定、窗口（近 N 交易日）、别名、单句多条件及 `且/或` 逻辑；仅解释语法数据，不执行任意代码。
+  3. 语法 v1 迁移现有全部内置规则与同义词，保证现有策略正文解析结果一致；建立回归语料（现有策略正文 + 现有未识别样本）与 Python 测试，覆盖解析规则、版本发布/热加载、样本截断与保留、未识别记录。
+  4. API：`POST /parse`（只接收正文与 `record` 标记，返回 `grammar_version/ir/explanation/clauses[{raw,normalized,status,rule_id,conditions,reason}]/warnings`；`record=true` 才写未识别统计与样本）；`GET /guide`；admin API（版本列表/创建草稿/读取/更新/校验/测试/发布/回滚、未识别列表/样本/状态/重检）；管理接口不暴露给普通用户；声明 `healthz`。
+  5. parser 不访问行情或用户业务表；datasource/主应用不受其影响；Dockerfile 使用国内源默认（pip/apt 可配置），compose 增加 `parser` 服务与健康检查；SPEC 技术栈登记由规划转活跃并同步 API/数据模型。
+- **验收标准**：parser 容器单元测试全部通过；对现有策略正文的解析结果与迁移前一致；发布新语法版本后无需重启即可生效、回滚生效；`record=false` 不产生未识别统计、`record=true` 记录截断样本并受保留上限约束；admin API 可完成草稿→测试→发布→回滚；SPEC/技术栈登记完成。
+- **不在本期**：主应用接入 parser（T-116）、维护管理界面（T-117）、多用户权限体系。
+
+### T-116 主应用接入 parser 并移除用户词条入口
+
+- **目标**：主应用策略解析改走独立 parser 服务并删除 Go 内置解析规则；移除普通用户「解析词条」页面/导航/词条与未识别管理接口；仅在策略保存/更新时记录未识别样本；新增主应用 admin 代理接口与 parser 不可用降级；同步 SPEC。
+- **范围边界**：允许修改 `internal/service`（解析客户端、策略保存/修订/解析/启动修复相关）、`internal/handler`、`main.go`、`internal/config`（如有）、`frontend/src/pages/ParseLexicon.tsx` 及 `frontend/src/App.tsx` 导航路由、`frontend/src/api/parse.ts`、`frontend/src/components/strategy-manage-dialog.tsx`（如提示需要）、`docker-compose.yml`/`.env.example`、`docs/SPEC.md`；禁止修改条件核心执行语义（T-113 已定）、parser 服务接口语义、回测业务规则。
+- **关键约束**：
+  1. 删除 Go 内置 `parseRules`/`synonymPairs`/旧解析执行路径（`ParseStrategyText` 等），策略创建/更新/修订/解析预览通过 `PARSER_URL` 调用 parser `POST /parse`；主应用仍用统一条件核心校验返回 IR；解析失败或 parser 不可达返回清晰 503，已有策略/IR/追踪/回测/历史数据不受影响。
+  2. `record=true` 仅用于策略新增/更新/修订保存；解析预览/回放/测试传 `record=false`，不污染未识别统计；策略保存允许未识别片段并返回 warnings，用户界面展示已识别条件与未识别提示。
+  3. 移除普通用户词条/未识别管理：删除前端 `/parse-lexicon` 路由、导航、页面与 `api/parse.ts` 对应词条/未识别封装；后端删除用户侧 `GET/POST /api/parse/lexicon`、`PUT /api/parse/lexicon/:id/enabled`、`DELETE /api/parse/lexicon/:id`、`GET /api/parse/unknowns`、`POST /api/parse/unknowns/status`；停止使用旧用户表（数据迁移/删表留给 T-118）。
+  4. 新增 `/api/admin/parse/*` 代理到 parser 管理接口（版本草稿/校验/测试/发布/回滚、未识别列表/样本/状态/重检），当前需登录（预留管理员校验扩展）；提供策略正文样本聚合/回放所需的主应用辅助接口（如 admin 测试需要），不把管理入口暴露给普通用户导航。
+  5. parser 客户端超时/错误映射/可测试（httptest）；旧 Go 解析测试改写为 parser client 契约测试或删除失效用例并说明；前端与后端构建通过；SPEC 更新模块/API/技术栈/降级说明。
+- **验收标准**：`go test ./...`、前端构建通过；浏览器实测新增/修改策略可解析并保存，未识别片段正常提示；解析预览不新增未识别统计；parser 停止时已有策略/追踪/回测仍可用且解析类操作报错清晰；旧用户词条/未识别接口与页面入口不存在；admin 代理接口可用；SPEC 已同步。
+- **不在本期**：解析维护管理界面（T-117）、旧表删除与最终迁移（T-118）、多用户角色体系。
+
+### T-117 解析维护管理界面
+
+- **目标**：在主应用前端新增维护者可视化页面「解析维护」（`/parse-admin`），提供未识别工作台、语法版本列表与草稿可视化编辑、单句/样本测试与命中预览、批量回归、发布/回滚；基于 T-116 admin 代理接口，支持后台维护词条而无需重编主应用。
+- **范围边界**：允许新增/修改 `frontend/src/pages/ParseAdmin.tsx`、`frontend/src/api/parseAdmin.ts`、`frontend/src/App.tsx`（路由/导航/可见性）、必要的 `frontend/src/components/`、`internal/handler`/`internal/service`（仅 admin 代理/策略语料/预览组合所需）、`docs/SPEC.md`；禁止重新引入普通用户映射入口、修改条件核心执行语义、修改 parser 解析规则语义（仅调用 parser admin API）。
+- **关键约束**：
+  1. `/parse-admin` 为维护入口，普通用户策略页不出现词条映射/启停/删除操作；当前登录即可访问（预留未来管理员校验），导航入口可见但语义明确是解析维护；页面所有数据来自 API，不硬编码字段/模板清单。
+  2. 未识别工作台：按次数排序/搜索/状态（待处理/已解决/已忽略）与语法版本筛选；显示片段、归一化、次数、首次/最近时间/版本；展开截断样本；支持从样本创建草稿改动、标记忽略/重新打开、重检。
+  3. 语法版本与草稿编辑：版本列表（草稿/active/归档）与差异摘要；从 active 创建草稿；可视化编辑字段别名、同义词、句式模板槽位、示例、优先级；JSON 查看/导入导出可选；保存校验；发布前展示回归报告（新识别/仍未知/行为变化）并确认；支持回滚。
+  4. 测试与预览：单句输入或选择未识别样本 → 显示逐句识别/未识别、命中模板、生成条件与说明；选择日期调用主应用现有筛选预览展示命中票数/涨停/炸板/前若干票名（默认取最新有数据交易日）；批量回归使用现有全部策略正文 + 未识别样本对比草稿与 active 版本。
+  5. 发布新语法版本后热加载生效，不重启主应用/不重建镜像；前端 `tsc -b && vite build`、后端测试通过；浏览器完整验收管理流程；SPEC 同步 admin API 与页面说明。
+- **验收标准**：浏览器可完成查看未识别→用样本创建草稿或映射→测试/命中预览→批量回归→发布→回滚全流程；发布后新正文解析立即体现新语法且无需重启；已有策略 IR 与回测结果不被自动改写；普通用户策略编辑界面不出现词条管理入口；SPEC 与页面一致。
+- **不在本期**：多用户管理员角色系统、普通用户自定义词条、解析引擎新能力开发。
+
+### T-118 解析迁移清理与最终验收
+
+- **目标**：完成解析架构切换后的数据迁移与死代码/旧表/旧接口清理，更新全部最终文档（SPEC/WORKFLOW/AGENTS/PARSER/CHANGELOG），做端到端验收，确保后续 AI 与维护者按约定扩展词条只需发布 parser 语法版本。
+- **范围边界**：允许修改 `internal/**`（清理旧表引用/死代码）、`frontend/**`（清理旧解析页面/API/硬编码识别清单残留）、`services/parser/**`（迁移导入辅助）、`internal/db/schema.sql` 及迁移脚本、`docs/{SPEC.md,PARSER.md,WORKFLOW.md,AGENTS.md,QUEUE.md,CHANGELOG.md}`；禁止新增业务功能或多用户结构。
+- **关键约束**：
+  1. 迁移现有 `user_1.strategy_parse_unknowns` 等未识别样本到 parser 统计/样本（保留截断样本、状态与次数；已有自定义词条按 T-112 约定处理/告知），迁移后移除旧用户表 `strategy_parse_lexicon`/`strategy_parse_unknowns` 及旧解析代码/旧接口残留，禁止保留 deprecated 副本。
+  2. 清理前端旧「解析词条」页面/路由/API 封装与硬编码识别清单残留；仅保留维护页面 `/parse-admin` 与用户策略编辑的识别/未识别提示；清理 Go 旧解析测试与死函数，保留有效回归网。
+  3. 最终文档收口：`docs/PARSER.md` 与 SPEC/ WORKFLOW/AGENTS 完全一致且可照做（维护清单含新增字段/操作符/词条/模板/样本/发布回滚），技术栈 parser 为活跃，记录最终 parser schema/API/条件核心契约；CHANGELOG 在验收通过后按流程追加。
+  4. 全量验证：Go/Python 全部测试、前端构建、真实数据浏览器验收（策略保存识别/未识别、`/parse-admin` 查看未识别/编辑草稿/预览命中/发布热生效/回滚、回测运行不受影响、旧入口 404）；确认无 parser 访问行情/回测执行、无前端手写字段清单、无主应用内置解析规则。
+- **验收标准**：旧表/旧接口/旧页面/旧解析代码清理完毕且测试与构建通过；迁移后历史未识别样本可在管理界面查看；发布新词条版本后不重建主应用即可生效；回测与策略追踪/筛选结果正常；最终文档索引与维护清单清晰可执行。
+- **不在本期**：多用户权限与服务化、新业务字段。
 
 ## 想法池（未排期）
 
