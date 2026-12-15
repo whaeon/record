@@ -124,6 +124,27 @@ class ServiceIntegrationTest(unittest.TestCase):
         self.assertEqual(test["results"][0]["warnings"], [])
         self.assertTrue(test["results"][0]["baseline"]["warnings"])
 
+    def test_delete_draft_only(self) -> None:
+        s = self.settings
+        active = service.get_active(s)
+        draft = service.create_draft(s, note="delete me")
+        self.assertEqual(draft["status"], "draft")
+        service.delete_draft(s, draft["id"])
+        with self.assertRaises(service.ParserServiceError) as ctx:
+            service.get_grammar(s, draft["id"])
+        self.assertEqual(ctx.exception.status, 404)
+        # Active and archived snapshots are immutable history: never deletable.
+        with self.assertRaises(service.ParserServiceError) as active_ctx:
+            service.delete_draft(s, active.id)
+        self.assertEqual(active_ctx.exception.status, 409)
+        published = service.publish_grammar(s, service.create_draft(s, note="archive me")["id"])
+        with self.assertRaises(service.ParserServiceError) as archived_ctx:
+            service.delete_draft(s, active.id)
+        self.assertEqual(archived_ctx.exception.status, 409)
+        with self.assertRaises(service.ParserServiceError) as current_ctx:
+            service.delete_draft(s, published["id"])
+        self.assertEqual(current_ctx.exception.status, 409)
+
     def test_contract_required_validation_and_cardinality(self) -> None:
         s = self.settings
         draft = service.create_draft(s, definition=None)

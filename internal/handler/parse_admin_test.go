@@ -46,11 +46,13 @@ func TestParseAdminProxyInjectsContractAndPassesThrough(t *testing.T) {
 		})
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/admin/grammars/99":
+		switch {
+		case r.Method == http.MethodDelete && r.URL.Path == "/admin/grammars/2":
+			_, _ = w.Write([]byte(`{"deleted":true,"id":2,"version":2}`))
+		case r.URL.Path == "/admin/grammars/99":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":"not found","code":"not_found"}`))
-		case "/admin/unknowns":
+		case r.URL.Path == "/admin/unknowns":
 			_, _ = w.Write([]byte(`{"items":[],"total":0}`))
 		default:
 			_, _ = w.Write([]byte(`{"ok":true}`))
@@ -124,6 +126,20 @@ func TestParseAdminProxyInjectsContractAndPassesThrough(t *testing.T) {
 	mu.Unlock()
 	if last.Path != "/admin/unknowns/首板/samples" || last.Query != "limit=5" {
 		t.Fatalf("samples captured = %+v", last)
+	}
+
+	// DELETE draft proxy forwards method/path and passes through the result.
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodDelete, "/api/admin/parse/grammars/2", nil)
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":true`) {
+		t.Fatalf("delete grammar status = %d body=%s", w.Code, w.Body.String())
+	}
+	mu.Lock()
+	last = captured[len(captured)-1]
+	mu.Unlock()
+	if last.Method != http.MethodDelete || last.Path != "/admin/grammars/2" {
+		t.Fatalf("delete captured = %+v", last)
 	}
 
 	// Upstream 4xx status and body are passed through unchanged.

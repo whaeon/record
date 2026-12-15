@@ -33,6 +33,9 @@ func (h *Handler) registerParseAdmin(api *gin.RouterGroup) {
 	group.PUT("/grammars/:id", func(c *gin.Context) {
 		h.proxyParserAdmin(c, http.MethodPut, "/grammars/"+url.PathEscape(c.Param("id")), false)
 	})
+	group.DELETE("/grammars/:id", func(c *gin.Context) {
+		h.proxyParserAdmin(c, http.MethodDelete, "/grammars/"+url.PathEscape(c.Param("id")), false)
+	})
 	group.POST("/grammars/:id/validate", func(c *gin.Context) {
 		h.proxyParserAdmin(c, http.MethodPost, "/grammars/"+url.PathEscape(c.Param("id"))+"/validate", true)
 	})

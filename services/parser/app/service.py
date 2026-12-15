@@ -276,6 +276,25 @@ def update_draft(
     return get_grammar(settings, grammar_id)
 
 
+def delete_draft(settings: Settings, grammar_id: int) -> dict[str, Any]:
+    row = _select_version(settings, "WHERE id = %s", (grammar_id,))
+    if row is None:
+        raise ParserServiceError(404, "not_found", "grammar version not found")
+    current = _grammar_row(row)
+    if current["status"] != "draft":
+        raise ParserServiceError(
+            409, "not_draft", "only draft grammar versions can be deleted"
+        )
+    table = sql.Identifier(settings.parser_schema, "grammar_versions")
+    with db.connect(settings) as conn:
+        conn.execute(
+            sql.SQL("DELETE FROM {} WHERE id = %s AND status = 'draft'").format(table),
+            (grammar_id,),
+        )
+    _invalidate_cache(settings)
+    return {"deleted": True, "id": current["id"], "version": current["version"]}
+
+
 def validate_grammar(
     settings: Settings, grammar_id: int, field_contract: Any | None = None
 ) -> dict[str, Any]:

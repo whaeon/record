@@ -118,6 +118,11 @@ async def update_grammar(grammar_id: int, request: Request) -> Any:
     return await run_in_threadpool(service.update_draft, settings, grammar_id, body["definition"], note)
 
 
+@app.delete("/admin/grammars/{grammar_id}")
+async def delete_grammar(grammar_id: int) -> Any:
+    return await run_in_threadpool(service.delete_draft, settings, grammar_id)
+
+
 @app.post("/admin/grammars/{grammar_id}/validate")
 async def validate_grammar(grammar_id: int, request: Request) -> Any:
     try:
