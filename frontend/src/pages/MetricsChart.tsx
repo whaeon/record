@@ -310,7 +310,8 @@ export default function MetricsChart() {
   const [noteDates, setNoteDates] = useState<Set<string>>(new Set())
   const [pendingDate, setPendingDate] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
-  const [metricSource, setMetricSource] = useState<"manual" | "auto">("manual")
+  // 自动指标来自每日筛选，是回顾页的主要数据；手动录入作为补充。
+  const [metricSource, setMetricSource] = useState<"manual" | "auto">("auto")
   const [sealThreshold, setSealThreshold] = useState(loadSealThreshold)
   const [thresholdDraft, setThresholdDraft] = useState(String(loadSealThreshold()))
   const isMobile = useMediaQuery("(max-width: 767px)")
@@ -422,7 +423,7 @@ export default function MetricsChart() {
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    // 手动 / 自动 两组数据分开取，图表按选择展示；默认手动录入。
+    // 手动 / 自动 两组数据分开取，图表按选择展示；默认自动指标。
     listMetrics({ from, to, source: metricSource })
       .then((list) => {
         if (!cancelled) setRows(list)

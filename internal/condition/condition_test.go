@@ -43,7 +43,7 @@ func TestRegistryCoversSelectionAndTradeFields(t *testing.T) {
 	for _, id := range []string{
 		"pct_chg", "amplitude", "open_pct", "high_ratio", "close",
 		"free_float_mktcap", "consecutive_count", "list_days",
-		"prev_limit_up", "is_st", "board", "open_limit",
+		"prev_limit_up", "prev_consecutive_count", "is_st", "board", "open_limit",
 		"window_range_pct", "window_amplitude_pct",
 		"holding_days", "prev_sealed", "one_word", "touched_limit", "sealed",
 		"price", "limit_price", "limit_up", "limit_down", "at_limit_up",
@@ -78,6 +78,12 @@ func TestValidationDomainsAndTiming(t *testing.T) {
 	// Cross-domain fields are rejected.
 	if err := ValidateGroup("and", []Condition{{Field: "prev_limit_up", Op: "eq", Value: true}}, trade); err == nil {
 		t.Fatal("selection-only field accepted in trade rules")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "prev_consecutive_count", Op: "eq", Value: 1.0}}, screen); err != nil {
+		t.Fatalf("prev_consecutive_count rejected in screening: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "prev_consecutive_count", Op: "eq", Value: 1.0}}, trade); err == nil {
+		t.Fatal("prev_consecutive_count accepted in trade rules")
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "holding_days", Op: "gte", Value: 1.0}}, screen); err == nil {
 		t.Fatal("trade-only field accepted in screening")
@@ -166,6 +172,7 @@ func TestExplainCondition(t *testing.T) {
 	}{
 		{Condition{Field: "open_limit", Op: "eq", Value: false}, "开盘价 ≠ 涨停价"},
 		{Condition{Field: "prev_limit_up", Op: "eq", Value: true}, "昨日涨停"},
+		{Condition{Field: "prev_consecutive_count", Op: "eq", Value: 1.0}, "昨日连板数 = 1"},
 		{Condition{Field: "window_amplitude_pct", Op: "gt", Window: 10, Value: 15.0}, "近10日区间振幅(%) > 15"},
 		{Condition{Field: "free_float_mktcap", Op: "between", Value: []any{20.0, 150.0}}, "自由流通市值(亿) 20 ~ 150"},
 		{Condition{Field: "board", Op: "in", Value: []any{"main", "gem"}}, "板块 ∈ 主板/创业板"},

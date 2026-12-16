@@ -228,15 +228,11 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 		}
 	}
 
-	// Previous trading day's limit-ups feed the "昨日涨停" condition.
+	// Previous trading day's limit-up pool feeds the "昨日涨停" and
+	// "昨日连板数" conditions.
 	if prev := previousTradingDay(date); prev != "" {
-		if up, uerr := s.repo.LimitUpCodes(ctx, prev); uerr == nil {
-			for code := range up {
-				if bar, ok := input.Bars[code]; ok {
-					bar.PrevLimitUp = true
-					input.Bars[code] = bar
-				}
-			}
+		if streaks, uerr := s.repo.LimitUpStreaks(ctx, prev); uerr == nil {
+			applyPreviousLimitUp(input, streaks)
 		}
 	}
 
@@ -328,6 +324,22 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 		input.Datasets = append(input.Datasets, dv)
 	}
 	return input, nil
+}
+
+// applyPreviousLimitUp attaches the previous trading day's limit-up pool to
+// today's bars: pool membership sets PrevLimitUp, and PrevConsecutiveCount
+// carries that row's consecutive-board count (nil when the upstream row has no
+// count, so conditions treating it as missing fail instead of using 0).
+func applyPreviousLimitUp(input *SelectionInput, streaks map[string]*int) {
+	for code, count := range streaks {
+		bar, ok := input.Bars[code]
+		if !ok {
+			continue
+		}
+		bar.PrevLimitUp = true
+		bar.PrevConsecutiveCount = count
+		input.Bars[code] = bar
+	}
 }
 
 // previousTradingDay returns the last trading day strictly before date.
@@ -465,6 +477,11 @@ func (c selectionConditionContext) Number(field string, window int) (float64, bo
 		return *b.FreeFloatMktcap / yi, true
 	case model.FieldConsecutive:
 		return float64(derefInt(b.ConsecutiveCount)), true
+	case model.FieldPrevConsecutive:
+		if b.PrevConsecutiveCount == nil {
+			return 0, false
+		}
+		return float64(*b.PrevConsecutiveCount), true
 	case model.FieldListDays:
 		return float64(b.ListDays), b.ListDate != ""
 	}

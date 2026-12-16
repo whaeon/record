@@ -864,23 +864,31 @@ func (r *DatasourceRepository) SearchStocks(ctx context.Context, date, query str
 	return list, rows.Err()
 }
 
-// LimitUpCodes returns the set of codes that hit the limit-up pool on a date.
-func (r *DatasourceRepository) LimitUpCodes(ctx context.Context, date string) (map[string]bool, error) {
+// LimitUpStreaks returns a day's limit-up pool codes mapped to their
+// consecutive-board count. Every status='limit_up' row yields a key; the value
+// is nil when the upstream pool left consecutive_count empty.
+func (r *DatasourceRepository) LimitUpStreaks(ctx context.Context, date string) (map[string]*int, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT code FROM datasource.limit_pool WHERE date = $1 AND status = 'limit_up'`, date)
+		`SELECT code, consecutive_count FROM datasource.limit_pool WHERE date = $1 AND status = 'limit_up'`, date)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	set := make(map[string]bool, 256)
+	streaks := make(map[string]*int, 256)
 	for rows.Next() {
 		var code string
-		if err := rows.Scan(&code); err != nil {
+		var count sql.NullInt64
+		if err := rows.Scan(&code, &count); err != nil {
 			return nil, err
 		}
-		set[code] = true
+		if count.Valid {
+			v := int(count.Int64)
+			streaks[code] = &v
+		} else {
+			streaks[code] = nil
+		}
 	}
-	return set, rows.Err()
+	return streaks, rows.Err()
 }
 
 // MarketBar is one daily_bars row joined with its security's board/is_st, used

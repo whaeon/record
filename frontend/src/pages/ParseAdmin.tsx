@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CircleAlert,
   FlaskConical,
+  GraduationCap,
   Loader2,
   Plus,
   RefreshCw,
@@ -53,6 +54,7 @@ import { previewSelection, type PreviewResult, type StrategyCondition } from "@/
 import { DatePicker } from "@/components/date-picker"
 import { EmptyState } from "@/components/empty-state"
 import { PageHeader } from "@/components/page-header"
+import { ParseConfigExample, ParseGuideTour, type ParseGuideStep } from "@/components/parse-guide-tour"
 import { SELECTION_OP_LABELS } from "@/lib/condition-meta"
 import { conditionText } from "@/lib/strategy-ir"
 import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
@@ -116,6 +118,18 @@ type DiffSummary = {
   templates: { added: string[]; removed: string[]; changed: string[] }
   topLevel: string[]
 }
+
+const PARSE_GUIDE_SEEN_KEY = "parse.guide.seen.v1"
+
+const FIRST_BOARD_TEMPLATE_JSON = `{
+  "id": "shouban_first_board",
+  "category": "连板与振幅",
+  "priority": 100,
+  "enabled": true,
+  "pattern": [{ "kind": "literal", "text": "首板" }],
+  "emit": [{ "field": "consecutive_count", "op": "eq", "value": 1 }],
+  "examples": ["首板", "首板，非ST，股价低于25"]
+}`
 
 const TABS: Array<{ key: TabKey; label: string; icon: typeof BookMarked }> = [
   { key: "unknowns", label: "未识别工作台", icon: AlertTriangle },
@@ -491,7 +505,7 @@ function TemplateEditor({
   const examplesText = (template.examples ?? []).join("\n")
   return (
     <div className="space-y-3">
-      <div className="grid gap-2 md:grid-cols-4">
+      <div className="grid gap-2 md:grid-cols-4" data-guide="template-meta">
         <div className="grid gap-1">
           <label className="text-xs text-muted-foreground">模板 ID</label>
           <Input
@@ -547,7 +561,7 @@ function TemplateEditor({
         />
       </div>
 
-      <div className="rounded-lg border">
+      <div className="rounded-lg border" data-guide="template-pattern">
         <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
           <div>
             <span className="text-xs font-medium">句式槽位（pattern）</span>
@@ -767,7 +781,7 @@ function TemplateEditor({
         </div>
       </div>
 
-      <div className="rounded-lg border">
+      <div className="rounded-lg border" data-guide="template-emit">
         <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
           <div>
             <span className="text-xs font-medium">条件映射（emit）</span>
@@ -1036,6 +1050,7 @@ export default function ParseAdminPage() {
 
   const [creatingDraft, setCreatingDraft] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
+  const [tourOpen, setTourOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<GrammarSummary | null>(null)
   const [deletingDraft, setDeletingDraft] = useState(false)
   const [publishTarget, setPublishTarget] = useState<GrammarSummary | null>(null)
@@ -1080,6 +1095,299 @@ export default function ParseAdminPage() {
   const [regressionReport, setRegressionReport] = useState<RegressionReport | null>(null)
   const [regressionSources, setRegressionSources] = useState<RegressionSources | null>(null)
   const [regressionError, setRegressionError] = useState("")
+
+  useEffect(() => {
+    let seen = false
+    try {
+      seen = window.localStorage.getItem(PARSE_GUIDE_SEEN_KEY) === "1"
+    } catch {
+      seen = false
+    }
+    if (seen) return
+    const timer = window.setTimeout(() => setTourOpen(true), 900)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  function closeTour() {
+    setTourOpen(false)
+    try {
+      window.localStorage.setItem(PARSE_GUIDE_SEEN_KEY, "1")
+    } catch {
+      // localStorage may be unavailable; the tour still works for this session.
+    }
+  }
+
+  const guideSteps = useMemo<ParseGuideStep[]>(
+    () => [
+      {
+        title: "先看参数对照：首板（今日首板） vs 昨日首板",
+        body: (
+          <>
+            <p>
+              这个教程不会替你保存、发布或改写任何数据。可随时跳过，之后从右上角「新手教程」重开。
+              先切换下面两个标签，看「首板（今日首板）」和「昨日首板」各自要填的参数、优先级，以及配好前后的解析对比。
+            </p>
+            <p className="text-[11px]">
+              <strong>首板 = 今日涨停且今日连板数为 1</strong>，不是「昨日涨停」或「连板」的同义词，不能只做文本替换。下面教程按「首板」这条路径逐个指出页面上的按钮和填写位置；「昨日首板」只是 emit 换成 <code>prev_consecutive_count = 1</code>，并把优先级设为 110。
+            </p>
+            <div className="mt-2">
+              <ParseConfigExample />
+            </div>
+          </>
+        ),
+      },
+      {
+        title: "页面分四个工作区",
+        target: '[data-guide="tabs"]',
+        placement: "bottom",
+        body: (
+          <ul className="list-disc space-y-1 pl-4">
+            <li><strong>未识别工作台</strong>：找用户原话和样本。</li>
+            <li><strong>语法版本与编辑</strong>：建草稿、改模板、保存校验、发布/回滚。</li>
+            <li><strong>测试与命中预览</strong>：验证新语法，预览实际选股结果。</li>
+            <li><strong>批量回归</strong>：发布前对比现有策略有没有被意外改坏。</li>
+          </ul>
+        ),
+      },
+      {
+        title: "第 1 步：在未识别工作台找到「首板」",
+        target: '[data-guide="unknown-search"]',
+        tab: "unknowns",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              普通用户保存策略时，系统认不出的片段会收集到「未识别工作台」。在搜索框输入 <code>首板</code> 并回车（或等自动刷新），点条目左侧箭头展开保留的样本原句。
+            </p>
+            <p className="text-[11px]">
+              如果搜不到：说明还没有用户保存过包含它的策略，可直接在下一步去「语法版本与编辑」点「从 active 创建草稿」，后续模板步骤相同。
+            </p>
+          </>
+        ),
+        example: "搜索框输入：首板 → 点条目左侧箭头展开样本",
+      },
+      {
+        title: "第 2 步：不要点「创建草稿并映射」，改用模板",
+        target: '[data-unknown-fragment="首板"] [data-guide="unknown-draft"]',
+        tab: "unknowns",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              每行有两个建草稿按钮：<strong>「创建草稿并映射」</strong>只适合同义词替换（如 封板 → 涨停）；<strong>「首板」是条件组合，不能用它</strong>。
+            </p>
+            <p>
+              点「首板」条目右侧的<strong>「用样本建草稿」</strong>（展开样本后也可点「用此样本建草稿」）：它会从当前 active 版本复制一份草稿并切到语法编辑页，线上版本暂时不变。
+            </p>
+          </>
+        ),
+      },
+      {
+        title: "第 3 步：确认选中的是草稿",
+        target: '[data-guide="versions"]',
+        tab: "grammars",
+        placement: "right",
+        body: (
+          <>
+            <p>
+              左侧「语法版本」列表里，刚创建的版本状态应为<strong>草稿</strong>。点它，右侧才会出现「保存并校验」「发布…」等编辑按钮。
+            </p>
+            <p className="text-[11px]">
+              如果还没有草稿，点列表上方的<strong>「从 active 创建草稿」</strong>。生效中/已归档版本都是只读快照，不能直接改。
+            </p>
+          </>
+        ),
+      },
+      {
+        title: "第 4 步：在「句式模板」添加首板模板",
+        target: '[data-guide="add-template"]',
+        tab: "grammars",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              在右侧草稿里找到<strong>「句式模板（templates）」</strong>，点<strong>「添加模板」</strong>。新增的模板会出现在列表中并被选中，下面的编辑区会显示它的 ID、槽位 pattern 和条件映射 emit。
+            </p>
+            <p className="text-[11px]">
+              首板没有数字参数，只需让整段固定词「首板」命中一个模板，所以 pattern 只有一个固定词槽位，emit 只输出一个固定条件。
+            </p>
+          </>
+        ),
+      },
+      {
+        title: "第 5 步：填写模板基本信息",
+        target: '[data-guide="template-meta"]',
+        tab: "grammars",
+        placement: "bottom",
+        body: (
+          <>
+            <p>选中新模板后，在编辑区先填：</p>
+            <ul className="list-disc space-y-0.5 pl-4">
+              <li>模板 ID：<code>shouban_first_board</code></li>
+              <li>分类：<code>连板与振幅</code>；优先级：<code>100</code>；保持勾选「启用」。</li>
+              <li>示例（每行一条）：<code>首板</code> 和 <code>首板，非ST，股价低于25</code>。</li>
+            </ul>
+            <p className="text-[11px]">
+              也可展开上方的「查看 / 导入 JSON」，在当前草稿 JSON 的 <code>templates</code> 数组末尾追加下面这个对象，再点「应用到草稿」（要保留整份草稿 JSON，不能只贴模板对象）。
+            </p>
+            <p className="text-[11px]">
+              <code>pattern</code> 和 <code>emit</code> 的具体参数与第 1 步对照一致；配「昨日首板」时把模板 ID 和固定词换成昨日首板、emit 字段换成 <code>prev_consecutive_count</code>、优先级设为 110 即可。
+            </p>
+          </>
+        ),
+        example: FIRST_BOARD_TEMPLATE_JSON,
+        copyText: FIRST_BOARD_TEMPLATE_JSON,
+      },
+      {
+        title: "第 6 步：设置句式槽位 pattern：固定词「首板」",
+        target: '[data-guide="template-pattern"]',
+        tab: "grammars",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              新模板默认带 1 个「固定词 literal」槽位。把它的文本填 <code>首板</code>；不需要捕获或操作符槽位，因为首板没有数字参数。
+            </p>
+            <p className="text-[11px]">
+              这样用户正文里被逗号拆出的片段「首板」会命中该模板，再由 emit 输出条件。JSON 中对应 <code>pattern</code> 里的 <code>{'{ "kind": "literal", "text": "首板" }'}</code>。
+            </p>
+          </>
+        ),
+      },
+      {
+        title: "第 7 步：设置条件映射 emit：连板数 = 1",
+        target: '[data-guide="template-emit"]',
+        tab: "grammars",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              在「条件映射（emit）」保留 1 条条件：输出字段选<strong>连板数（consecutive_count）</strong>，操作符选<strong>等于（eq）</strong>，值填 <code>1</code>；窗口留空，值转换选「无」。
+            </p>
+            <p className="text-[11px]">
+              不要把「首板」做成同义词映射：同义词只能整段替换成已有说法，无法表达「连板数为 1 的涨停」这个条件组合。选股时 <code>consecutive_count</code> 取自当日涨停池的连板数（炸板池留空、跌停池不参与），所以「连板数 = 1」就是今日首板。
+            </p>
+          </>
+        ),
+        example: '{ "field": "consecutive_count", "op": "eq", "value": 1 }',
+      },
+      {
+        title: "第 8 步：保存并校验草稿",
+        target: '[data-guide="save-validate"]',
+        tab: "grammars",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              点草稿操作栏的<strong>「保存并校验」</strong>。校验会检查 JSON 结构、同优先级模板冲突，并用当前条件 schema 检查字段/操作符是否合法。
+            </p>
+            <p>
+              预期看到绿色<strong>「校验通过」</strong>。如果报错，回到上一步核对字段、操作符、值；如果提示没有示例（warning）不影响发布，但补上示例更好。
+            </p>
+          </>
+        ),
+      },
+      {
+        title: "第 9 步：用原句测试草稿",
+        target: '[data-guide="test-panel"]',
+        tab: "test",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              点草稿操作栏的<strong>「用此版本测试」</strong>跳到此处，确认「测试版本」选中的是草稿（不是 v1 生效版）。在文本框输入原句，点<strong>「测试解析」</strong>：
+            </p>
+            <ul className="list-disc space-y-0.5 pl-4">
+              <li>顶部显示<strong>全部识别</strong>，不再出现「未识别：首板」。</li>
+              <li>逐句识别里「首板」命中模板 <code>shouban_first_board</code>，生成条件<strong>连板数 = 1</strong>。</li>
+              <li>其余片段仍按原规则识别：ST = 否、股价(元) ≤ 25。</li>
+            </ul>
+          </>
+        ),
+        example: "测试文本：首板，非ST，股价低于25",
+      },
+      {
+        title: "第 10 步：预览实际命中结果",
+        target: '[data-guide="preview-panel"]',
+        tab: "test",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              测试通过后，在右侧「命中预览」选择交易日，点<strong>「预览命中」</strong>。它会用测试生成的条件调用选股预览（不写任何表），确认命中的票都是当日涨停且连板数为 1 的首板。
+            </p>
+            <p className="text-[11px]">
+              如果预览提示无数据，换一个有行情的交易日；若命中明显异常，回到模板检查字段、操作符或值。
+            </p>
+          </>
+        ),
+      },
+      {
+        title: "第 11 步：批量回归，确认没有改坏旧策略",
+        target: '[data-guide="regression-panel"]',
+        tab: "regression",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              点草稿操作栏的<strong>「批量回归」</strong>（或切到此页签），确认对比版本是草稿，点<strong>「运行批量回归」</strong>。它用现有策略正文、历史修订与未识别样本对比草稿和当前生效版，不写未识别统计。
+            </p>
+            <ul className="list-disc space-y-0.5 pl-4">
+              <li><strong>新识别片段</strong>应包含「首板」。</li>
+              <li><strong>仍未知片段</strong>不应再有「首板」。</li>
+              <li><strong>行为变化文本</strong>里，包含首板的策略从「未识别」变为有「连板数 = 1」属于预期；其它意外变化要逐条核对。</li>
+            </ul>
+          </>
+        ),
+      },
+      {
+        title: "第 12 步：发布（不通过可回滚）",
+        target: '[data-guide="publish-draft"]',
+        tab: "grammars",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              确认回归无误后，回到草稿点<strong>「发布…」</strong>。弹窗会先自动保存并校验，再展示与 active 的回归报告；核对后点<strong>「确认发布 vX」</strong>。
+            </p>
+            <p>
+              发布后 parser 立即热加载新版本，不用重启服务、不用重编主应用；原 active 自动归档为只读快照，历史策略 IR 与回测结果不会被自动改写。如果发现错误，在「语法版本与编辑」找到归档版本点<strong>「回滚到此版本」</strong>即可切回。
+            </p>
+          </>
+        ),
+      },
+      {
+        title: "第 13 步：重检未识别，确认状态变为已解决",
+        target: '[data-guide="recheck"]',
+        tab: "unknowns",
+        placement: "bottom",
+        body: (
+          <>
+            <p>
+              发布后回到「未识别工作台」，搜索 <code>首板</code>，点右上角<strong>「重检未识别」</strong>。parser 会用新的生效版本回放样本，返回本次能识别的片段，并把对应条目从「待处理」标为<strong>「已解决」</strong>、记录解决版本号。
+            </p>
+            <p className="text-[11px]">
+              重检只更新未识别状态，不改写历史策略修订/IR；已有旧策略如需使用新条件，要按策略编辑流程重新保存/解析才会生成新修订。
+            </p>
+          </>
+        ),
+      },
+      {
+        title: "走完了：教程不代替你的维护操作",
+        body: (
+          <>
+            <p>
+              回顾一下这条线的关键点：<strong>「首板」不是同义词</strong> → 用「用样本建草稿」创建草稿 → 在句式模板里用 literal<code>首板</code> 输出<code>连板数 = 1</code> → 保存校验 → 单句测试与命中预览 → 批量回归 → 发布热加载 → 重检未识别。
+            </p>
+            <p>
+              以后想再看这个教程，点页面右上角<strong>「新手教程」</strong>即可；关闭、跳过或完成后，本页不会再自动弹出。
+            </p>
+          </>
+        ),
+      },
+    ],
+    []
+  )
 
   const activeVersion = useMemo(() => versions.find((v) => v.status === "active"), [versions])
   const activeDetail = activeVersion ? versionDetails[activeVersion.id] : undefined
@@ -1705,14 +2013,20 @@ export default function ParseAdminPage() {
           </>
         }
         actions={
-          <Button type="button" variant="outline" onClick={() => void loadVersions(selectedVersionId ?? undefined)} disabled={versionsLoading}>
-            <RefreshCw className={cn(versionsLoading && "animate-spin")} />
-            刷新
-          </Button>
+          <>
+            <Button type="button" variant="outline" onClick={() => setTourOpen(true)} data-guide="guide-open">
+              <GraduationCap />
+              新手教程
+            </Button>
+            <Button type="button" variant="outline" onClick={() => void loadVersions(selectedVersionId ?? undefined)} disabled={versionsLoading}>
+              <RefreshCw className={cn(versionsLoading && "animate-spin")} />
+              刷新
+            </Button>
+          </>
         }
       />
 
-      <Card className="shrink-0 gap-0 border-sky-500/25 bg-sky-500/[0.03] py-0">
+      <Card className="shrink-0 gap-0 border-sky-500/25 bg-sky-500/[0.03] py-0" data-guide="guide-card">
         <button
           type="button"
           aria-expanded={guideOpen}
@@ -1737,13 +2051,17 @@ export default function ParseAdminPage() {
               普通用户只输入策略正文；系统能识别的部分会变成条件，识别不了的片段会收集到「未识别工作台」。维护者的工作就是让平台认识这些说法：改语法版本并发布后，parser 会热加载新版本，<strong>不用重启服务、不用重编主应用</strong>，也不会自动改写历史策略 IR 与回测结果。
             </p>
             <div className="rounded-lg border border-sky-500/20 bg-background/70 p-3">
+              <div className="mb-2 font-medium">参数对照：首板（今日首板） vs 昨日首板</div>
+              <ParseConfigExample />
+            </div>
+            <div className="rounded-lg border border-sky-500/20 bg-background/70 p-3">
               <div className="mb-2 font-medium">第一次维护，按这 5 步走</div>
               <ol className="list-decimal space-y-1.5 pl-5">
                 <li>
                   <strong>找问题：</strong>打开「未识别工作台」，默认按出现次数排序；点条目左侧箭头展开截断样本，看整句策略原文长什么样。
                 </li>
                 <li>
-                  <strong>创建草稿改说法：</strong>最常见的是点「创建草稿并映射」，把未识别片段映射成系统已认识的说法（例如未识别说法映射为「开盘涨幅大于3个点」或「昨日未涨停」）。系统会从当前生效版本复制一个新草稿，线上生效版本暂时不变。
+                  <strong>创建草稿改说法：</strong>整段话只是换个说法时，点「创建草稿并映射」，把未识别片段映射成系统已认识的说法（例如「封板」映射为「涨停」）。像「首板」这种表示条件组合、不能只靠文本替换的，改用「用样本建草稿」再添加句式模板。两种方式都会从当前生效版本复制新草稿，线上生效版本暂时不变。
                 </li>
                 <li>
                   <strong>保存并测试：</strong>进入「语法版本与编辑」，点「保存并校验」；再点「用此版本测试」，输入样本原句，确认逐句全部识别、命中模板正确；需要的话点「预览命中」看实际选股结果。
@@ -1772,7 +2090,7 @@ export default function ParseAdminPage() {
               <div className="rounded-md border bg-background/70 p-2.5">
                 <div className="font-medium">句式模板</div>
                 <p className="mt-1 text-muted-foreground">
-                  整句话结构不固定时使用。`pattern` 是从左到右的槽位（固定词、别名、间隔、捕获、操作符、排除词），`emit` 把捕获值映射为条件；优先级大的先匹配。
+                  整句话结构不固定或要表达条件组合时使用（如「首板」）。`pattern` 是从左到右的槽位（固定词、别名、间隔、捕获、操作符、排除词），`emit` 把捕获值映射为条件；优先级大的先匹配。
                 </p>
               </div>
               <div className="rounded-md border bg-background/70 p-2.5">
@@ -1789,7 +2107,7 @@ export default function ParseAdminPage() {
         ) : null}
       </Card>
 
-      <div className="flex flex-wrap gap-1 rounded-lg border bg-muted/20 p-1">
+      <div className="flex flex-wrap gap-1 rounded-lg border bg-muted/20 p-1" data-guide="tabs">
         {TABS.map((t) => {
           const Icon = t.icon
           return (
@@ -1812,7 +2130,7 @@ export default function ParseAdminPage() {
 
       {tab === "unknowns" ? (
         <div className="grid gap-4">
-          <Card>
+          <Card data-guide="unknowns">
             <CardHeader className="gap-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2">
@@ -1820,7 +2138,7 @@ export default function ParseAdminPage() {
                   <span className="text-xs font-normal text-muted-foreground">共 {unknownTotal} 条</span>
                 </CardTitle>
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={() => void handleRecheck()} disabled={rechecking}>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void handleRecheck()} disabled={rechecking} data-guide="recheck">
                     {rechecking ? <Loader2 className="animate-spin" /> : <RefreshCw />}
                     重检未识别
                   </Button>
@@ -1834,7 +2152,7 @@ export default function ParseAdminPage() {
                 推荐流程：展开样本 → 创建草稿并映射 → 语法版本中保存校验并测试 → 批量回归 → 发布；未发布的草稿可以删除，不影响线上。
               </p>
               <div className="grid gap-2 md:grid-cols-[minmax(14rem,1fr)_10rem_10rem_10rem]">
-                <div className="relative">
+                <div className="relative" data-guide="unknown-search">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={unknownQuery}
@@ -1896,7 +2214,7 @@ export default function ParseAdminPage() {
                   const expanded = expandedUnknown === item.normalized
                   const samplesRes = samplesByUnknown[item.normalized]
                   return (
-                    <div key={item.normalized} className="rounded-lg border border-border/60 bg-card">
+                    <div key={item.normalized} data-unknown-fragment={item.normalized} className="rounded-lg border border-border/60 bg-card">
                       <div className="flex flex-wrap items-start gap-2 p-3">
                         <button
                           type="button"
@@ -1929,6 +2247,7 @@ export default function ParseAdminPage() {
                             type="button"
                             variant="outline"
                             size="xs"
+                            data-guide="unknown-map"
                             onClick={() => {
                               setMapTarget(item)
                               setMapTo("")
@@ -1940,6 +2259,7 @@ export default function ParseAdminPage() {
                             type="button"
                             variant="outline"
                             size="xs"
+                            data-guide="unknown-draft"
                             disabled={creatingDraftFor === item.normalized}
                             onClick={() => void createDraftForUnknown(item)}
                           >
@@ -2002,7 +2322,7 @@ export default function ParseAdminPage() {
 
       {tab === "grammars" ? (
         <div className="grid gap-4 lg:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]">
-          <Card className="h-fit">
+          <Card className="h-fit" data-guide="versions">
             <CardHeader className="gap-2">
               <div className="flex items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2">
@@ -2116,10 +2436,10 @@ export default function ParseAdminPage() {
                           <span className="text-xs text-muted-foreground">{draftDirty ? "有未保存修改" : "已保存"}</span>
                         ) : null}
                       </div>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-2" data-guide="grammar-actions">
                         {canEditDraft ? (
                           <>
-                            <Button type="button" variant="outline" size="sm" onClick={() => void handleValidateDraft()} disabled={savingDraft}>
+                            <Button type="button" variant="outline" size="sm" onClick={() => void handleValidateDraft()} disabled={savingDraft} data-guide="save-validate">
                               {savingDraft ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
                               保存并校验
                             </Button>
@@ -2149,7 +2469,7 @@ export default function ParseAdminPage() {
                             >
                               <ShieldCheck /> 批量回归
                             </Button>
-                            <Button type="button" size="sm" onClick={() => void openPublish(selectedVersion)} disabled={savingDraft}>
+                            <Button type="button" size="sm" onClick={() => void openPublish(selectedVersion)} disabled={savingDraft} data-guide="publish-draft">
                               <CheckCircle2 /> 发布…
                             </Button>
                             <Button
@@ -2227,7 +2547,7 @@ export default function ParseAdminPage() {
                     ) : null}
                   </CardHeader>
                   <CardContent className="space-y-4">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2" data-guide="template-json">
                       <span className="text-xs font-medium">草稿 JSON</span>
                       <Button
                         type="button"
@@ -2341,7 +2661,7 @@ export default function ParseAdminPage() {
                       ))}
                     </div>
 
-                    <div className="space-y-2 rounded-lg border p-3">
+                    <div className="space-y-2 rounded-lg border p-3" data-guide="synonyms">
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <h3 className="text-xs font-medium">同义词（synonyms）</h3>
@@ -2443,12 +2763,12 @@ export default function ParseAdminPage() {
                     </div>
 
                     <div className="space-y-2 rounded-lg border p-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2" data-guide="template-head">
                         <h3 className="text-xs font-medium">句式模板（templates）</h3>
                         <div className="flex items-center gap-2">
                           <span className="text-[11px] text-muted-foreground">{draft?.templates.length ?? 0} 个模板</span>
                           {canEditDraft ? (
-                            <Button type="button" variant="outline" size="xs" onClick={addTemplate}>
+                            <Button type="button" variant="outline" size="xs" onClick={addTemplate} data-guide="add-template">
                               <Plus /> 添加模板
                             </Button>
                           ) : null}
@@ -2492,7 +2812,7 @@ export default function ParseAdminPage() {
                         })}
                       </div>
                       {selectedTemplate ? (
-                        <div className="space-y-2 border-t pt-3">
+                        <div className="space-y-2 border-t pt-3" data-guide="template-editor">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs text-muted-foreground">当前编辑：{selectedTemplate.id}</span>
                             {canEditDraft ? (
@@ -2523,7 +2843,7 @@ export default function ParseAdminPage() {
 
       {tab === "test" ? (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-          <Card>
+          <Card data-guide="test-panel">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">单句 / 样本测试</CardTitle>
             </CardHeader>
@@ -2615,7 +2935,7 @@ export default function ParseAdminPage() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card data-guide="preview-panel">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">命中预览</CardTitle>
             </CardHeader>
@@ -2669,7 +2989,7 @@ export default function ParseAdminPage() {
       ) : null}
 
       {tab === "regression" ? (
-        <Card>
+        <Card data-guide="regression-panel">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">批量回归</CardTitle>
           </CardHeader>
@@ -2811,6 +3131,8 @@ export default function ParseAdminPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ParseGuideTour open={tourOpen} steps={guideSteps} onClose={closeTour} onTabChange={setTab} />
     </div>
   )
 }

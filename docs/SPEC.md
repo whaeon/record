@@ -1,6 +1,6 @@
 # SPEC · 产品规格
 
-> 最后更新：2026-12-15
+> 最后更新：2026-12-16
 > 本文件是技术栈、数据模型、API 契约的唯一来源。变更必须同步本文件并在 CHANGELOG 记录。
 > 字段标注：［已确认］当前生效 ｜［待实现］已定义、尚未落地
 > 接口标注：［已实现］当前生效 ｜［待实现］已定义、尚未落地
@@ -159,7 +159,7 @@ src/pages, src/components, src/api
 
 ### 策略 IR（条件树）［已实现·T-82］
 JSON：`{version, logic, conditions:[{field, op, value}]}`；`version=1`，`logic` 为 `and` / `or`，`conditions` 至少一条。
-- 字段（白名单）：`pct_chg`（当日涨幅%）、`amplitude`（振幅%）、`open_pct`（开盘涨幅%）、`high_ratio`（最高/昨收）、`close`（元）、`free_float_mktcap`（亿元）、`consecutive_count`、`list_days`（上市自然日）、`prev_limit_up`（上一交易日涨停）、`is_st`、`board`（main/gem/star/bse）、`open_limit`（开盘价=涨停价）、`window_range_pct`（近 N 日区间高低差%，条件需带 `window`，1–250 个交易日，计算 `(区间最高-区间最低)/区间最低*100`；对应「最高价超过最低价 X%」的字面口径）、`window_amplitude_pct`（近 N 日区间振幅%，同花顺口径，计算 `(区间最高-区间最低)/区间前收*100`，区间前收 = 窗口前一交易日的收盘价）。两者都要求该股票在窗口内 N 个交易日都有日线；数据不齐时条件标记为缺失，不用不完整的窗口凑数
+- 字段（白名单）：`pct_chg`（当日涨幅%）、`amplitude`（振幅%）、`open_pct`（开盘涨幅%）、`high_ratio`（最高/昨收）、`close`（元）、`free_float_mktcap`（亿元）、`consecutive_count`、`list_days`（上市自然日）、`prev_limit_up`（上一交易日涨停）、`prev_consecutive_count`（上一交易日涨停时的连板数，取自上一交易日 `limit_pool` 的 `limit_up` 行；仅上一交易日涨停股有值，上游为空或昨日未涨停按缺失处理，条件不满足）、`is_st`、`board`（main/gem/star/bse）、`open_limit`（开盘价=涨停价）、`window_range_pct`（近 N 日区间高低差%，条件需带 `window`，1–250 个交易日，计算 `(区间最高-区间最低)/区间最低*100`；对应「最高价超过最低价 X%」的字面口径）、`window_amplitude_pct`（近 N 日区间振幅%，同花顺口径，计算 `(区间最高-区间最低)/区间前收*100`，区间前收 = 窗口前一交易日的收盘价）。两者都要求该股票在窗口内 N 个交易日都有日线；数据不齐时条件标记为缺失，不用不完整的窗口凑数
 - 操作符：数值字段 `gt/gte/lt/lte/eq/neq/between`（between 为 `[min,max]`）；布尔字段 `eq/neq`；`board` 为 `in`（数组）/`eq`/`neq`
 - 校验：未知字段/操作符/类型、非有限数值、`between` 区间倒置一律 400 `invalid_ir`；允许空条件（保存后不命中任何票，用于「全部未识别」的策略，页面会提示）；无法表达的条件不改写、不静默丢弃，由文本解析记录为未识别片段
 - 执行：引擎逐票计算上述字段并求值；需要但缺失的字段（如无自由流通市值）视为该条件不满足
@@ -670,14 +670,14 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up}]`，按日期倒序，最多 200 条；快照包含 `selection_funnels` 中已计算但 0 命中的日期（`total=0`），只有未计算的日子不出现在列表中；策略不存在 404
 
 ### 指标
-- GET  /api/metrics?from=&to=&strategy_id=&source= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate（当日任一条 source=auto 则聚合 source=auto）；省略或数字为单策略/未筛选明细；`source=manual|auto` 只看对应来源（回顾页通过「手动 / 自动」切换传入，默认 `manual`）；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source
+- GET  /api/metrics?from=&to=&strategy_id=&source= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate（当日任一条 source=auto 则聚合 source=auto）；省略或数字为单策略/未筛选明细；`source=manual|auto` 只看对应来源（回顾页通过「手动 / 自动」切换传入，默认 `auto`）；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source
 - POST /api/metrics ［待实现］　date+strategy_id 冲突 409 + 已有记录体（含 id）
 - PUT  /api/metrics/:id ［待实现］
 - GET  /api/metrics/dates ［待实现］　已有指标日期，升序去重
 
 ### 自动选股（selection）［已实现］
 主应用只读 `datasource` schema，按策略 IR（条件树）对指定交易日做全市场筛选，把结果写为 `strategy_metrics` 的 `source='auto'` 行并保存命中票快照。旧策略启动时按 params 编译为等价 IR；引擎不再读取 params。数据源服务不可用时不计算、不写库，返回 503 `datasource_unavailable`。
-- 输入装配：以 `daily_bars(date)` 为主表（缺失或为空返回 422 `no_data`，不写脏数据），按 code 左连 `securities`（name/board/list_date/is_st）、`limit_pool(date)`（status、consecutive_count）、`free_float`（按 `effective_date <= date` 取每 code 最新变更点的 `free_float_shares`，再乘当日 close 得自由流通市值）。
+- 输入装配：以 `daily_bars(date)` 为主表（缺失或为空返回 422 `no_data`，不写脏数据），按 code 左连 `securities`（name/board/list_date/is_st）、`limit_pool(date)`（status、consecutive_count）、`free_float`（按 `effective_date <= date` 取每 code 最新变更点的 `free_float_shares`，再乘当日 close 得自由流通市值）。另读取上一交易日 `limit_pool` 的 `limit_up` 行，装配 `prev_limit_up`（是否在昨日涨停池）与 `prev_consecutive_count`（该行 `consecutive_count`，为空则按缺失处理），供昨日涨停/昨日首板条件在选股与回测中共用。
 - 旧版十项条件（仅作为 params→IR 的编译映射；IR 执行器按「策略 IR」章节的字段与操作符求值）：
   1. 振幅：`(high-low)/pre_close*100`，落入 `[amplitude_min, amplitude_max]`（含端点，边界为 null 不限）
   2. 排除 ST：`exclude_st` 且 securities.is_st 为真则剔除

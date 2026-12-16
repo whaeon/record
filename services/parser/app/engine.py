@@ -572,6 +572,7 @@ _FIELD_LABELS = {
     "consecutive_count": "连板数",
     "list_days": "上市天数",
     "prev_limit_up": "昨日涨停",
+    "prev_consecutive_count": "昨日连板数",
     "is_st": "ST",
     "board": "板块",
     "open_limit": "开盘涨停",

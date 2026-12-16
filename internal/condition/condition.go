@@ -121,6 +121,7 @@ var (
 		{ID: "close", Label: "股价(元)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "收盘价（元）"},
 		{ID: "list_days", Label: "上市天数", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "上市自然日数"},
 		{ID: "prev_limit_up", Label: "昨日涨停", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "上一交易日是否涨停"},
+		{ID: "prev_consecutive_count", Label: "昨日连板数", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "上一交易日涨停时的连板数（仅上一交易日涨停股有值）"},
 		{ID: "window_range_pct", Label: "区间高低差(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 日区间高低差（%）"},
 		{ID: "window_amplitude_pct", Label: "区间振幅(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 日区间振幅（同花顺口径，%）"},
 		// ---- trade-trigger-only fields ----

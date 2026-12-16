@@ -29,6 +29,7 @@ FIELD_CONTRACT = {
         {"id": "consecutive_count", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening", "trade_trigger"], "window": False},
         {"id": "list_days", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening"], "window": False},
         {"id": "prev_limit_up", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": False},
+        {"id": "prev_consecutive_count", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening"], "window": False},
         {"id": "is_st", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": False},
         {"id": "board", "value_type": "board", "ops": ["in", "eq", "neq"], "domains": ["screening", "trade_trigger"], "window": False},
         {"id": "open_limit", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": False},
@@ -145,6 +146,46 @@ class EngineTest(unittest.TestCase):
             self.assertEqual(res["ir"]["conditions"], [
                 {"field": "prev_limit_up", "op": "eq", "value": want}
             ], text)
+
+    def test_first_board_and_prev_first_board_templates(self) -> None:
+        definition = json.loads(json.dumps(GRAMMAR_V1))
+        definition["templates"].append({
+            "id": "shouban_first_board",
+            "category": "连板与振幅",
+            "priority": 100,
+            "enabled": True,
+            "pattern": [{"kind": "literal", "text": "首板"}],
+            "emit": [{"field": "consecutive_count", "op": "eq", "value": 1}],
+            "examples": ["首板"],
+        })
+        definition["templates"].append({
+            "id": "zuori_shouban",
+            "category": "连板与振幅",
+            "priority": 110,
+            "enabled": True,
+            "pattern": [{"kind": "literal", "text": "昨日首板"}],
+            "emit": [{"field": "prev_consecutive_count", "op": "eq", "value": 1}],
+            "examples": ["昨日首板"],
+        })
+        report = validate_definition(definition, FIELD_CONTRACT)
+        self.assertTrue(report["valid"], report)
+
+        g = Grammar(definition)
+        today = g.parse("首板，非ST，股价低于25")
+        self.assertEqual(today["warnings"], [])
+        self.assertEqual(cond_set(today["ir"]["conditions"]), cond_set([
+            {"field": "consecutive_count", "op": "eq", "value": 1},
+            {"field": "is_st", "op": "eq", "value": False},
+            {"field": "close", "op": "lte", "value": 25},
+        ]))
+        yesterday = g.parse("昨日首板，非ST")
+        self.assertEqual(yesterday["warnings"], [])
+        # Higher-priority literal "昨日首板" must win over substring "首板".
+        self.assertEqual(cond_set(yesterday["ir"]["conditions"]), cond_set([
+            {"field": "prev_consecutive_count", "op": "eq", "value": 1},
+            {"field": "is_st", "op": "eq", "value": False},
+        ]))
+        self.assertIn("昨日连板数 = 1", explain_conditions(yesterday["ir"]["conditions"]))
 
     def test_unknown_is_not_fatal(self) -> None:
         res = self.g.parse("非ST,近期有资金流入")

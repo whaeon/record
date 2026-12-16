@@ -257,11 +257,12 @@ type SelectionBar struct {
 	IsLimitUp        bool
 	IsFailedLimit    bool
 	// IR-derived fields (T-82).
-	OpenPct     float64
-	HighRatio   float64
-	ListDays    int
-	PrevLimitUp bool
-	OpenLimit   bool
+	OpenPct              float64
+	HighRatio            float64
+	ListDays             int
+	PrevLimitUp          bool
+	PrevConsecutiveCount *int
+	OpenLimit            bool
 	// WindowRange maps lookback (trading days) -> (max high - min low)/min low *100.
 	WindowRange map[int]float64
 	// WindowAmplitude maps lookback -> (max high - min low)/pre-window close *100.

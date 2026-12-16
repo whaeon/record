@@ -14,18 +14,19 @@ const IRVersion = 1
 
 // Field names accepted in StrategyCondition.Field.
 const (
-	FieldPctChg       = "pct_chg"           // 当日涨跌幅（%）
-	FieldAmplitude    = "amplitude"         // 当日振幅（%）
-	FieldOpenPct      = "open_pct"          // 开盘涨幅（%）
-	FieldHighRatio    = "high_ratio"        // 最高价 / 昨收
-	FieldClose        = "close"             // 收盘价（元）
-	FieldFreeFloatCap = "free_float_mktcap" // 自由流通市值（亿元）
-	FieldConsecutive  = "consecutive_count" // 连板数（当日涨停/跌停时）
-	FieldListDays     = "list_days"         // 上市天数（自然日）
-	FieldPrevLimitUp  = "prev_limit_up"     // 上一交易日是否涨停
-	FieldIsST         = "is_st"             // 是否 ST
-	FieldBoard        = "board"             // 板块 main/gem/star/bse
-	FieldOpenLimit    = "open_limit"        // 开盘价是否等于涨停价
+	FieldPctChg          = "pct_chg"                // 当日涨跌幅（%）
+	FieldAmplitude       = "amplitude"              // 当日振幅（%）
+	FieldOpenPct         = "open_pct"               // 开盘涨幅（%）
+	FieldHighRatio       = "high_ratio"             // 最高价 / 昨收
+	FieldClose           = "close"                  // 收盘价（元）
+	FieldFreeFloatCap    = "free_float_mktcap"      // 自由流通市值（亿元）
+	FieldConsecutive     = "consecutive_count"      // 连板数（当日涨停/跌停时）
+	FieldListDays        = "list_days"              // 上市天数（自然日）
+	FieldPrevLimitUp     = "prev_limit_up"          // 上一交易日是否涨停
+	FieldPrevConsecutive = "prev_consecutive_count" // 上一交易日涨停时的连板数
+	FieldIsST            = "is_st"                  // 是否 ST
+	FieldBoard           = "board"                  // 板块 main/gem/star/bse
+	FieldOpenLimit       = "open_limit"             // 开盘价是否等于涨停价
 	// Windowed: (max high - min low)/min low *100 over `window` trading days.
 	FieldWindowRangePct = "window_range_pct"
 	// Windowed: (max high - min low)/close before the window *100 (同花顺 区间振幅).
