@@ -86,6 +86,7 @@ type tradeContext struct {
 	PrevClose        float64
 	PctChg           float64
 	OpenPct          float64
+	FromOpenPct      float64
 	HighPct          float64
 	LowPct           float64
 	Amplitude        float64
@@ -314,6 +315,10 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 	}
 	pct := 0.0
 	openPct, highPct, lowPct, amplitude, highRatio := 0.0, 0.0, 0.0, 0.0, 0.0
+	fromOpenPct := 0.0
+	if bar.Open > 0 {
+		fromOpenPct = (price - bar.Open) / bar.Open * 100
+	}
 	if bar.PreClose > 0 {
 		pct = (price - bar.PreClose) / bar.PreClose * 100
 		openPct = (bar.Open - bar.PreClose) / bar.PreClose * 100
@@ -342,7 +347,7 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 		AtLimitUp:   ok && price >= up-amountEpsilon,
 		AtLimitDown: ok && price <= down+amountEpsilon,
 		Open:        bar.Open, PrevClose: bar.PreClose,
-		PctChg: pct, OpenPct: openPct, HighPct: highPct, LowPct: lowPct,
+		PctChg: pct, OpenPct: openPct, FromOpenPct: fromOpenPct, HighPct: highPct, LowPct: lowPct,
 		Amplitude: amplitude, HighRatio: highRatio,
 		Turnover: turnover, HasTurnover: hasTurnover, Amount: bar.Amount / yi,
 		FreeFloatMktcap: capYi,
@@ -685,6 +690,8 @@ func (t tradeConditionContext) Number(field string, _ int) (float64, bool) {
 		return c.PctChg, true
 	case "open_pct":
 		return c.OpenPct, c.PrevClose > 0
+	case "from_open_pct":
+		return c.FromOpenPct, c.Open > 0
 	case "high_pct":
 		return c.HighPct, c.PrevClose > 0
 	case "low_pct":

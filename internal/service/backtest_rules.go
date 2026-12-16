@@ -387,6 +387,10 @@ func priceCandidates(
 				if pre > 0 {
 					out = append(out, down+v/100*pre)
 				}
+			case "from_open_pct":
+				if bar.Open > 0 {
+					out = append(out, bar.Open*(1+v/100))
+				}
 			case "limit_up", "limit_price":
 				out = append(out, up)
 			case "limit_down":
@@ -472,6 +476,10 @@ func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext 
 	pct := 0.0
 	distUp, distDown := 0.0, 0.0
 	openPct, highPct, lowPct, amplitude, highRatio := 0.0, 0.0, 0.0, 0.0, 0.0
+	fromOpenPct := 0.0
+	if bar.Open > 0 {
+		fromOpenPct = (price - bar.Open) / bar.Open * 100
+	}
 	if bar.PreClose > 0 {
 		pct = (price - bar.PreClose) / bar.PreClose * 100
 		distUp = (up - price) / bar.PreClose * 100
@@ -495,7 +503,7 @@ func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext 
 		DistToUpPct: distUp, DistToDownPct: distDown,
 		AtLimitUp: price >= up-amountEpsilon, AtLimitDown: price <= down+amountEpsilon,
 		Open: bar.Open, PrevClose: bar.PreClose, PctChg: pct,
-		OpenPct: openPct, HighPct: highPct, LowPct: lowPct,
+		OpenPct: openPct, FromOpenPct: fromOpenPct, HighPct: highPct, LowPct: lowPct,
 		Amplitude: amplitude, HighRatio: highRatio,
 		Turnover: turnover, HasTurnover: hasTurnover, Amount: bar.Amount / yi,
 		FreeFloatMktcap: capYi,

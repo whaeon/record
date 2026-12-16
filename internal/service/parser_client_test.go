@@ -220,3 +220,14 @@ func TestParserClientAdminForwardsStatusQueryAndBody(t *testing.T) {
 		t.Fatalf("err = %v, want ErrParserUnavailable", err)
 	}
 }
+
+func TestPreviewErrorResult(t *testing.T) {
+	got := previewErrorResult("2026-12-16", ErrNoSelectionData)
+	if got.Status != "no_data" || got.Message == "" || len(got.Picks) != 0 {
+		t.Fatalf("no_data preview = %+v", got)
+	}
+	got = previewErrorResult("2026-12-16", ErrDatasourceUnavailable)
+	if got.Status != "unavailable" || got.Message == "" {
+		t.Fatalf("unavailable preview = %+v", got)
+	}
+}

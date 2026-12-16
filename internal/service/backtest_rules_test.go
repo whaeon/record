@@ -61,9 +61,10 @@ func TestPriceCandidatesFromConditions(t *testing.T) {
 	rule := model.TradeRule{Conditions: []model.TradeCondition{
 		{Field: "pct_chg", Op: "gte", Value: 5.0},
 		{Field: "dist_to_down_pct", Op: "lte", Value: 3.0},
+		{Field: "from_open_pct", Op: "gte", Value: 4.0},
 	}}
 	got := priceCandidates(rule, model.StrategyIR{}, bar, 11, 9)
-	foundPct, foundDist := false, false
+	foundPct, foundDist, foundFromOpen := false, false, false
 	for _, p := range got {
 		if p == 10.5 {
 			foundPct = true
@@ -72,8 +73,12 @@ func TestPriceCandidatesFromConditions(t *testing.T) {
 		if p == 9.3 {
 			foundDist = true
 		}
+		// from_open_pct >= 4 → open 10.5 × 1.04 = 10.92
+		if p == 10.92 {
+			foundFromOpen = true
+		}
 	}
-	if !foundPct || !foundDist {
+	if !foundPct || !foundDist || !foundFromOpen {
 		t.Fatalf("candidates missing thresholds: %v", got)
 	}
 }
@@ -372,7 +377,10 @@ func TestMinuteLockedLimitDown(t *testing.T) {
 func TestMinuteDegraded(t *testing.T) {
 	cfg := defaultBacktestConfig()
 	cfg.Execution.Level = "auto"
-	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldPctChg, Op: "gte", Value: -100.0},
+	}}
+	e := newBacktestEngine(1, ir, cfg, &backtestPlan{})
 	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return nil, false }
 	bar := model.SelectionBar{Code: "000001", Board: "main", PreClose: 10, Open: 10.2, High: 10.5, Low: 10, Close: 10.4}
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
@@ -383,5 +391,41 @@ func TestMinuteDegraded(t *testing.T) {
 	}
 	if !e.degradedCodes["000001"] {
 		t.Fatal("degraded code not recorded")
+	}
+}
+
+func TestFromOpenPctDailyFallbackForReduceAndClear(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "auto"
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldPctChg, Op: "gte", Value: -100.0},
+	}}
+	e := newBacktestEngine(1, ir, cfg, &backtestPlan{})
+	pos := &btPosition{Code: "000001", Shares: 100, Cost: 1000, EntryCost: 1000, Tranches: 1, EntryIndex: 0}
+	bar := model.SelectionBar{
+		Code: "000001", Board: "main", PreClose: 9.8,
+		Open: 10, High: 10.6, Low: 9.9, Close: 10.4,
+	}
+	for _, action := range []string{"reduce", "clear"} {
+		rule := model.TradeActionRule{
+			ID: "tp-" + action, Action: action, Fraction: 0.5,
+			Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+				{Field: "from_open_pct", Op: "gte", Value: 5.0},
+			}},
+		}
+		price, ok := e.matchRule(pos, bar, 1, rule, 10.78, 8.82)
+		if !ok || price < 10.49 || price > 10.51 {
+			t.Fatalf("%s fallback fill = %v/%v, want 10.5", action, price, ok)
+		}
+	}
+	entryRule := model.TradeActionRule{
+		ID: "entry", Action: "open",
+		Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "from_open_pct", Op: "gte", Value: 5.0},
+		}},
+	}
+	price, ok, skip := e.solveEntry(bar, entryRule, 10.78, 8.82)
+	if !ok || skip != "" || price < 10.49 || price > 10.51 {
+		t.Fatalf("entry fallback fill = %v/%v/%q, want 10.5", price, ok, skip)
 	}
 }

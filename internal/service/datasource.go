@@ -120,6 +120,10 @@ type DatasourceService struct {
 	// may still be finishing the orphaned request. Batches are sized so a normal
 	// run stays well under two minutes; this is only headroom.
 	backfillClient *http.Client
+	// uploadClient intentionally has no overall timeout: uploads can be large
+	// and run over slow links for a long time. The request context still cancels
+	// the upstream request when the browser disconnects.
+	uploadClient   *http.Client
 	runs           *repository.DatasourceRepository
 	healMu         sync.Mutex
 	lastHeal       time.Time
@@ -138,6 +142,7 @@ func NewDatasourceService(baseURL string, runs *repository.DatasourceRepository)
 		// slow-but-healthy upstream is not misreported as "service unavailable".
 		client:         &http.Client{Timeout: 600 * time.Second},
 		backfillClient: &http.Client{Timeout: 600 * time.Second},
+		uploadClient:   &http.Client{},
 		runs:           runs,
 	}
 }
@@ -154,7 +159,7 @@ func (s *DatasourceService) Upload(ctx context.Context, contentType string, body
 		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", contentType)
-	resp, err := s.client.Do(req)
+	resp, err := s.uploadClient.Do(req)
 	if err != nil {
 		// Keep the wrapped error so the handler can still spot a MaxBytesError
 		// raised while streaming the request body.

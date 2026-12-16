@@ -135,6 +135,7 @@ var (
 		{ID: "limit_down", Label: "跌停价", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "跌停价"},
 		{ID: "dist_to_up_pct", Label: "距涨停（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "当前价距涨停价（%）"},
 		{ID: "dist_to_down_pct", Label: "距跌停（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "当前价距跌停价（%）"},
+		{ID: "from_open_pct", Label: "距开盘涨幅(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "触发价距开盘价涨幅（%），(价格-开盘价)/开盘价×100"},
 		{ID: "high_pct", Label: "最高涨幅（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "最高涨幅（%）"},
 		{ID: "low_pct", Label: "最低涨幅（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "最低涨幅（%）"},
 		{ID: "turnover", Label: "换手率（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "换手率（%）"},

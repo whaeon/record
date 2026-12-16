@@ -150,3 +150,20 @@ func TestLimitPriceAndFill(t *testing.T) {
 		t.Fatalf("ST limit after cutover=%v, want 11", stAfter)
 	}
 }
+
+func TestFromOpenPctEvaluation(t *testing.T) {
+	bar := model.SelectionBar{Open: 10, PreClose: 9.5, High: 11, Low: 9.8, Close: 10.5}
+	rule := model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "from_open_pct", Op: "gte", Value: 5.0},
+	}}
+	if !evalTradeRule(rule, entryContext(bar, 10.5, 11, 9)) {
+		t.Fatal("entry context should match 5% above open")
+	}
+	if evalTradeRule(rule, entryContext(bar, 10.4, 11, 9)) {
+		t.Fatal("entry context should not match below 5% above open")
+	}
+	pos := &btPosition{Code: "000001", Shares: 100, Cost: 1000, Tranches: 1}
+	if !evalTradeRule(rule, (&backtestEngine{}).contextFor(pos, bar, 10.5, 1)) {
+		t.Fatal("position context should match 5% above open")
+	}
+}

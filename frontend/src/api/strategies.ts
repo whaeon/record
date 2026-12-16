@@ -297,6 +297,7 @@ export type ParsedStrategy = {
   preview: {
     date: string
     status: string
+    message?: string
     total_picks: number
     limit_up_count: number
     failed_limit_count: number

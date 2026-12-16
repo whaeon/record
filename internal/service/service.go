@@ -171,12 +171,15 @@ func (s *Service) ParseStrategy(ctx context.Context, detail, date string) (Parse
 		return ParsedStrategy{}, err
 	}
 	preview := model.SelectionResult{Date: date, Status: "computed", Picks: []model.Pick{}}
-	if len(parsed.IR.Conditions) > 0 {
+	if len(parsed.IR.Conditions) > 0 && s.selection != nil {
 		res, err := s.selection.Preview(ctx, date, parsed.IR)
 		if err != nil {
-			return ParsedStrategy{}, err
+			// Parsing prose is independent of market data: always return the
+			// parsed conditions even when the preview date has no data.
+			preview = previewErrorResult(date, err)
+		} else {
+			preview = res
 		}
-		preview = res
 	}
 	return ParsedStrategy{
 		Detail:         detail,
@@ -188,6 +191,24 @@ func (s *Service) ParseStrategy(ctx context.Context, detail, date string) (Parse
 		Warnings:       parsed.Warnings,
 		Preview:        preview,
 	}, nil
+}
+
+func previewErrorResult(date string, err error) model.SelectionResult {
+	status, message := "failed", err.Error()
+	switch {
+	case errors.Is(err, ErrNoSelectionData):
+		status = "no_data"
+		message = "该日期暂无行情数据，未试算"
+	case errors.Is(err, ErrDatasourceUnavailable):
+		status = "unavailable"
+		message = "数据源服务不可用，未试算"
+	}
+	return model.SelectionResult{
+		Date:    date,
+		Status:  status,
+		Message: message,
+		Picks:   []model.Pick{},
+	}
 }
 
 // PreviewSelection screens a date against an IR without persisting anything.

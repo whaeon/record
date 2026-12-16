@@ -47,7 +47,8 @@ func TestRegistryCoversSelectionAndTradeFields(t *testing.T) {
 		"window_range_pct", "window_amplitude_pct",
 		"holding_days", "prev_sealed", "one_word", "touched_limit", "sealed",
 		"price", "limit_price", "limit_up", "limit_down", "at_limit_up",
-		"at_limit_down", "one_word_up", "one_word_down", "opened_after_seal",
+		"at_limit_down", "one_word", "one_word_up", "one_word_down", "opened_after_seal",
+		"from_open_pct",
 	} {
 		meta, ok := Lookup(id)
 		if !ok {
@@ -80,6 +81,12 @@ func TestValidationDomainsAndTiming(t *testing.T) {
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "holding_days", Op: "gte", Value: 1.0}}, screen); err == nil {
 		t.Fatal("trade-only field accepted in screening")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "from_open_pct", Op: "gte", Value: 3.0}}, trade); err != nil {
+		t.Fatalf("from_open_pct rejected in trade rules: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "from_open_pct", Op: "gte", Value: 3.0}}, screen); err == nil {
+		t.Fatal("from_open_pct accepted in screening")
 	}
 	// Close-only facts are exit-side only in trade rules.
 	if err := ValidateGroup("and", []Condition{{Field: "sealed", Op: "eq", Value: true}}, trade); err == nil {

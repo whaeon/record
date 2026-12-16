@@ -592,7 +592,7 @@ export function StrategyManageDialog({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-medium">解析与试算</span>
                         <span className="text-[11px] text-muted-foreground">
-                          按策略内容解析成执行条件，并直接显示能筛出多少票
+                          按策略内容解析成系统条件；当日有数据时同时试算命中
                         </span>
                         <div className="flex-1" />
                         <Button
@@ -603,14 +603,14 @@ export function StrategyManageDialog({
                           disabled={parsing}
                         >
                           {parsing ? <Loader2 className="animate-spin" /> : null}
-                          解析并试算（{previewDate}）
+                          解析内容
                         </Button>
                       </div>
 
                       {parsed ? (
                         <div className="space-y-2">
                           <div className="flex flex-wrap gap-1.5">
-                            {parsed.preview.funnel && parsed.preview.funnel.length > 0
+                            {parsed.preview.status === "computed" && parsed.preview.funnel && parsed.preview.funnel.length > 0
                               ? parsed.preview.funnel.map((step, i) => (
                                   <span
                                     key={`${step.field}-${i}`}
@@ -638,26 +638,34 @@ export function StrategyManageDialog({
                               未识别出任何条件，保存后该策略不会选出股票；可改写内容或展开高级条件编辑。
                             </p>
                           ) : null}
-                          <div className="flex flex-wrap items-center gap-3 text-xs">
-                            <span>
-                              命中 <span className="font-semibold tabular-nums">{parsed.preview.total_picks}</span> 只
-                            </span>
-                            <span className="text-red-600 dark:text-red-400">
-                              涨停 {parsed.preview.limit_up_count}
-                            </span>
-                            <span className="text-amber-600 dark:text-amber-400">
-                              炸板 {parsed.preview.failed_limit_count}
-                            </span>
-                          </div>
-                          {parsed.preview.picks.length > 0 ? (
+                          {parsed.preview.status === "computed" ? (
+                            <>
+                              <div className="flex flex-wrap items-center gap-3 text-xs">
+                                <span>
+                                  命中 <span className="font-semibold tabular-nums">{parsed.preview.total_picks}</span> 只
+                                </span>
+                                <span className="text-red-600 dark:text-red-400">
+                                  涨停 {parsed.preview.limit_up_count}
+                                </span>
+                                <span className="text-amber-600 dark:text-amber-400">
+                                  炸板 {parsed.preview.failed_limit_count}
+                                </span>
+                              </div>
+                              {parsed.preview.picks.length > 0 ? (
+                                <p className="text-[11px] text-muted-foreground">
+                                  {parsed.preview.picks
+                                    .slice(0, 10)
+                                    .map((p) => `${p.name}(${p.code})`)
+                                    .join("、")}
+                                  {parsed.preview.picks.length > 10 ? "…" : ""}
+                                </p>
+                              ) : null}
+                            </>
+                          ) : (
                             <p className="text-[11px] text-muted-foreground">
-                              {parsed.preview.picks
-                                .slice(0, 10)
-                                .map((p) => `${p.name}(${p.code})`)
-                                .join("、")}
-                              {parsed.preview.picks.length > 10 ? "…" : ""}
+                              {parsed.preview.message || "暂未试算，仅展示解析出的条件。"}
                             </p>
-                          ) : null}
+                          )}
                         </div>
                       ) : ir.conditions.length > 0 ? (
                         <div className="space-y-2">
