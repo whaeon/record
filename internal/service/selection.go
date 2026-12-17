@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -161,12 +162,12 @@ type SelectionInput struct {
 // to be present (the primary dataset); missing optional datasets yield absent
 // fields so corresponding conditions simply exclude those codes.
 func (s *SelectionService) LoadInput(ctx context.Context, date string) (*SelectionInput, error) {
-	return s.loadInput(ctx, date, []int{10})
+	return s.loadInput(ctx, date, []int{10}, nil)
 }
 
-// loadInput assembles one date's screening input, precomputing windowed ranges
-// for the requested lookbacks.
-func (s *SelectionService) loadInput(ctx context.Context, date string, windows []int) (*SelectionInput, error) {
+// loadInput assembles one date's screening input, precomputing range/amplitude
+// windows and moving-average prior-close snapshots for the requested lookbacks.
+func (s *SelectionService) loadInput(ctx context.Context, date string, windows, maWindows []int) (*SelectionInput, error) {
 	bars, err := s.repo.DailyBars(ctx, date)
 	if err != nil {
 		return nil, err
@@ -308,6 +309,43 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 		}
 	}
 
+	if len(maWindows) > 0 {
+		prevDate := nthTradingDayBack(date, 1)
+		ranges := make([]repository.MAWindowRange, 0, len(maWindows))
+		for _, w := range maWindows {
+			if w < 1 {
+				continue
+			}
+			baseStart := nthTradingDayBack(date, w-1)
+			prevStart := nthTradingDayBack(date, w)
+			if prevDate == "" || baseStart == "" || prevStart == "" {
+				continue
+			}
+			ranges = append(ranges, repository.MAWindowRange{
+				Window: w, BaseStart: baseStart, PrevStart: prevStart, PrevDate: prevDate,
+			})
+		}
+		if len(ranges) > 0 {
+			snaps, merr := s.repo.MASnapshots(ctx, ranges)
+			if merr != nil {
+				return nil, merr
+			}
+			for w, byCode := range snaps {
+				for code, snap := range byCode {
+					bar, ok := input.Bars[code]
+					if !ok {
+						continue
+					}
+					if bar.MAWindows == nil {
+						bar.MAWindows = map[int]model.MASnapshot{}
+					}
+					bar.MAWindows[w] = snap
+					input.Bars[code] = bar
+				}
+			}
+		}
+	}
+
 	floats, err := s.repo.FreeFloats(ctx, date)
 	if err != nil {
 		return nil, err
@@ -438,7 +476,7 @@ func evaluateFunnel(ir model.StrategyIR, bars map[string]model.SelectionBar) []m
 	}
 	steps := make([]model.FunnelStep, len(ir.Conditions))
 	for i, c := range ir.Conditions {
-		steps[i] = model.FunnelStep{Field: c.Field, Op: c.Op, Window: c.Window, Value: c.Value}
+		steps[i] = model.FunnelStep{Field: c.Field, Op: c.Op, Window: c.Window, Window2: c.Window2, Value: c.Value}
 	}
 	for _, bar := range bars {
 		pass := true
@@ -466,7 +504,7 @@ func EvaluateIR(ir model.StrategyIR, b model.SelectionBar) (bool, []model.Condit
 	ok, raw := condition.EvaluateGroup(ir.Logic, ir.Conditions, selectionConditionContext{bar: b})
 	for _, r := range raw {
 		results = append(results, model.ConditionResult{
-			Field: r.Field, Op: r.Op, Window: r.Window, Value: r.Value,
+			Field: r.Field, Op: r.Op, Window: r.Window, Window2: r.Window2, Value: r.Value,
 			Actual: r.Actual, Pass: r.Pass, Missing: r.Missing,
 		})
 	}
@@ -479,13 +517,17 @@ type selectionConditionContext struct {
 	bar model.SelectionBar
 }
 
-func (c selectionConditionContext) Number(field string, window int) (float64, bool) {
+func (c selectionConditionContext) Number(field string, window, window2 int) (float64, bool) {
 	b := c.bar
 	switch field {
 	case model.FieldWindowRangePct:
 		return windowRange(b, window)
 	case model.FieldWindowAmplitudePct:
 		return windowAmplitude(b, window)
+	case model.FieldCloseVsMA:
+		return closeVsMAPctFrom(b.MAWindows, window, b.Close)
+	case model.FieldMACompare:
+		return maComparePctFrom(b.MAWindows, window, window2, b.Close)
 	case model.FieldPctChg:
 		return b.PctChg, true
 	case model.FieldAmplitude:
@@ -517,7 +559,7 @@ func (c selectionConditionContext) Number(field string, window int) (float64, bo
 	return 0, false
 }
 
-func (c selectionConditionContext) Bool(field string) (bool, bool) {
+func (c selectionConditionContext) Bool(field string, window, window2 int) (bool, bool) {
 	switch field {
 	case model.FieldPrevLimitUp:
 		return c.bar.PrevLimitUp, true
@@ -525,12 +567,109 @@ func (c selectionConditionContext) Bool(field string) (bool, bool) {
 		return c.bar.IsST, true
 	case model.FieldOpenLimit:
 		return c.bar.OpenLimit, true
+	case model.FieldPriceCrossUpMA:
+		return priceCrossMAFrom(c.bar.MAWindows, window, c.bar.Close, c.bar.PreClose, true)
+	case model.FieldPriceCrossDnMA:
+		return priceCrossMAFrom(c.bar.MAWindows, window, c.bar.Close, c.bar.PreClose, false)
+	case model.FieldMACrossUp:
+		return maCrossFrom(c.bar.MAWindows, window, window2, c.bar.Close, true)
+	case model.FieldMACrossDown:
+		return maCrossFrom(c.bar.MAWindows, window, window2, c.bar.Close, false)
 	}
 	return false, false
 }
 
 func (c selectionConditionContext) Board() string {
 	return c.bar.Board
+}
+
+const maEpsilon = 1e-9
+
+func maValueFrom(windows map[int]model.MASnapshot, window int, price float64) (float64, bool) {
+	if window < 1 || price <= 0 {
+		return 0, false
+	}
+	snap, ok := windows[window]
+	if !ok || snap.BaseSum < 0 {
+		return 0, false
+	}
+	return (snap.BaseSum + price) / float64(window), true
+}
+
+func closeVsMAPctFrom(windows map[int]model.MASnapshot, window int, price float64) (float64, bool) {
+	ma, ok := maValueFrom(windows, window, price)
+	if !ok || ma == 0 {
+		return 0, false
+	}
+	return (price - ma) / ma * 100, true
+}
+
+func maComparePctFrom(windows map[int]model.MASnapshot, short, long int, price float64) (float64, bool) {
+	mShort, ok1 := maValueFrom(windows, short, price)
+	mLong, ok2 := maValueFrom(windows, long, price)
+	if !ok1 || !ok2 || mLong == 0 {
+		return 0, false
+	}
+	return (mShort - mLong) / mLong * 100, true
+}
+
+func priceCrossMAFrom(windows map[int]model.MASnapshot, window int, price, prevClose float64, up bool) (bool, bool) {
+	ma, ok := maValueFrom(windows, window, price)
+	snap, snapOK := windows[window]
+	if !ok || !snapOK || !snap.HasPrev || prevClose <= 0 {
+		return false, false
+	}
+	if up {
+		return price > ma+maEpsilon && prevClose <= snap.PrevMA+maEpsilon, true
+	}
+	return price < ma-maEpsilon && prevClose >= snap.PrevMA-maEpsilon, true
+}
+
+func maCrossFrom(windows map[int]model.MASnapshot, short, long int, price float64, up bool) (bool, bool) {
+	mShort, ok1 := maValueFrom(windows, short, price)
+	mLong, ok2 := maValueFrom(windows, long, price)
+	sShort, ok3 := windows[short]
+	sLong, ok4 := windows[long]
+	if !ok1 || !ok2 || !ok3 || !ok4 || !sShort.HasPrev || !sLong.HasPrev {
+		return false, false
+	}
+	if up {
+		return mShort > mLong+maEpsilon && sShort.PrevMA <= sLong.PrevMA+maEpsilon, true
+	}
+	return mShort < mLong-maEpsilon && sShort.PrevMA >= sLong.PrevMA-maEpsilon, true
+}
+
+// addWindowSets splits requested lookbacks into legacy range/amplitude windows
+// and moving-average windows.
+func addWindowSets(legacy, ma map[int]bool, conds []condition.Condition) {
+	for _, c := range conds {
+		switch c.Field {
+		case model.FieldCloseVsMA, model.FieldMACompare, model.FieldPriceCrossUpMA,
+			model.FieldPriceCrossDnMA, model.FieldMACrossUp, model.FieldMACrossDown:
+			if c.Window > 0 {
+				ma[c.Window] = true
+			}
+			if c.Window2 > 0 {
+				ma[c.Window2] = true
+			}
+		default:
+			if c.Window > 0 {
+				legacy[c.Window] = true
+			}
+			if c.Window2 > 0 {
+				legacy[c.Window2] = true
+			}
+		}
+	}
+}
+
+func windowListFrom(set map[int]bool) []int {
+	out := make([]int, 0, len(set))
+	for w := range set {
+		out = append(out, w)
+	}
+	sort.Ints(out)
+	return out
 }
 
 // windowRange returns the precomputed amplitude for a lookback.
@@ -652,18 +791,11 @@ func (s *SelectionService) RunAutoMetrics(ctx context.Context, req AutoMetricsRe
 	}
 
 	windows := map[int]bool{}
+	maWindows := map[int]bool{}
 	for _, st := range targets {
-		for _, c := range irOf(st).Conditions {
-			if c.Window > 0 {
-				windows[c.Window] = true
-			}
-		}
+		addWindowSets(windows, maWindows, irOf(st).Conditions)
 	}
-	windowList := make([]int, 0, len(windows))
-	for w := range windows {
-		windowList = append(windowList, w)
-	}
-	input, err := s.loadInput(ctx, req.Date, windowList)
+	input, err := s.loadInput(ctx, req.Date, windowListFrom(windows), windowListFrom(maWindows))
 	if err != nil {
 		return nil, err
 	}
@@ -831,16 +963,9 @@ func (s *SelectionService) Preview(ctx context.Context, date string, ir model.St
 		return model.SelectionResult{}, fmt.Errorf("%w: %v", ErrInvalidIR, err)
 	}
 	windows := map[int]bool{}
-	for _, c := range ir.Conditions {
-		if c.Window > 0 {
-			windows[c.Window] = true
-		}
-	}
-	windowList := make([]int, 0, len(windows))
-	for w := range windows {
-		windowList = append(windowList, w)
-	}
-	input, err := s.loadInput(ctx, d, windowList)
+	maWindows := map[int]bool{}
+	addWindowSets(windows, maWindows, ir.Conditions)
+	input, err := s.loadInput(ctx, d, windowListFrom(windows), windowListFrom(maWindows))
 	if err != nil {
 		return model.SelectionResult{}, err
 	}

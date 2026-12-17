@@ -713,6 +713,7 @@ function TemplateEditor({
                       options={[
                         { value: "number", label: "数值 number" },
                         { value: "int", label: "整数 int" },
+                        { value: "period", label: "均线周期 period" },
                         { value: "text", label: "文本 text" },
                       ]}
                       onChange={(v) => patchToken(index, { ...token, type: v })}
@@ -947,7 +948,7 @@ function TemplateEditor({
                     ))}
                   </div>
                 ) : null}
-                <div className="mt-2 grid gap-2 md:grid-cols-3">
+                <div className="mt-2 grid gap-2 md:grid-cols-2 xl:grid-cols-4">
                   <div className="grid gap-1">
                     <label className="text-[11px] text-muted-foreground">值（捕获名/固定值；数组与布尔用 JSON）</label>
                     <Input
@@ -971,13 +972,29 @@ function TemplateEditor({
                     <Input
                       disabled={readOnly}
                       value={emit.window === undefined ? "" : String(emit.window)}
-                      placeholder="例如 n 或 10"
+                      placeholder="例如 n、p 或 10"
                       onChange={(e) => {
                         const next = { ...emit }
                         const raw = e.target.value.trim()
                         if (raw === "") delete next.window
                         else if (/^\d+$/.test(raw)) next.window = Number(raw)
                         else next.window = raw
+                        patchEmit(index, next)
+                      }}
+                    />
+                  </div>
+                  <div className="grid gap-1">
+                    <label className="text-[11px] text-muted-foreground">第二窗口（捕获名或固定天数）</label>
+                    <Input
+                      disabled={readOnly}
+                      value={emit.window2 === undefined ? "" : String(emit.window2)}
+                      placeholder="均线对比/金叉用，例如 p2"
+                      onChange={(e) => {
+                        const next = { ...emit }
+                        const raw = e.target.value.trim()
+                        if (raw === "") delete next.window2
+                        else if (/^\d+$/.test(raw)) next.window2 = Number(raw)
+                        else next.window2 = raw
                         patchEmit(index, next)
                       }}
                     />

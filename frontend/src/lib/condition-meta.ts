@@ -68,6 +68,30 @@ export function defaultValueFor(meta: IRFieldMeta | undefined, op: string, mode:
   return 0
 }
 
+export function defaultWindowFor(meta: IRFieldMeta | undefined, second = false): number {
+  const presets = meta?.windows ?? []
+  if (presets.length > 0) {
+    if (second) {
+      const preferred = presets.find((v) => v > (presets[0] ?? 0))
+      return preferred ?? presets[0]
+    }
+    return presets[0]
+  }
+  return second ? 20 : 10
+}
+
+export function windowOptionLabel(v: number): string {
+  switch (v) {
+    case 5: return "5日（周线）"
+    case 10: return "10日"
+    case 20: return "20日（月线）"
+    case 60: return "60日（季线）"
+    case 120: return "120日（半年线）"
+    case 250: return "250日（年线）"
+    default: return `${v}日`
+  }
+}
+
 export function defaultOpFor(meta: IRFieldMeta | undefined, mode: "selection" | "trade"): string {
   if (!meta || meta.ops.length === 0) return "eq"
   if (mode === "trade") {

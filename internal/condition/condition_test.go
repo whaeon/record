@@ -11,7 +11,7 @@ type testContext struct {
 	board   string
 }
 
-func (c testContext) Number(field string, window int) (float64, bool) {
+func (c testContext) Number(field string, window, window2 int) (float64, bool) {
 	if field == "window_amplitude_pct" {
 		v, ok := c.numbers["window_amplitude_pct_"+itoa(window)]
 		return v, ok
@@ -20,7 +20,7 @@ func (c testContext) Number(field string, window int) (float64, bool) {
 	return v, ok
 }
 
-func (c testContext) Bool(field string) (bool, bool) {
+func (c testContext) Bool(field string, window, window2 int) (bool, bool) {
 	v, ok := c.bools[field]
 	return v, ok
 }
@@ -49,6 +49,8 @@ func TestRegistryCoversSelectionAndTradeFields(t *testing.T) {
 		"price", "limit_price", "limit_up", "limit_down", "at_limit_up",
 		"at_limit_down", "one_word", "one_word_up", "one_word_down", "opened_after_seal",
 		"from_open_pct", "prev_strategy_seal_rate",
+		"close_vs_ma_pct", "ma_compare_pct", "price_cross_up_ma", "price_cross_down_ma",
+		"ma_cross_up", "ma_cross_down",
 	} {
 		meta, ok := Lookup(id)
 		if !ok {
@@ -90,6 +92,31 @@ func TestValidationDomainsAndTiming(t *testing.T) {
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "prev_strategy_seal_rate", Op: "gte", Value: 60.0}}, screen); err == nil {
 		t.Fatal("prev_strategy_seal_rate accepted in screening")
+	}
+	// MA fields: both domains, fixed period presets, second window where required.
+	if err := ValidateGroup("and", []Condition{{Field: "close_vs_ma_pct", Op: "lt", Window: 10, Value: 0.0}}, screen); err != nil {
+		t.Fatalf("close_vs_ma_pct screening: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "close_vs_ma_pct", Op: "lt", Window: 10, Value: 0.0}}, trade); err != nil {
+		t.Fatalf("close_vs_ma_pct trade: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "close_vs_ma_pct", Op: "lt", Window: 15, Value: 0.0}}, screen); err == nil {
+		t.Fatal("unsupported MA period accepted")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "close_vs_ma_pct", Op: "lt", Window: 10, Window2: 20, Value: 0.0}}, screen); err == nil {
+		t.Fatal("window2 accepted for single-window MA field")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "ma_compare_pct", Op: "gt", Window: 5, Window2: 10, Value: 0.0}}, trade); err != nil {
+		t.Fatalf("ma_compare_pct trade: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "ma_compare_pct", Op: "gt", Window: 5, Value: 0.0}}, screen); err == nil {
+		t.Fatal("ma_compare_pct accepted without window2")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "price_cross_up_ma", Op: "eq", Window: 5, Value: true}}, screen); err != nil {
+		t.Fatalf("price_cross_up_ma: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "ma_cross_up", Op: "eq", Window: 5, Window2: 10, Value: true}}, trade); err != nil {
+		t.Fatalf("ma_cross_up: %v", err)
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "holding_days", Op: "gte", Value: 1.0}}, screen); err == nil {
 		t.Fatal("trade-only field accepted in screening")
@@ -180,6 +207,11 @@ func TestExplainCondition(t *testing.T) {
 		{Condition{Field: "prev_limit_up", Op: "eq", Value: true}, "昨日涨停"},
 		{Condition{Field: "prev_consecutive_count", Op: "eq", Value: 1.0}, "昨日连板数 = 1"},
 		{Condition{Field: "prev_strategy_seal_rate", Op: "gte", Value: 60.0}, "前一日策略封板率(%) ≥ 60"},
+		{Condition{Field: "close_vs_ma_pct", Op: "lt", Window: 10, Value: 0.0}, "股价相对10日均线(%) < 0"},
+		{Condition{Field: "ma_compare_pct", Op: "gt", Window: 5, Window2: 10, Value: 0.0}, "5日线相对10日线(%) > 0"},
+		{Condition{Field: "price_cross_up_ma", Op: "eq", Window: 5, Value: true}, "股价上穿5日均线"},
+		{Condition{Field: "price_cross_up_ma", Op: "eq", Window: 5, Value: false}, "股价未上穿5日均线"},
+		{Condition{Field: "ma_cross_down", Op: "eq", Window: 5, Window2: 20, Value: true}, "5日线下穿20日线"},
 		{Condition{Field: "window_amplitude_pct", Op: "gt", Window: 10, Value: 15.0}, "近10日区间振幅(%) > 15"},
 		{Condition{Field: "free_float_mktcap", Op: "between", Value: []any{20.0, 150.0}}, "自由流通市值(亿) 20 ~ 150"},
 		{Condition{Field: "board", Op: "in", Value: []any{"main", "gem"}}, "板块 ∈ 主板/创业板"},

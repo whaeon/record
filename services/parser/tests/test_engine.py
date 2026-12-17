@@ -35,6 +35,12 @@ FIELD_CONTRACT = {
         {"id": "open_limit", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": False},
         {"id": "window_range_pct", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening"], "window": True},
         {"id": "window_amplitude_pct", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening"], "window": True},
+        {"id": "close_vs_ma_pct", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening", "trade_trigger"], "window": True, "windows": [5, 10, 20, 60, 120, 250]},
+        {"id": "ma_compare_pct", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening", "trade_trigger"], "window": True, "window2": True, "windows": [5, 10, 20, 60, 120, 250]},
+        {"id": "price_cross_up_ma", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "windows": [5, 10, 20, 60, 120, 250]},
+        {"id": "price_cross_down_ma", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "windows": [5, 10, 20, 60, 120, 250]},
+        {"id": "ma_cross_up", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "window2": True, "windows": [5, 10, 20, 60, 120, 250]},
+        {"id": "ma_cross_down", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "window2": True, "windows": [5, 10, 20, 60, 120, 250]},
     ],
 }
 
@@ -186,6 +192,112 @@ class EngineTest(unittest.TestCase):
             {"field": "is_st", "op": "eq", "value": False},
         ]))
         self.assertIn("昨日连板数 = 1", explain_conditions(yesterday["ir"]["conditions"]))
+
+    def test_ma_templates_periods_crosses(self) -> None:
+        definition = json.loads(json.dumps(GRAMMAR_V1))
+        definition["templates"].extend([
+            {
+                "id": "price_vs_ma", "category": "均线", "priority": 130, "enabled": True,
+                "pattern": [
+                    {"kind": "literal", "values": ["股价", "价格", "收盘价"]},
+                    {"kind": "literal", "values": ["高于", "大于", "站上", "低于", "小于", "跌破"]},
+                    {"kind": "capture", "name": "p", "type": "period"},
+                ],
+                "emit": [{"field": "close_vs_ma_pct", "op": {"default": "gt", "text_contains": [{"words": ["低于", "小于", "跌破"], "op": "lt"}]}, "value": 0, "window": "p"}],
+                "examples": ["股价低于10日线", "股价站上5日线"],
+            },
+            {
+                "id": "price_cross_up_ma", "category": "均线", "priority": 140, "enabled": True,
+                "pattern": [
+                    {"kind": "literal", "values": ["股价", "价格", "收盘价"]},
+                    {"kind": "literal", "values": ["上穿"]},
+                    {"kind": "capture", "name": "p", "type": "period"},
+                ],
+                "emit": [{"field": "price_cross_up_ma", "op": "eq", "value": True, "window": "p"}],
+                "examples": ["股价上穿5日线"],
+            },
+            {
+                "id": "price_cross_down_ma", "category": "均线", "priority": 140, "enabled": True,
+                "pattern": [
+                    {"kind": "literal", "values": ["股价", "价格", "收盘价"]},
+                    {"kind": "literal", "values": ["下穿"]},
+                    {"kind": "capture", "name": "p", "type": "period"},
+                ],
+                "emit": [{"field": "price_cross_down_ma", "op": "eq", "value": True, "window": "p"}],
+                "examples": ["股价下穿20日线"],
+            },
+            {
+                "id": "ma_vs_ma", "category": "均线", "priority": 130, "enabled": True,
+                "pattern": [
+                    {"kind": "capture", "name": "p1", "type": "period"},
+                    {"kind": "literal", "values": ["高于", "大于", "低于", "小于"]},
+                    {"kind": "capture", "name": "p2", "type": "period"},
+                ],
+                "emit": [{"field": "ma_compare_pct", "op": {"default": "gt", "text_contains": [{"words": ["低于", "小于"], "op": "lt"}]}, "value": 0, "window": "p1", "window2": "p2"}],
+                "examples": ["5日线高于10日线", "10日线低于20日线"],
+            },
+            {
+                "id": "ma_chain_3", "category": "均线", "priority": 140, "enabled": True,
+                "pattern": [
+                    {"kind": "capture", "name": "p1", "type": "period"},
+                    {"kind": "literal", "values": ["高于", "大于"]},
+                    {"kind": "capture", "name": "p2", "type": "period"},
+                    {"kind": "literal", "values": ["高于", "大于"]},
+                    {"kind": "capture", "name": "p3", "type": "period"},
+                ],
+                "emit": [
+                    {"field": "ma_compare_pct", "op": "gt", "value": 0, "window": "p1", "window2": "p2"},
+                    {"field": "ma_compare_pct", "op": "gt", "value": 0, "window": "p2", "window2": "p3"},
+                ],
+                "examples": ["5日线高于10日线高于20日线"],
+            },
+            {
+                "id": "ma_cross_up", "category": "均线", "priority": 140, "enabled": True,
+                "pattern": [
+                    {"kind": "capture", "name": "p1", "type": "period"},
+                    {"kind": "literal", "values": ["上穿", "金叉"]},
+                    {"kind": "capture", "name": "p2", "type": "period"},
+                ],
+                "emit": [{"field": "ma_cross_up", "op": "eq", "value": True, "window": "p1", "window2": "p2"}],
+                "examples": ["5日线上穿10日线", "5日线金叉10日线"],
+            },
+            {
+                "id": "ma_cross_down", "category": "均线", "priority": 140, "enabled": True,
+                "pattern": [
+                    {"kind": "capture", "name": "p1", "type": "period"},
+                    {"kind": "literal", "values": ["下穿", "死叉"]},
+                    {"kind": "capture", "name": "p2", "type": "period"},
+                ],
+                "emit": [{"field": "ma_cross_down", "op": "eq", "value": True, "window": "p1", "window2": "p2"}],
+                "examples": ["5日线下穿10日线", "5日线死叉10日线"],
+            },
+        ])
+        report = validate_definition(definition, FIELD_CONTRACT)
+        self.assertTrue(report["valid"], report)
+
+        g = Grammar(definition)
+        cases = [
+            ("股价低于10日线", [{"field": "close_vs_ma_pct", "op": "lt", "value": 0, "window": 10}]),
+            ("股价站上5日线", [{"field": "close_vs_ma_pct", "op": "gt", "value": 0, "window": 5}]),
+            ("股价高于半年线", [{"field": "close_vs_ma_pct", "op": "gt", "value": 0, "window": 120}]),
+            ("股价上穿20日均线", [{"field": "price_cross_up_ma", "op": "eq", "value": True, "window": 20}]),
+            ("股价下穿5日线", [{"field": "price_cross_down_ma", "op": "eq", "value": True, "window": 5}]),
+            ("5日线高于10日线", [{"field": "ma_compare_pct", "op": "gt", "value": 0, "window": 5, "window2": 10}]),
+            ("10日线低于月线", [{"field": "ma_compare_pct", "op": "lt", "value": 0, "window": 10, "window2": 20}]),
+            ("5日线高于10日线高于20日线", [
+                {"field": "ma_compare_pct", "op": "gt", "value": 0, "window": 5, "window2": 10},
+                {"field": "ma_compare_pct", "op": "gt", "value": 0, "window": 10, "window2": 20},
+            ]),
+            ("5日线上穿10日线", [{"field": "ma_cross_up", "op": "eq", "value": True, "window": 5, "window2": 10}]),
+            ("5日线金叉10日线", [{"field": "ma_cross_up", "op": "eq", "value": True, "window": 5, "window2": 10}]),
+            ("5日线死叉10日线", [{"field": "ma_cross_down", "op": "eq", "value": True, "window": 5, "window2": 10}]),
+        ]
+        for text, want in cases:
+            res = g.parse(text)
+            self.assertEqual(res["warnings"], [], text)
+            self.assertEqual(res["ir"]["conditions"], want, text)
+        self.assertIn("5日线相对10日线(%) > 0", g.parse("5日线高于10日线")["explanation"])
+        self.assertIn("5日线上穿10日线", g.parse("5日线上穿10日线")["explanation"])
 
     def test_unknown_is_not_fatal(self) -> None:
         res = self.g.parse("非ST,近期有资金流入")

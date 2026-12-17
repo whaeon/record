@@ -77,6 +77,7 @@ type btCandidate struct {
 
 type tradeContext struct {
 	Price                float64
+	MAWindows            map[int]model.MASnapshot
 	LimitPrice           float64
 	LimitDown            float64
 	DistToUpPct          float64
@@ -368,6 +369,7 @@ func (e *backtestEngine) recordBoardFill(bar model.SelectionBar, date string, pr
 // entryTradeContext is entryContext plus the day-level backtest context fields.
 func (e *backtestEngine) entryTradeContext(bar model.SelectionBar, price, up, down float64) tradeContext {
 	ctx := entryContext(bar, price, up, down)
+	ctx.MAWindows = bar.MAWindows
 	ctx.PrevStrategySealRate = e.prevStrategySealRate
 	ctx.HasPrevStrategySeal = e.hasPrevStrategySeal
 	return ctx
@@ -411,7 +413,7 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 		distDown = (price - down) / bar.PreClose * 100
 	}
 	return tradeContext{
-		Price: price, LimitPrice: up, LimitDown: down,
+		Price: price, MAWindows: bar.MAWindows, LimitPrice: up, LimitDown: down,
 		DistToUpPct: distUp, DistToDownPct: distDown,
 		AtLimitUp:   ok && price >= up-amountEpsilon,
 		AtLimitDown: ok && price <= down+amountEpsilon,
@@ -739,9 +741,13 @@ type tradeConditionContext struct {
 	c tradeContext
 }
 
-func (t tradeConditionContext) Number(field string, _ int) (float64, bool) {
+func (t tradeConditionContext) Number(field string, window, window2 int) (float64, bool) {
 	c := t.c
 	switch field {
+	case "close_vs_ma_pct":
+		return closeVsMAPctFrom(c.MAWindows, window, c.Price)
+	case "ma_compare_pct":
+		return maComparePctFrom(c.MAWindows, window, window2, c.Price)
 	case "price":
 		return c.Price, c.Price > 0
 	case "limit_price", "limit_up":
@@ -790,9 +796,17 @@ func (t tradeConditionContext) Number(field string, _ int) (float64, bool) {
 	return 0, false
 }
 
-func (t tradeConditionContext) Bool(field string) (bool, bool) {
+func (t tradeConditionContext) Bool(field string, window, window2 int) (bool, bool) {
 	c := t.c
 	switch field {
+	case "price_cross_up_ma":
+		return priceCrossMAFrom(c.MAWindows, window, c.Price, c.PrevClose, true)
+	case "price_cross_down_ma":
+		return priceCrossMAFrom(c.MAWindows, window, c.Price, c.PrevClose, false)
+	case "ma_cross_up":
+		return maCrossFrom(c.MAWindows, window, window2, c.Price, true)
+	case "ma_cross_down":
+		return maCrossFrom(c.MAWindows, window, window2, c.Price, false)
 	case "open_limit":
 		return c.OpenLimit, true
 	case "one_word", "one_word_up":

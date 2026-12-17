@@ -212,6 +212,17 @@ def compile_template(
                 pat = r"[0-9]+"
             elif ctype == "number":
                 pat = r"[0-9]+(?:\.[0-9]+)?"
+            elif ctype == "period":
+                # Fixed A-share moving-average periods (5/10/20/60/120/250 trading
+                # days) plus common Chinese names. Require a period marker or MA
+                # prefix so ordinary numbers (prices, thresholds) never match.
+                numeric = r"(?:250|120|60|20|10|5)"
+                pat = (
+                    r"(?:ma\s*" + numeric + r")"
+                    r"|(?:" + numeric + r"(?:个)?(?:交易)?(?:日|天)(?:均线|线)?)"
+                    r"|(?:" + numeric + r"(?:均线|线))"
+                    r"|(?:(?:半年|季|月|年)(?:均线|线))"
+                )
             elif ctype == "text":
                 vals = tok.get("values")
                 if isinstance(vals, list) and vals:
@@ -490,17 +501,52 @@ class Grammar:
                     raise GrammarError(f"template {tpl.id}: cannot sort value {value!r}") from exc
                 value = [int(v) if v.is_integer() else v for v in value]
             cond: dict[str, Any] = {"field": field, "op": op, "value": value}
-            window_spec = raw.get("window")
-            if window_spec is not None:
-                if isinstance(window_spec, str):
-                    raw_window = match.groupdict().get(window_spec)
-                    if raw_window is None or raw_window == "":
-                        raise GrammarError(f"template {tpl.id}: missing window capture {window_spec!r}")
-                    cond["window"] = int(raw_window)
-                else:
-                    cond["window"] = int(window_spec)
+            for key in ("window", "window2"):
+                window_spec = raw.get(key)
+                if window_spec is None:
+                    continue
+                cond[key] = _resolve_window_value(window_spec, tpl, match)
             out.append(cond)
         return out
+
+
+def _resolve_window_value(spec: Any, tpl: CompiledTemplate, match: re.Match[str]) -> int:
+    if isinstance(spec, str):
+        raw = match.groupdict().get(spec)
+        if raw is None or raw == "":
+            raise GrammarError(f"template {tpl.id}: missing {spec!r} capture")
+        if tpl.captures.get(spec) == "period":
+            return _period_to_window(raw, tpl.id)
+        try:
+            return int(raw)
+        except ValueError as exc:
+            raise GrammarError(f"template {tpl.id}: window capture {spec!r} is not an integer") from exc
+    try:
+        return int(spec)
+    except (TypeError, ValueError) as exc:
+        raise GrammarError(f"template {tpl.id}: invalid window value {spec!r}") from exc
+
+
+def _period_to_window(raw: str, tpl_id: str) -> int:
+    text = raw.strip().lower().replace(" ", "")
+    if text.startswith("ma"):
+        text = text[2:]
+    digits = "".join(ch for ch in text if ch.isdigit())
+    if digits:
+        value = int(digits)
+    elif "半年" in text:
+        value = 120
+    elif "季" in text:
+        value = 60
+    elif "月" in text:
+        value = 20
+    elif "年" in text:
+        value = 250
+    else:
+        raise GrammarError(f"template {tpl_id}: unsupported period {raw!r}")
+    if value not in (5, 10, 20, 60, 120, 250):
+        raise GrammarError(f"template {tpl_id}: unsupported moving-average period {raw!r}")
+    return value
 
 
 def _resolve_op(
@@ -578,6 +624,12 @@ _FIELD_LABELS = {
     "open_limit": "开盘涨停",
     "window_range_pct": "区间高低差(%)",
     "window_amplitude_pct": "区间振幅(%)",
+    "close_vs_ma_pct": "股价相对均线(%)",
+    "ma_compare_pct": "均线相对均线(%)",
+    "price_cross_up_ma": "股价上穿均线",
+    "price_cross_down_ma": "股价下穿均线",
+    "ma_cross_up": "均线上穿（金叉）",
+    "ma_cross_down": "均线下穿（死叉）",
 }
 _BOARD_LABELS = {"main": "主板", "gem": "创业板", "star": "科创板", "bse": "北交所"}
 _OP_TEXT = {"gt": ">", "gte": "≥", "lt": "<", "lte": "≤", "eq": "=", "neq": "≠"}
@@ -599,6 +651,19 @@ def explain_condition(cond: dict[str, Any]) -> str:
         name = f"近{window}日区间高低差(%)"
     if field == "window_amplitude_pct" and isinstance(window, int) and window > 0:
         name = f"近{window}日区间振幅(%)"
+    window2 = cond.get("window2")
+    if field == "close_vs_ma_pct" and isinstance(window, int) and window > 0:
+        name = f"股价相对{window}日均线(%)"
+    elif field == "ma_compare_pct" and isinstance(window, int) and isinstance(window2, int) and window > 0 and window2 > 0:
+        name = f"{window}日线相对{window2}日线(%)"
+    elif field == "price_cross_up_ma" and isinstance(window, int) and window > 0:
+        name = f"股价上穿{window}日均线"
+    elif field == "price_cross_down_ma" and isinstance(window, int) and window > 0:
+        name = f"股价下穿{window}日均线"
+    elif field == "ma_cross_up" and isinstance(window, int) and isinstance(window2, int) and window > 0 and window2 > 0:
+        name = f"{window}日线上穿{window2}日线"
+    elif field == "ma_cross_down" and isinstance(window, int) and isinstance(window2, int) and window > 0 and window2 > 0:
+        name = f"{window}日线下穿{window2}日线"
     op = str(cond.get("op") or "")
     value = cond.get("value")
     if op == "between" and isinstance(value, list) and len(value) == 2:
@@ -617,6 +682,11 @@ def explain_condition(cond: dict[str, Any]) -> str:
                 return "开盘价 = 涨停价" if value else "开盘价 ≠ 涨停价"
             if field == "prev_limit_up":
                 return "昨日涨停" if value else "昨日未涨停"
+            if field in ("price_cross_up_ma", "price_cross_down_ma", "ma_cross_up", "ma_cross_down"):
+                want = value if op == "eq" else (not value)
+                if want:
+                    return name
+                return name.replace("上穿", "未上穿", 1) if "上穿" in name else name.replace("下穿", "未下穿", 1)
             return name if value else "非" + name
         if isinstance(value, str):
             return f"{name} {_OP_TEXT.get(op, op)} {_BOARD_LABELS.get(value, value)}"
@@ -702,6 +772,9 @@ def validate_definition(
             window_spec = raw.get("window")
             if isinstance(window_spec, str) and window_spec not in tpl.captures:
                 errors.append(f"template {tpl.id}: unknown window capture {window_spec!r}")
+            window2_spec = raw.get("window2")
+            if isinstance(window2_spec, str) and window2_spec not in tpl.captures:
+                errors.append(f"template {tpl.id}: unknown window2 capture {window2_spec!r}")
             if field_contract is not None:
                 meta = contract_fields.get(field)
                 if meta is None:
@@ -721,6 +794,18 @@ def validate_definition(
                     errors.append(f"template {tpl.id}: field {field!r} requires window")
                 if not meta_window and window_spec is not None:
                     errors.append(f"template {tpl.id}: field {field!r} does not support window")
+                meta_window2 = bool(meta.get("window2", False))
+                if meta_window2 and window2_spec is None:
+                    errors.append(f"template {tpl.id}: field {field!r} requires window2")
+                if not meta_window2 and window2_spec is not None:
+                    errors.append(f"template {tpl.id}: field {field!r} does not support window2")
+                allowed_windows = meta.get("windows") or []
+                if allowed_windows:
+                    for key, spec in (("window", window_spec), ("window2", window2_spec)):
+                        if isinstance(spec, int) and spec not in allowed_windows:
+                            errors.append(
+                                f"template {tpl.id}: {key} {spec} is not a supported period for {field!r}"
+                            )
     return {"valid": not errors, "errors": errors, "warnings": warnings}
 
 

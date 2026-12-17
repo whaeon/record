@@ -12,6 +12,8 @@ export type IRFieldMeta = {
   domains: IRDomain[]
   known_at: IRKnownAt
   window: boolean
+  window2?: boolean
+  windows?: number[]
   missing: string
   explain: string
 }

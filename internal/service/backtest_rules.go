@@ -364,7 +364,7 @@ func priceCandidates(
 ) []float64 {
 	out := []float64{bar.Open, bar.High, bar.Low, bar.Close, up, down}
 	pre := bar.PreClose
-	addCond := func(field string, value any) {
+	numericValues := func(value any) []float64 {
 		values := make([]float64, 0, 2)
 		switch v := value.(type) {
 		case float64:
@@ -378,7 +378,10 @@ func priceCandidates(
 				}
 			}
 		}
-		for _, v := range values {
+		return values
+	}
+	addCond := func(field string, value any) {
+		for _, v := range numericValues(value) {
 			switch field {
 			case "price":
 				out = append(out, v)
@@ -405,11 +408,63 @@ func priceCandidates(
 			}
 		}
 	}
+	addMA := func(field string, window, window2 int, value any) {
+		switch field {
+		case "close_vs_ma_pct":
+			if window > 1 {
+				if snap, ok := bar.MAWindows[window]; ok {
+					// Price equals the dynamic MA (0% boundary).
+					out = append(out, roundPrice(snap.BaseSum/float64(window-1)))
+					// Reverse-solve any explicit threshold for the monotonic
+					// F(p)=((N-1)*p-S)/(S+p).
+					for _, f := range numericValues(value) {
+						k := f / 100
+						denom := float64(window-1) - k
+						if math.Abs(denom) > 1e-12 {
+							p := snap.BaseSum * (1 + k) / denom
+							if p > 0 {
+								out = append(out, roundPrice(p))
+							}
+						}
+					}
+				}
+			}
+		case "price_cross_up_ma", "price_cross_down_ma":
+			if window > 1 {
+				if snap, ok := bar.MAWindows[window]; ok {
+					out = append(out, roundPrice(snap.BaseSum/float64(window-1)))
+				}
+			}
+		case "ma_compare_pct", "ma_cross_up", "ma_cross_down":
+			if window > 0 && window2 > 0 && window != window2 {
+				s1, ok1 := bar.MAWindows[window]
+				s2, ok2 := bar.MAWindows[window2]
+				if ok1 && ok2 {
+					zero := (float64(window)*s2.BaseSum - float64(window2)*s1.BaseSum) / float64(window2-window)
+					out = append(out, roundPrice(zero))
+					if field == "ma_compare_pct" {
+						for _, f := range numericValues(value) {
+							r := 1 + f/100
+							denom := float64(window2) - r*float64(window)
+							if math.Abs(denom) > 1e-12 {
+								p := (r*float64(window)*s2.BaseSum - float64(window2)*s1.BaseSum) / denom
+								if p > 0 {
+									out = append(out, roundPrice(p))
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	for _, c := range trigger.Conditions {
 		addCond(c.Field, c.Value)
+		addMA(c.Field, c.Window, c.Window2, c.Value)
 	}
 	for _, c := range ir.Conditions {
 		addCond(c.Field, c.Value)
+		addMA(c.Field, c.Window, c.Window2, c.Value)
 	}
 	seen := make(map[float64]bool, len(out))
 	dedup := out[:0]
@@ -506,7 +561,7 @@ func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext 
 		capYi = *bar.FreeFloatMktcap * price / bar.Close / yi
 	}
 	return tradeContext{
-		Price: price, LimitPrice: up, LimitDown: down,
+		Price: price, MAWindows: bar.MAWindows, LimitPrice: up, LimitDown: down,
 		DistToUpPct: distUp, DistToDownPct: distDown,
 		AtLimitUp: price >= up-amountEpsilon, AtLimitDown: price <= down+amountEpsilon,
 		Open: bar.Open, PrevClose: bar.PreClose, PctChg: pct,

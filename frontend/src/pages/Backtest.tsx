@@ -64,10 +64,12 @@ import {
   boardLabel,
   defaultOpFor,
   defaultValueFor,
+  defaultWindowFor,
   fieldKind,
   fieldsForDomain,
   findFieldMeta,
   normalizeValueForOp,
+  windowOptionLabel,
   type IRFieldMeta,
   type IRSchema,
 } from "@/lib/condition-meta"
@@ -93,6 +95,7 @@ function fallbackFieldMeta(field: string): IRFieldMeta {
     domains: ["trade_trigger"],
     known_at: "intraday",
     window: false,
+    window2: false,
     missing: "exclude",
     explain: "",
   }
@@ -183,7 +186,8 @@ function RuleEditor({
       op,
       value: defaultValueFor(meta, op, "trade", schema),
     }
-    if (meta.window) cond.window = 10
+    if (meta.window) cond.window = defaultWindowFor(meta, false)
+    if (meta.window2) cond.window2 = defaultWindowFor(meta, true)
     onChange({ ...value, conditions: [...value.conditions, cond] })
   }
   return (
@@ -329,7 +333,8 @@ function RuleEditor({
                       op,
                       value: defaultValueFor(next, op, "trade", schema),
                     }
-                    patch.window = next.window ? 10 : undefined
+                    patch.window = next.window ? defaultWindowFor(next, false) : undefined
+                    patch.window2 = next.window2 ? defaultWindowFor(next, true) : undefined
                     update(index, patch)
                   }}
                   options={fieldOptions.map((f) => ({ value: f.id, label: f.label }))}
@@ -345,14 +350,46 @@ function RuleEditor({
                   aria-label={`${title}操作符`}
                 />
                 {meta.window ? (
-                  <input
-                    type="number"
-                    className="app-control h-6 w-12 shrink-0 px-1 text-[11px]"
-                    title="窗口交易日数"
-                    value={cond.window ?? 10}
-                    onChange={(e) => update(index, { window: Math.max(1, Math.min(250, Number(e.target.value) || 10)) })}
-                    aria-label={`${title}窗口`}
-                  />
+                  meta.windows && meta.windows.length > 0 ? (
+                    <Select
+                      size="xs"
+                      width="auto"
+                      value={String(cond.window ?? defaultWindowFor(meta, false))}
+                      onChange={(v) => update(index, { window: Number(v) })}
+                      options={meta.windows.map((w) => ({ value: String(w), label: windowOptionLabel(w) }))}
+                      aria-label={`${title}周期`}
+                    />
+                  ) : (
+                    <input
+                      type="number"
+                      className="app-control h-6 w-12 shrink-0 px-1 text-[11px]"
+                      title="窗口交易日数"
+                      value={cond.window ?? 10}
+                      onChange={(e) => update(index, { window: Math.max(1, Math.min(250, Number(e.target.value) || 10)) })}
+                      aria-label={`${title}窗口`}
+                    />
+                  )
+                ) : null}
+                {meta.window2 ? (
+                  meta.windows && meta.windows.length > 0 ? (
+                    <Select
+                      size="xs"
+                      width="auto"
+                      value={String(cond.window2 ?? defaultWindowFor(meta, true))}
+                      onChange={(v) => update(index, { window2: Number(v) })}
+                      options={meta.windows.map((w) => ({ value: String(w), label: windowOptionLabel(w) }))}
+                      aria-label={`${title}第二周期`}
+                    />
+                  ) : (
+                    <input
+                      type="number"
+                      className="app-control h-6 w-12 shrink-0 px-1 text-[11px]"
+                      title="第二个窗口交易日数"
+                      value={cond.window2 ?? 20}
+                      onChange={(e) => update(index, { window2: Math.max(1, Math.min(250, Number(e.target.value) || 20)) })}
+                      aria-label={`${title}第二窗口`}
+                    />
+                  )
                 ) : null}
                 {valueControl}
                 <Button
@@ -571,14 +608,21 @@ function describeTrigger(trigger: TradeRule | undefined, schema?: IRSchema | nul
   if (conditions.length === 0) return "无额外条件"
   const parts = conditions.map((c) => {
     const meta = metaOf(schema, c.field)
+    let label = meta.label
+    if (c.field === "close_vs_ma_pct" && c.window) label = `股价相对${c.window}日均线(%)`
+    else if (c.field === "ma_compare_pct" && c.window && c.window2) label = `${c.window}日线相对${c.window2}日线(%)`
+    else if (c.field === "price_cross_up_ma" && c.window) label = `股价上穿${c.window}日均线`
+    else if (c.field === "price_cross_down_ma" && c.window) label = `股价下穿${c.window}日均线`
+    else if (c.field === "ma_cross_up" && c.window && c.window2) label = `${c.window}日线上穿${c.window2}日线`
+    else if (c.field === "ma_cross_down" && c.window && c.window2) label = `${c.window}日线下穿${c.window2}日线`
     const op = OPS_SHORT[c.op] ?? TRADE_OP_LABELS[c.op] ?? c.op
     if (c.op === "between" && Array.isArray(c.value)) {
-      return `${meta.label} ${op} ${c.value[0]}~${c.value[1]}`
+      return `${label} ${op} ${c.value[0]}~${c.value[1]}`
     }
     if (c.op === "in" && Array.isArray(c.value)) {
-      return `${meta.label} ${op} ${c.value.map((v) => fmtCondValue(meta, v, schema)).join("/")}`
+      return `${label} ${op} ${c.value.map((v) => fmtCondValue(meta, v, schema)).join("/")}`
     }
-    return `${meta.label} ${op} ${fmtCondValue(meta, c.value, schema)}`
+    return `${label} ${op} ${fmtCondValue(meta, c.value, schema)}`
   })
   return parts.join(trigger?.logic === "or" ? " 或 " : " 且 ")
 }

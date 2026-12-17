@@ -42,6 +42,8 @@ type FieldMeta struct {
 	Domains   []string `json:"domains"`
 	KnownAt   string   `json:"known_at"`
 	Window    bool     `json:"window"`
+	Window2   bool     `json:"window2,omitempty"`
+	Windows   []int    `json:"windows,omitempty"`
 	Missing   string   `json:"missing"`
 	Explain   string   `json:"explain"`
 }
@@ -62,18 +64,19 @@ type ContractSchema struct {
 // Condition is the unified leaf condition shared by StrategyIR and backtest
 // trade rule triggers. Window is only meaningful for windowed fields.
 type Condition struct {
-	Field  string `json:"field"`
-	Op     string `json:"op"`
-	Window int    `json:"window,omitempty"`
-	Value  any    `json:"value"`
+	Field   string `json:"field"`
+	Op      string `json:"op"`
+	Window  int    `json:"window,omitempty"`
+	Window2 int    `json:"window2,omitempty"`
+	Value   any    `json:"value"`
 }
 
 // Context supplies field values for evaluating conditions. Selection and
 // backtest each adapt their own domain state to this interface. window is the
 // condition's lookback (0 for non-window fields).
 type Context interface {
-	Number(field string, window int) (float64, bool)
-	Bool(field string) (bool, bool)
+	Number(field string, window, window2 int) (float64, bool)
+	Bool(field string, window, window2 int) (bool, bool)
 	Board() string
 }
 
@@ -82,6 +85,7 @@ type Result struct {
 	Field   string
 	Op      string
 	Window  int
+	Window2 int
 	Value   any
 	Actual  any
 	Pass    bool
@@ -105,6 +109,7 @@ var (
 		{Value: "star", Label: "科创板"},
 		{Value: "bse", Label: "北交所"},
 	}
+	maWindowPresets = []int{5, 10, 20, 60, 120, 250}
 
 	fieldList = []FieldMeta{
 		// ---- selection + shared market fields ----
@@ -124,6 +129,12 @@ var (
 		{ID: "prev_consecutive_count", Label: "昨日连板数", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "上一交易日涨停时的连板数（仅上一交易日涨停股有值）"},
 		{ID: "window_range_pct", Label: "区间高低差(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 日区间高低差（%）"},
 		{ID: "window_amplitude_pct", Label: "区间振幅(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 日区间振幅（同花顺口径，%）"},
+		{ID: "close_vs_ma_pct", Label: "股价相对均线(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "当前价格相对 N 日简单均线（含当前价）的偏离百分比"},
+		{ID: "ma_compare_pct", Label: "均线相对均线(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线相对长周期均线的差值百分比"},
+		{ID: "price_cross_up_ma", Label: "股价上穿均线", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "今日价格上穿 N 日均线（昨日收盘不高于昨日 N 日均线）"},
+		{ID: "price_cross_down_ma", Label: "股价下穿均线", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "今日价格下穿 N 日均线（昨日收盘不低于昨日 N 日均线）"},
+		{ID: "ma_cross_up", Label: "均线上穿（金叉）", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线上穿长周期均线（昨日短周期不高于长周期）"},
+		{ID: "ma_cross_down", Label: "均线下穿（死叉）", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线下穿长周期均线（昨日短周期不低于长周期）"},
 		// ---- trade-trigger-only fields ----
 		{ID: "prev_strategy_seal_rate", Label: "前一日策略封板率(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "前一交易日该策略自动指标封板率（%）= 涨停/(涨停+炸板)×100"},
 		{ID: "holding_days", Label: "持有交易日", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "持有交易日"},
@@ -201,6 +212,7 @@ func Schema() ContractSchema {
 func cloneMeta(f FieldMeta) FieldMeta {
 	f.Ops = append([]string(nil), f.Ops...)
 	f.Domains = append([]string(nil), f.Domains...)
+	f.Windows = append([]int(nil), f.Windows...)
 	return f
 }
 
@@ -294,8 +306,21 @@ func validateCondition(c Condition, opts ValidateOptions, index int) error {
 		if c.Window < 1 || c.Window > 250 {
 			return fmt.Errorf("condition %d: window must be 1-250 trading days", index)
 		}
+		if len(meta.Windows) > 0 && !containsInt(meta.Windows, c.Window) {
+			return fmt.Errorf("condition %d: window %d is not a supported period for %s", index, c.Window, c.Field)
+		}
 	} else if c.Window != 0 {
 		return fmt.Errorf("condition %d: field %q does not support window", index, c.Field)
+	}
+	if meta.Window2 {
+		if c.Window2 < 1 || c.Window2 > 250 {
+			return fmt.Errorf("condition %d: window2 must be 1-250 trading days", index)
+		}
+		if len(meta.Windows) > 0 && !containsInt(meta.Windows, c.Window2) {
+			return fmt.Errorf("condition %d: window2 %d is not a supported period for %s", index, c.Window2, c.Field)
+		}
+	} else if c.Window2 != 0 {
+		return fmt.Errorf("condition %d: field %q does not support window2", index, c.Field)
 	}
 	switch meta.ValueType {
 	case TypeNumber:
@@ -325,6 +350,15 @@ func validateCondition(c Condition, opts ValidateOptions, index int) error {
 		return fmt.Errorf("condition %d: field %q has unsupported value type %q", index, c.Field, meta.ValueType)
 	}
 	return nil
+}
+
+func containsInt(list []int, target int) bool {
+	for _, v := range list {
+		if v == target {
+			return true
+		}
+	}
+	return false
 }
 
 func validateNumberValue(value any, op string, index int) error {
@@ -386,14 +420,14 @@ func EvaluateGroup(logic string, conditions []Condition, ctx Context) (bool, []R
 // EvaluateCondition evaluates one leaf condition against ctx.
 func EvaluateCondition(c Condition, ctx Context) Result {
 	meta, known := fieldsByID[c.Field]
-	res := Result{Field: c.Field, Op: c.Op, Window: c.Window, Value: c.Value}
+	res := Result{Field: c.Field, Op: c.Op, Window: c.Window, Window2: c.Window2, Value: c.Value}
 	if !known || ctx == nil {
 		res.Missing = true
 		return res
 	}
 	switch meta.ValueType {
 	case TypeNumber:
-		v, ok := ctx.Number(c.Field, c.Window)
+		v, ok := ctx.Number(c.Field, c.Window, c.Window2)
 		if !ok {
 			res.Missing = true
 			return res
@@ -401,7 +435,7 @@ func EvaluateCondition(c Condition, ctx Context) Result {
 		res.Actual = v
 		res.Pass = CompareNumber(v, c.Op, c.Value)
 	case TypeBool:
-		v, ok := ctx.Bool(c.Field)
+		v, ok := ctx.Bool(c.Field, c.Window, c.Window2)
 		if !ok {
 			res.Missing = true
 			return res
@@ -598,6 +632,32 @@ func ExplainCondition(c Condition) string {
 	if c.Field == "window_amplitude_pct" && c.Window > 0 {
 		name = fmt.Sprintf("近%d日区间振幅(%%)", c.Window)
 	}
+	switch c.Field {
+	case "close_vs_ma_pct":
+		if c.Window > 0 {
+			name = fmt.Sprintf("股价相对%d日均线(%%)", c.Window)
+		}
+	case "ma_compare_pct":
+		if c.Window > 0 && c.Window2 > 0 {
+			name = fmt.Sprintf("%d日线相对%d日线(%%)", c.Window, c.Window2)
+		}
+	case "price_cross_up_ma":
+		if c.Window > 0 {
+			name = fmt.Sprintf("股价上穿%d日均线", c.Window)
+		}
+	case "price_cross_down_ma":
+		if c.Window > 0 {
+			name = fmt.Sprintf("股价下穿%d日均线", c.Window)
+		}
+	case "ma_cross_up":
+		if c.Window > 0 && c.Window2 > 0 {
+			name = fmt.Sprintf("%d日线上穿%d日线", c.Window, c.Window2)
+		}
+	case "ma_cross_down":
+		if c.Window > 0 && c.Window2 > 0 {
+			name = fmt.Sprintf("%d日线下穿%d日线", c.Window, c.Window2)
+		}
+	}
 	opText := map[string]string{
 		"gt": ">", "gte": "≥", "lt": "<", "lte": "≤", "eq": "=", "neq": "≠",
 	}[c.Op]
@@ -623,6 +683,19 @@ func ExplainCondition(c Condition) string {
 	case "eq", "neq":
 		switch v := c.Value.(type) {
 		case bool:
+			if isCrossField(c.Field) {
+				want := v
+				if c.Op == "neq" {
+					want = !want
+				}
+				if want {
+					return name
+				}
+				if strings.Contains(name, "上穿") {
+					return strings.Replace(name, "上穿", "未上穿", 1)
+				}
+				return strings.Replace(name, "下穿", "未下穿", 1)
+			}
 			if c.Field == "open_limit" {
 				if v {
 					return "开盘价 = 涨停价"
@@ -649,6 +722,14 @@ func ExplainCondition(c Condition) string {
 		f, _ := AsFloat(c.Value)
 		return fmt.Sprintf("%s %s %g", name, opText, f)
 	}
+}
+
+func isCrossField(field string) bool {
+	switch field {
+	case "price_cross_up_ma", "price_cross_down_ma", "ma_cross_up", "ma_cross_down":
+		return true
+	}
+	return false
 }
 
 // ExplainGroup renders all conditions in order.

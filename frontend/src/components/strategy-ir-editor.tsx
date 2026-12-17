@@ -14,10 +14,12 @@ import {
   SELECTION_OP_LABELS,
   defaultOpFor,
   defaultValueFor,
+  defaultWindowFor,
   fieldKind,
   fieldsForDomain,
   findFieldMeta,
   normalizeValueForOp,
+  windowOptionLabel,
   type IRFieldMeta,
 } from "@/lib/condition-meta"
 import { toastApiError } from "@/lib/notify"
@@ -36,6 +38,7 @@ function fallbackMeta(field: string): IRFieldMeta {
     domains: ["screening"],
     known_at: "intraday",
     window: false,
+    window2: false,
     missing: "exclude",
     explain: "",
   }
@@ -77,7 +80,8 @@ export function StrategyIREditor({
       op,
       value: defaultValueFor(meta, op, "selection", schema),
     }
-    if (meta.window) cond.window = 10
+    if (meta.window) cond.window = defaultWindowFor(meta, false)
+    if (meta.window2) cond.window2 = defaultWindowFor(meta, true)
     return cond
   }
 
@@ -95,7 +99,8 @@ export function StrategyIREditor({
       op,
       value: defaultValueFor(meta, op, "selection", schema),
     }
-    next.window = meta.window ? 10 : undefined
+    next.window = meta.window ? defaultWindowFor(meta, false) : undefined
+    next.window2 = meta.window2 ? defaultWindowFor(meta, true) : undefined
     update(index, next)
   }
 
@@ -212,18 +217,40 @@ export function StrategyIREditor({
       core = renderNumberValue(c, index)
     }
     if (!meta.window) return core
-    return (
-      <div className="flex flex-wrap items-center gap-2">
+    const windowControl = (key: "window" | "window2", label: string) => {
+      const value = c[key] ?? defaultWindowFor(meta, key === "window2")
+      if (meta.windows && meta.windows.length > 0) {
+        return (
+          <div className="flex items-center gap-1">
+            <span className="text-xs text-muted-foreground">{label}</span>
+            <Select
+              size="sm"
+              width="auto"
+              value={String(value)}
+              onChange={(v) => update(index, { [key]: Number(v) })}
+              options={meta.windows!.map((w) => ({ value: String(w), label: windowOptionLabel(w) }))}
+              aria-label={label}
+            />
+          </div>
+        )
+      }
+      return (
         <div className="flex items-center gap-1">
           <span className="text-xs text-muted-foreground">近</span>
           <Input
             type="number"
-            value={String(c.window ?? 10)}
-            onChange={(e) => update(index, { window: Math.max(1, Math.min(250, Number(e.target.value) || 10)) })}
+            value={String(value)}
+            onChange={(e) => update(index, { [key]: Math.max(1, Math.min(250, Number(e.target.value) || 10)) })}
             className="h-8 w-20"
           />
           <span className="text-xs text-muted-foreground">个交易日</span>
         </div>
+      )
+    }
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        {windowControl("window", meta.window2 ? "短周期" : "周期")}
+        {meta.window2 ? windowControl("window2", "长周期") : null}
         {core}
         <span className="text-[10px] text-muted-foreground">（{meta.label}）</span>
       </div>

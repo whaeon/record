@@ -27,6 +27,12 @@ const (
 	FieldIsST            = "is_st"                  // 是否 ST
 	FieldBoard           = "board"                  // 板块 main/gem/star/bse
 	FieldOpenLimit       = "open_limit"             // 开盘价是否等于涨停价
+	FieldCloseVsMA       = "close_vs_ma_pct"        // 当前价格相对 N 日均线(%)
+	FieldMACompare       = "ma_compare_pct"         // 短周期均线相对长周期均线(%)
+	FieldPriceCrossUpMA  = "price_cross_up_ma"      // 股价上穿 N 日均线
+	FieldPriceCrossDnMA  = "price_cross_down_ma"    // 股价下穿 N 日均线
+	FieldMACrossUp       = "ma_cross_up"            // 短期均线上穿长期均线（金叉）
+	FieldMACrossDown     = "ma_cross_down"          // 短期均线下穿长期均线（死叉）
 	// Windowed: (max high - min low)/min low *100 over `window` trading days.
 	FieldWindowRangePct = "window_range_pct"
 	// Windowed: (max high - min low)/close before the window *100 (同花顺 区间振幅).

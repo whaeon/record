@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"sort"
 	"time"
 
 	"github.com/whaeon/record/internal/calendar"
@@ -247,7 +246,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		if cached, ok := sealCache[date]; ok {
 			return cached
 		}
-		prevInput, perr := s.selection.loadInput(ctx, date, plan.windows)
+		prevInput, perr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows)
 		if perr != nil {
 			sealCache[date] = strategySealRateResult{}
 			return strategySealRateResult{}
@@ -285,7 +284,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 				return bars, len(bars) > 0
 			}
 		}
-		input, ierr := s.selection.loadInput(ctx, date, plan.windows)
+		input, ierr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows)
 		if ierr != nil {
 			if errors.Is(ierr, ErrNoSelectionData) {
 				if usesPrevSeal {
@@ -382,11 +381,12 @@ func computeStrategySealRate(ir model.StrategyIR, input *SelectionInput) strateg
 // ---- planning ----
 
 type backtestPlan struct {
-	dates    []string
-	eligible map[string]bool
-	windows  []int
-	warning  string
-	warnings []string
+	dates     []string
+	eligible  map[string]bool
+	windows   []int
+	maWindows []int
+	warning   string
+	warnings  []string
 }
 
 // backtestMinDailyBars is the minimum daily_bars coverage for a trading day to
@@ -402,8 +402,14 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 		plan.warning = "区间内没有交易日"
 		return plan, nil
 	}
-	windows := irWindows(run.IR)
-	plan.windows = windows
+	windows := map[int]bool{}
+	maWindows := map[int]bool{}
+	addWindowSets(windows, maWindows, run.IR.Conditions)
+	for _, rule := range run.Config.Rules {
+		addWindowSets(windows, maWindows, rule.Trigger.Conditions)
+	}
+	plan.windows = windowListFrom(windows)
+	plan.maWindows = windowListFrom(maWindows)
 	active, err := s.ds.ActiveSecurityCount(ctx)
 	if err != nil {
 		return nil, err
@@ -471,21 +477,6 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 		}
 	}
 	return plan, nil
-}
-
-func irWindows(ir model.StrategyIR) []int {
-	set := map[int]bool{}
-	for _, c := range ir.Conditions {
-		if c.Window > 0 {
-			set[c.Window] = true
-		}
-	}
-	out := make([]int, 0, len(set))
-	for w := range set {
-		out = append(out, w)
-	}
-	sort.Ints(out)
-	return out
 }
 
 func tradingDaysBetween(from, to string) []string {

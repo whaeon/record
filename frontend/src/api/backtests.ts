@@ -5,6 +5,7 @@ export type TradeCondition = {
   op: string
   value: unknown
   window?: number
+  window2?: number
 }
 
 export type TradeRule = {

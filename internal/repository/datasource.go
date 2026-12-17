@@ -299,6 +299,108 @@ func (r *DatasourceRepository) WindowAggregates(ctx context.Context, from, preDa
 	return out, rows.Err()
 }
 
+// MAWindowRange describes one moving-average lookback calculation for a date.
+// BaseStart..PrevDate is the last N-1 closing-price window used for today's
+// dynamic MA; PrevStart..PrevDate is the last N closes used for yesterday's
+// completed MA (needed by cross checks).
+type MAWindowRange struct {
+	Window    int
+	BaseStart string
+	PrevStart string
+	PrevDate  string
+}
+
+// MASnapshots computes moving-average prior-close bases for all requested
+// windows in one scan over the deepest lookback window. A code/window entry is
+// returned only when the last N-1 closes are complete; HasPrev is set when the
+// last N closes are complete.
+func (r *DatasourceRepository) MASnapshots(ctx context.Context, ranges []MAWindowRange) (map[int]map[string]model.MASnapshot, error) {
+	out := make(map[int]map[string]model.MASnapshot, len(ranges))
+	var args []any
+	addArg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	cols := make([]string, 0, 1+len(ranges)*4)
+	cols = append(cols, "code")
+	prevDateArg := ""
+	if len(ranges) == 0 {
+		return out, nil
+	}
+	minStart := "9999-12-31"
+	for _, rg := range ranges {
+		out[rg.Window] = map[string]model.MASnapshot{}
+		if rg.PrevDate != "" && (prevDateArg == "" || rg.PrevDate != prevDateArg) {
+			prevDateArg = rg.PrevDate
+		}
+		if rg.PrevStart != "" && rg.PrevStart < minStart {
+			minStart = rg.PrevStart
+		}
+	}
+	if prevDateArg == "" || minStart == "9999-12-31" {
+		return out, nil
+	}
+	dateArg := addArg(prevDateArg)
+	for _, rg := range ranges {
+		baseStartArg := addArg(rg.BaseStart)
+		prevStartArg := addArg(rg.PrevStart)
+		cols = append(cols,
+			fmt.Sprintf("SUM(close) FILTER (WHERE date >= %s AND date <= %s)", baseStartArg, dateArg),
+			fmt.Sprintf("COUNT(close) FILTER (WHERE date >= %s AND date <= %s)", baseStartArg, dateArg),
+			fmt.Sprintf("SUM(close) FILTER (WHERE date >= %s AND date <= %s)", prevStartArg, dateArg),
+			fmt.Sprintf("COUNT(close) FILTER (WHERE date >= %s AND date <= %s)", prevStartArg, dateArg),
+		)
+	}
+	startArg := addArg(minStart)
+	query := "SELECT " + joinStrings(cols, ", ") + " FROM datasource.daily_bars WHERE date >= " + startArg + " AND date <= " + dateArg + " GROUP BY code"
+	rows, err := q(ctx, r.db).QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		sums := make([]sql.NullFloat64, len(ranges)*2)
+		counts := make([]sql.NullInt64, len(ranges)*2)
+		dest := make([]any, 0, 1+len(ranges)*4)
+		dest = append(dest, &code)
+		for i := range ranges {
+			dest = append(dest, &sums[2*i], &counts[2*i], &sums[2*i+1], &counts[2*i+1])
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		for i, rg := range ranges {
+			baseSum, baseCount := sums[2*i], counts[2*i]
+			prevSum, prevCount := sums[2*i+1], counts[2*i+1]
+			if !baseCount.Valid || baseCount.Int64 != int64(rg.Window-1) {
+				continue
+			}
+			if rg.Window > 1 && !baseSum.Valid {
+				continue
+			}
+			snap := model.MASnapshot{BaseSum: baseSum.Float64}
+			if prevCount.Valid && prevCount.Int64 == int64(rg.Window) && prevSum.Valid {
+				snap.PrevMA = prevSum.Float64 / float64(rg.Window)
+				snap.HasPrev = true
+			}
+			out[rg.Window][code] = snap
+		}
+	}
+	return out, rows.Err()
+}
+
+func joinStrings(items []string, sep string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	res := items[0]
+	for _, item := range items[1:] {
+		res += sep + item
+	}
+	return res
+}
+
 // DailyBars returns all bars for a date.
 func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]BarRow, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,

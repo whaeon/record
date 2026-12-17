@@ -24,6 +24,7 @@ export type GrammarEmit = {
   op: GrammarEmitOp
   value: unknown
   window?: string | number
+  window2?: string | number
   value_transform?: string
   sort?: boolean
   value_map?: Record<string, unknown>

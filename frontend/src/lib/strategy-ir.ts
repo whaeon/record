@@ -11,7 +11,11 @@ function fmtNumber(v: unknown): string {
 export function explainCondition(c: StrategyCondition, schema?: IRSchema | null): string {
   const meta = findFieldMeta(schema, c.field)
   let field = meta?.label ?? c.field
-  if (c.window && meta?.window) {
+  if (c.field === "close_vs_ma_pct" && c.window) {
+    field = `股价相对${c.window}日均线(%)`
+  } else if (c.field === "ma_compare_pct" && c.window && c.window2) {
+    field = `${c.window}日线相对${c.window2}日线(%)`
+  } else if (c.window && meta?.window) {
     field = `近${c.window}日${meta.label}`
   }
   if (c.op === "between") {
@@ -26,6 +30,17 @@ export function explainCondition(c: StrategyCondition, schema?: IRSchema | null)
   if (typeof c.value === "boolean") {
     if (c.field === "open_limit") return c.value ? "开盘价 = 涨停价" : "开盘价 ≠ 涨停价"
     if (c.field === "prev_limit_up") return c.value ? "昨日涨停" : "昨日未涨停"
+    const crossNames: Record<string, string> = {
+      price_cross_up_ma: c.window ? `股价上穿${c.window}日均线` : "",
+      price_cross_down_ma: c.window ? `股价下穿${c.window}日均线` : "",
+      ma_cross_up: c.window && c.window2 ? `${c.window}日线上穿${c.window2}日线` : "",
+      ma_cross_down: c.window && c.window2 ? `${c.window}日线下穿${c.window2}日线` : "",
+    }
+    const crossName = crossNames[c.field]
+    if (crossName) {
+      const want = c.op === "neq" ? !c.value : c.value
+      return want ? crossName : crossName.replace("上穿", "未上穿").replace("下穿", "未下穿")
+    }
     return c.value ? field : `非${field}`
   }
   return `${field} ${SELECTION_OP_LABELS[c.op] ?? c.op} ${fmtNumber(c.value)}`
@@ -53,9 +68,10 @@ export function conditionText(
     field: string
     op: string
     window?: number
+    window2?: number
     value: unknown
   },
   schema?: IRSchema | null
 ): string {
-  return explainCondition({ field: c.field, op: c.op, window: c.window, value: c.value }, schema)
+  return explainCondition({ field: c.field, op: c.op, window: c.window, window2: c.window2, value: c.value }, schema)
 }

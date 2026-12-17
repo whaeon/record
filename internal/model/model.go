@@ -235,6 +235,16 @@ type StrategyMetric struct {
 	BreakRate            float64 `json:"break_rate"`
 }
 
+// MASnapshot carries the prior-close bases needed to evaluate moving-average
+// conditions dynamically against the current price. An entry's presence in
+// SelectionBar.MAWindows means BaseSum is complete (last N-1 closes); HasPrev
+// reports whether the full N-day previous-close MA is available for cross checks.
+type MASnapshot struct {
+	BaseSum float64
+	PrevMA  float64
+	HasPrev bool
+}
+
 // SelectionBar is one code's joined market row for a date, assembled from the
 // read-only datasource datasets. Pointers are nil when the source row is
 // absent (e.g. no free-float snapshot or not in the limit pool).
@@ -267,6 +277,8 @@ type SelectionBar struct {
 	WindowRange map[int]float64
 	// WindowAmplitude maps lookback -> (max high - min low)/pre-window close *100.
 	WindowAmplitude map[int]float64
+	// MAWindows maps moving-average period -> prior-close sums for dynamic MA checks.
+	MAWindows map[int]MASnapshot
 }
 
 // MinuteBar is one intraday minute used by minute-level backtest execution.
@@ -285,6 +297,7 @@ type ConditionResult struct {
 	Field   string `json:"field"`
 	Op      string `json:"op"`
 	Window  int    `json:"window,omitempty"`
+	Window2 int    `json:"window2,omitempty"`
 	Value   any    `json:"value"`
 	Actual  any    `json:"actual"`
 	Pass    bool   `json:"pass"`
@@ -294,11 +307,12 @@ type ConditionResult struct {
 // FunnelStep is one condition's cumulative match count (stocks passing this
 // condition and every previous one), for the "非ST 4078只" summary.
 type FunnelStep struct {
-	Field  string `json:"field"`
-	Op     string `json:"op"`
-	Window int    `json:"window,omitempty"`
-	Value  any    `json:"value"`
-	Count  int    `json:"count"`
+	Field   string `json:"field"`
+	Op      string `json:"op"`
+	Window  int    `json:"window,omitempty"`
+	Window2 int    `json:"window2,omitempty"`
+	Value   any    `json:"value"`
+	Count   int    `json:"count"`
 }
 
 // Pick is a code that passed all screening conditions.
