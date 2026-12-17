@@ -65,49 +65,52 @@ type sealCheck struct {
 }
 
 type btCandidate struct {
-	Bar      model.SelectionBar
-	Limit    float64
-	RuleID   string
-	Mode     string
-	Size     *model.TradeSize
-	Fillable bool
-	Skip     string
+	Bar         model.SelectionBar
+	Limit       float64
+	RuleID      string
+	Mode        string
+	MinuteIndex int
+	Size        *model.TradeSize
+	Fillable    bool
+	Skip        string
 }
 
 type tradeContext struct {
-	Price            float64
-	LimitPrice       float64
-	LimitDown        float64
-	DistToUpPct      float64
-	DistToDownPct    float64
-	AtLimitUp        bool
-	AtLimitDown      bool
-	Open             float64
-	PrevClose        float64
-	PctChg           float64
-	OpenPct          float64
-	FromOpenPct      float64
-	HighPct          float64
-	LowPct           float64
-	Amplitude        float64
-	HighRatio        float64
-	Turnover         float64
-	HasTurnover      bool
-	Amount           float64
-	FreeFloatMktcap  float64
-	HoldingDays      int
-	Tranche          int
-	ConsecutiveCount int
-	PositionReturn   float64
-	Board            string
-	OpenLimit        bool
-	Sealed           bool
-	OneWord          bool
-	OneWordDown      bool
-	TouchedLimit     bool
-	PrevSealed       bool
-	IsST             bool
-	SealedKnown      bool
+	Price                float64
+	LimitPrice           float64
+	LimitDown            float64
+	DistToUpPct          float64
+	DistToDownPct        float64
+	AtLimitUp            bool
+	AtLimitDown          bool
+	Open                 float64
+	PrevClose            float64
+	PctChg               float64
+	OpenPct              float64
+	FromOpenPct          float64
+	HighPct              float64
+	LowPct               float64
+	Amplitude            float64
+	HighRatio            float64
+	Turnover             float64
+	HasTurnover          bool
+	Amount               float64
+	FreeFloatMktcap      float64
+	HoldingDays          int
+	Tranche              int
+	ConsecutiveCount     int
+	PositionReturn       float64
+	PrevStrategySealRate float64
+	HasPrevStrategySeal  bool
+	Board                string
+	OpenLimit            bool
+	Sealed               bool
+	OneWord              bool
+	OneWordDown          bool
+	TouchedLimit         bool
+	PrevSealed           bool
+	IsST                 bool
+	SealedKnown          bool
 }
 
 type backtestEngine struct {
@@ -138,6 +141,11 @@ type backtestEngine struct {
 	lastDate  string
 	peak      float64
 
+	prevStrategySealRate float64
+	hasPrevStrategySeal  bool
+	dayBoardFills        int
+	dayBoardBroken       bool
+
 	minuteLevel   string
 	minuteLoader  func(code string) ([]model.MinuteBar, bool)
 	degradedCodes map[string]bool
@@ -164,6 +172,8 @@ func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfi
 func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput, eligible bool) {
 	e.lastInput = input
 	e.lastDate = date
+	e.dayBoardFills = 0
+	e.dayBoardBroken = false
 	daySignals, dayBuys, dayAdds, daySells := 0, 0, 0, 0
 	daySkips := map[string]int{}
 	e.degradedCodes = map[string]bool{}
@@ -231,6 +241,10 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 				e.bump(daySkips, "max_positions")
 				continue
 			}
+			if e.boardBuyBlocked() {
+				e.bump(daySkips, "day_broken_board")
+				continue
+			}
 			equity := e.equityAtOpen(input, idx)
 			shares, amount, fee, skip := e.buyShares(equity, c.Limit, c.Size, 0)
 			if shares <= 0 {
@@ -249,6 +263,7 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 			e.positions[pos.Code] = pos
 			e.buys++
 			dayBuys++
+			e.recordBoardFill(c.Bar, date, c.Limit, c.Mode, c.MinuteIndex)
 			e.orders = append(e.orders, model.BacktestOrder{
 				RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
 				Side: "buy", Tranche: 1, Price: c.Limit, Shares: shares,
@@ -304,6 +319,60 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 	_ = drawdown
 }
 
+// boardBuyBlocked reports whether the intraday failed-board guard should stop
+// subsequent open/add attempts today.
+func (e *backtestEngine) boardBuyBlocked() bool {
+	g := e.cfg.IntradayGuard
+	if !g.FailedBoardStop {
+		return false
+	}
+	need := g.MinBoardFills
+	if need < 1 {
+		need = 1
+	}
+	return e.dayBoardFills >= need && e.dayBoardBroken
+}
+
+// recordBoardFill counts one board-price fill (open/add) for today's guard and
+// records whether that board broke after the fill. Daily mode approximates the
+// break by close < limit-up; minute mode scans later minutes for a trade below
+// the limit-up price (low < limit-up) after the fill minute.
+func (e *backtestEngine) recordBoardFill(bar model.SelectionBar, date string, price float64, mode string, fillMinute int) {
+	if !e.cfg.IntradayGuard.FailedBoardStop {
+		return
+	}
+	up, _, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
+	if !ok || price < up-amountEpsilon {
+		return
+	}
+	e.dayBoardFills++
+	if e.dayBoardBroken {
+		return
+	}
+	if mode == "minute" && fillMinute >= 0 && e.minuteLoader != nil {
+		if minutes, ok := e.minuteLoader(bar.Code); ok && len(minutes) > 0 {
+			for i := fillMinute + 1; i < len(minutes); i++ {
+				if minutes[i].Low < up-amountEpsilon {
+					e.dayBoardBroken = true
+					return
+				}
+			}
+		}
+	}
+	// Daily approximation, or minute data that ended before the close.
+	if bar.Close < up-amountEpsilon {
+		e.dayBoardBroken = true
+	}
+}
+
+// entryTradeContext is entryContext plus the day-level backtest context fields.
+func (e *backtestEngine) entryTradeContext(bar model.SelectionBar, price, up, down float64) tradeContext {
+	ctx := entryContext(bar, price, up, down)
+	ctx.PrevStrategySealRate = e.prevStrategySealRate
+	ctx.HasPrevStrategySeal = e.hasPrevStrategySeal
+	return ctx
+}
+
 func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, price float64, holding int) tradeContext {
 	avg := 0.0
 	if pos.Shares > 0 {
@@ -353,6 +422,7 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 		FreeFloatMktcap: capYi,
 		HoldingDays:     holding, Tranche: pos.Tranches,
 		ConsecutiveCount: derefInt(bar.ConsecutiveCount), PositionReturn: ret,
+		PrevStrategySealRate: e.prevStrategySealRate, HasPrevStrategySeal: e.hasPrevStrategySeal,
 		Board: bar.Board, OpenLimit: ok && openAtLimit(bar, up),
 		OneWord: ok && oneWordUp(bar, up), OneWordDown: ok && oneWordDown(bar, down),
 		TouchedLimit: ok && bar.High >= up-amountEpsilon,
@@ -714,6 +784,8 @@ func (t tradeConditionContext) Number(field string, _ int) (float64, bool) {
 		return float64(c.ConsecutiveCount), true
 	case "position_return":
 		return c.PositionReturn, true
+	case "prev_strategy_seal_rate":
+		return c.PrevStrategySealRate, c.HasPrevStrategySeal
 	}
 	return 0, false
 }

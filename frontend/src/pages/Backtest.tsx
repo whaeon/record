@@ -624,6 +624,7 @@ const SKIP_LABEL: Record<string, string> = {
   max_total: "达到总仓上限",
   no_fill: "未触及成交价",
   no_data: "缺少当日数据",
+  day_broken_board: "当日炸板熔断",
 }
 
 const SIDE_LABEL: Record<string, string> = {
@@ -657,6 +658,8 @@ function buildConfig(
     minCommission: number
     stamp: number
     transfer: number
+    failedBoardStop: boolean
+    minBoardFills: number
   },
   rules: {
     entry: RuleDraft[]
@@ -718,6 +721,10 @@ function buildConfig(
     data: {
       completeness_ratio: form.completeness / 100,
       require_limit_pool: true,
+    },
+    intraday_guard: {
+      failed_board_stop: form.failedBoardStop,
+      min_board_fills: form.minBoardFills,
     },
   }
 }
@@ -805,6 +812,8 @@ export default function BacktestPage() {
   const [maxPositionPct, setMaxPositionPct] = useState(100)
   const [maxTotalPct, setMaxTotalPct] = useState(100)
   const [allowAddOnEntryDay, setAllowAddOnEntryDay] = useState(false)
+  const [failedBoardStop, setFailedBoardStop] = useState(false)
+  const [minBoardFills, setMinBoardFills] = useState(1)
   const [slippage, setSlippage] = useState(0)
   const [completeness, setCompleteness] = useState(90)
   const [commission, setCommission] = useState(0.025)
@@ -859,6 +868,8 @@ export default function BacktestPage() {
           minCommission,
           stamp,
           transfer,
+          failedBoardStop,
+          minBoardFills,
         },
         { entry: entryRules, add: addRules, reduce: reduceRules, clear: clearRules }
       ),
@@ -879,6 +890,8 @@ export default function BacktestPage() {
       minCommission,
       stamp,
       transfer,
+      failedBoardStop,
+      minBoardFills,
       entryRules,
       addRules,
       reduceRules,
@@ -1280,6 +1293,40 @@ export default function BacktestPage() {
                 </p>
               </div>
 
+              <div className="space-y-2 rounded-lg border border-border/60 bg-muted/10 p-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">日内风控：打板炸板熔断</div>
+                    <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
+                      当日建仓/加仓的打板成交达到 N 笔后，若当日已成交打板股炸板，停止后续买入/建仓；减仓、清仓仍允许。
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="开启当日打板炸板熔断"
+                    checked={failedBoardStop}
+                    onChange={(e) => setFailedBoardStop(e.target.checked)}
+                    className="mt-0.5 size-3.5 shrink-0"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <Label htmlFor="bt-board-fills" className="text-xs text-muted-foreground">
+                    允许打板成交
+                  </Label>
+                  <Input
+                    id="bt-board-fills"
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={minBoardFills}
+                    disabled={!failedBoardStop}
+                    onChange={(e) => setMinBoardFills(Math.max(1, Number(e.target.value) || 1))}
+                    className="h-7 w-16"
+                  />
+                  <span className="text-muted-foreground">笔后启用炸板停止</span>
+                </div>
+              </div>
+
               <details className="rounded-lg border border-border/60 bg-muted/10 px-3 py-2">
                 <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
                   资金、仓位与费用
@@ -1672,6 +1719,9 @@ export default function BacktestPage() {
                           : ""}
                         {run.config?.size?.max_total_pct != null
                           ? ` · 总仓上限 ${Math.round(run.config.size.max_total_pct * 100)}%`
+                          : ""}
+                        {run.config?.intraday_guard?.failed_board_stop
+                          ? ` · 日内炸板熔断：打板成交≥${run.config.intraday_guard.min_board_fills ?? 1}笔后若炸板停止后续买入/加仓`
                           : ""}
                       </div>
                       {runRules.length > 0 ? (

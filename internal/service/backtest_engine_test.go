@@ -167,3 +167,193 @@ func TestFromOpenPctEvaluation(t *testing.T) {
 		t.Fatal("position context should match 5% above open")
 	}
 }
+
+func TestComputeStrategySealRate(t *testing.T) {
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{
+		"a": {Code: "a", IsLimitUp: true},
+		"b": {Code: "b", IsFailedLimit: true},
+		"c": {Code: "c", IsST: true, IsLimitUp: true},
+	}}
+	got := computeStrategySealRate(ir, input)
+	if !got.Known || got.Rate != 50 {
+		t.Fatalf("seal rate = %+v, want 50 known", got)
+	}
+	if res := computeStrategySealRate(ir, &SelectionInput{Bars: map[string]model.SelectionBar{}}); res.Known {
+		t.Fatalf("empty day should be missing: %+v", res)
+	}
+	noTouch := &SelectionInput{Bars: map[string]model.SelectionBar{"a": {Code: "a"}}}
+	if res := computeStrategySealRate(ir, noTouch); res.Known {
+		t.Fatalf("no touch day should be missing: %+v", res)
+	}
+}
+
+func TestPrevStrategySealRateRule(t *testing.T) {
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	cfg := defaultBacktestConfig()
+	cfg.Size.InitialCapital = 100_000
+	cfg.Rules = []model.TradeActionRule{
+		{ID: "entry", Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "prev_strategy_seal_rate", Op: "gte", Value: 60.0},
+			{Field: "at_limit_up", Op: "eq", Value: true},
+		}}},
+	}
+	plan := &backtestPlan{dates: []string{"2026-12-01", "2026-12-02"}, eligible: map[string]bool{"2026-12-01": true}}
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{
+		"000001": testBar("000001", 10.4, 11, 10.3, 11, 10),
+	}}
+	e := newBacktestEngine(1, ir, cfg, plan)
+	e.prevStrategySealRate, e.hasPrevStrategySeal = 50, true
+	e.processDay("2026-12-01", 0, input, true)
+	if e.buys != 0 {
+		t.Fatalf("below threshold buys = %d, want 0", e.buys)
+	}
+	e.hasPrevStrategySeal = false
+	e.processDay("2026-12-01", 0, input, true)
+	if e.buys != 0 {
+		t.Fatalf("missing previous seal rate buys = %d, want 0", e.buys)
+	}
+	e.prevStrategySealRate, e.hasPrevStrategySeal = 60, true
+	e.processDay("2026-12-01", 0, input, true)
+	if e.buys != 1 {
+		t.Fatalf("at threshold buys = %d, want 1", e.buys)
+	}
+}
+
+func TestPrevStrategySealRateGateCanReduce(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Rules = []model.TradeActionRule{
+		{ID: "reduce", Action: "reduce", Fraction: 0.5, Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "prev_strategy_seal_rate", Op: "lt", Value: 40.0},
+			{Field: "holding_days", Op: "gte", Value: 1.0},
+		}}},
+	}
+	plan := &backtestPlan{dates: []string{"2026-12-01", "2026-12-02"}}
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
+	e.cash = 100000
+	e.positions["000001"] = &btPosition{
+		Code: "000001", Name: "x", Board: "main", Shares: 1000, Cost: 10000, EntryCost: 10000,
+		Tranches: 1, EntryIndex: 0, LastAddIndex: -1, LastPrice: 10,
+		Lots: []btLot{{Date: "2026-12-01", Shares: 1000, Cost: 10000}},
+	}
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{
+		"000001": {Code: "000001", Board: "main", PreClose: 10, Open: 10, High: 10.2, Low: 9.9, Close: 10},
+	}}
+	e.prevStrategySealRate, e.hasPrevStrategySeal = 30, true
+	e.processDay("2026-12-02", 1, input, false)
+	if e.positions["000001"].Shares != 500 {
+		t.Fatalf("reduce with prev seal rate gate shares = %d, want 500", e.positions["000001"].Shares)
+	}
+}
+
+func TestIntradayFailedBoardGuard(t *testing.T) {
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	broken := func(code string) model.SelectionBar {
+		return testBar(code, 10.4, 11, 10.0, 10.2, 10)
+	}
+	runCase := func(guard model.BacktestIntradayGuard) *backtestEngine {
+		cfg := defaultBacktestConfig()
+		cfg.Size.InitialCapital = 1_000_000
+		cfg.IntradayGuard = guard
+		plan := &backtestPlan{dates: []string{"2026-12-01"}, eligible: map[string]bool{"2026-12-01": true}}
+		e := newBacktestEngine(1, ir, cfg, plan)
+		input := &SelectionInput{Bars: map[string]model.SelectionBar{
+			"000001": broken("000001"),
+			"000002": broken("000002"),
+			"000003": broken("000003"),
+		}}
+		e.processDay("2026-12-01", 0, input, true)
+		return e
+	}
+
+	off := runCase(model.BacktestIntradayGuard{})
+	if off.buys != 3 {
+		t.Fatalf("guard off buys = %d, want 3", off.buys)
+	}
+	n1 := runCase(model.BacktestIntradayGuard{FailedBoardStop: true, MinBoardFills: 1})
+	if n1.buys != 1 || n1.skipped["day_broken_board"] != 2 {
+		t.Fatalf("guard N=1 buys=%d break_skips=%d, want 1/2", n1.buys, n1.skipped["day_broken_board"])
+	}
+	n2 := runCase(model.BacktestIntradayGuard{FailedBoardStop: true, MinBoardFills: 2})
+	if n2.buys != 2 || n2.skipped["day_broken_board"] != 1 {
+		t.Fatalf("guard N=2 buys=%d break_skips=%d, want 2/1", n2.buys, n2.skipped["day_broken_board"])
+	}
+}
+
+func TestIntradayFailedBoardGuardCountsAddsAndAllowsReduce(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.IntradayGuard = model.BacktestIntradayGuard{FailedBoardStop: true, MinBoardFills: 1}
+	cfg.Rules = []model.TradeActionRule{
+		{ID: "reduce", Action: "reduce", Fraction: 0.5, Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "holding_days", Op: "gte", Value: 1.0},
+		}}},
+		{ID: "add", Action: "add", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "holding_days", Op: "gte", Value: 1.0},
+			{Field: "at_limit_up", Op: "eq", Value: true},
+		}}},
+	}
+	plan := &backtestPlan{dates: []string{"2026-12-01", "2026-12-02"}}
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
+	e.cash = 100000
+	for _, code := range []string{"000001", "000002"} {
+		e.positions[code] = &btPosition{
+			Code: code, Name: code, Board: "main", Shares: 1000, Cost: 10000, EntryCost: 10000,
+			Tranches: 1, EntryIndex: 0, LastAddIndex: -1, LastPrice: 10,
+			Lots: []btLot{{Date: "2026-12-01", Shares: 1000, Cost: 10000}},
+		}
+	}
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{
+		"000001": testBar("000001", 10.4, 11, 10.0, 10.2, 10),
+		"000002": testBar("000002", 10.4, 11, 10.0, 10.2, 10),
+	}}
+	e.processDay("2026-12-02", 1, input, false)
+	if e.adds != 1 || e.skipped["day_broken_board"] != 1 {
+		t.Fatalf("adds=%d broken_skips=%d, want 1/1", e.adds, e.skipped["day_broken_board"])
+	}
+	if e.positions["000001"].Shares <= 1000 || e.positions["000002"].Shares >= 1000 {
+		t.Fatalf("expected first add and both reductions preserved: %d/%d",
+			e.positions["000001"].Shares, e.positions["000002"].Shares)
+	}
+	if e.positions["000002"].Tranches != 1 {
+		t.Fatalf("second add should be blocked, tranches=%d", e.positions["000002"].Tranches)
+	}
+}
+
+func TestIntradayFailedBoardGuardMinuteBreak(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "minute"
+	cfg.IntradayGuard = model.BacktestIntradayGuard{FailedBoardStop: true, MinBoardFills: 1}
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
+	bar := model.SelectionBar{Code: "000001", Board: "main", PreClose: 10, Open: 10.5, High: 11, Low: 10, Close: 11}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 10.5, High: 11, Low: 10.4, Close: 10.9},
+		{TS: "10:00", Open: 10.9, High: 11, Low: 10.8, Close: 11},
+		{TS: "10:30", Open: 11, High: 11, Low: 10.95, Close: 11},
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.recordBoardFill(bar, "2026-12-01", 11, "minute", 1)
+	if e.dayBoardFills != 1 || !e.dayBoardBroken || !e.boardBuyBlocked() {
+		t.Fatalf("minute fill after break: fills=%d broken=%v blocked=%v", e.dayBoardFills, e.dayBoardBroken, e.boardBuyBlocked())
+	}
+
+	// A later fill at limit-up where all remaining minutes stay sealed does not
+	// count as broken.
+	e2 := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
+	e2.minuteLoader = func(string) ([]model.MinuteBar, bool) {
+		return []model.MinuteBar{
+			{TS: "09:30", Open: 10.5, High: 11, Low: 10.4, Close: 10.9},
+			{TS: "10:00", Open: 10.9, High: 11, Low: 10.8, Close: 11},
+			{TS: "10:30", Open: 11, High: 11, Low: 11, Close: 11},
+		}, true
+	}
+	e2.recordBoardFill(bar, "2026-12-01", 11, "minute", 1)
+	if e2.dayBoardFills != 1 || e2.dayBoardBroken || e2.boardBuyBlocked() {
+		t.Fatalf("sealed fill: fills=%d broken=%v blocked=%v", e2.dayBoardFills, e2.dayBoardBroken, e2.boardBuyBlocked())
+	}
+}

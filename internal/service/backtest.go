@@ -238,6 +238,24 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), 0, 0)
 	}
 	engine := newBacktestEngine(runID, run.IR, run.Config, plan)
+	usesPrevSeal := tradeRulesUseField(run.Config.Rules, "prev_strategy_seal_rate")
+	sealCache := map[string]strategySealRateResult{}
+	loadSealRate := func(date string) strategySealRateResult {
+		if date == "" {
+			return strategySealRateResult{}
+		}
+		if cached, ok := sealCache[date]; ok {
+			return cached
+		}
+		prevInput, perr := s.selection.loadInput(ctx, date, plan.windows)
+		if perr != nil {
+			sealCache[date] = strategySealRateResult{}
+			return strategySealRateResult{}
+		}
+		res := computeStrategySealRate(run.IR, prevInput)
+		sealCache[date] = res
+		return res
+	}
 	for i, date := range plan.dates {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -270,10 +288,25 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		input, ierr := s.selection.loadInput(ctx, date, plan.windows)
 		if ierr != nil {
 			if errors.Is(ierr, ErrNoSelectionData) {
+				if usesPrevSeal {
+					sealCache[date] = strategySealRateResult{}
+				}
 				engine.markMissingDay(date)
 				continue
 			}
 			return ierr
+		}
+		if usesPrevSeal {
+			sealCache[date] = computeStrategySealRate(run.IR, input)
+			prevDate := ""
+			if i > 0 {
+				prevDate = plan.dates[i-1]
+			} else {
+				prevDate = previousTradingDay(date)
+			}
+			prevRate := loadSealRate(prevDate)
+			engine.prevStrategySealRate = prevRate.Rate
+			engine.hasPrevStrategySeal = prevRate.Known
 		}
 		eligible := plan.eligible[date]
 		if eligible {
@@ -299,6 +332,51 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	}
 	engine.persist(ctx, s.runs)
 	return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), engine.done, len(plan.eligible))
+}
+
+type strategySealRateResult struct {
+	Rate  float64
+	Known bool
+}
+
+// tradeRulesUseField reports whether any rule trigger references field.
+func tradeRulesUseField(rules []model.TradeActionRule, field string) bool {
+	for _, r := range rules {
+		for _, c := range r.Trigger.Conditions {
+			if c.Field == field {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// computeStrategySealRate mirrors the automatic strategy-metric seal rate for a
+// day: picks matching the strategy IR with is_limit_up / (is_limit_up +
+// is_failed_limit) * 100. No touched limit-up or failed picks means the rate is
+// unavailable (the condition core treats it as missing rather than 0).
+func computeStrategySealRate(ir model.StrategyIR, input *SelectionInput) strategySealRateResult {
+	if input == nil || len(ir.Conditions) == 0 {
+		return strategySealRateResult{}
+	}
+	limitUp, failed := 0, 0
+	for _, bar := range input.Bars {
+		ok, _ := EvaluateIR(ir, bar)
+		if !ok {
+			continue
+		}
+		if bar.IsLimitUp {
+			limitUp++
+		}
+		if bar.IsFailedLimit {
+			failed++
+		}
+	}
+	touch := limitUp + failed
+	if touch == 0 {
+		return strategySealRateResult{}
+	}
+	return strategySealRateResult{Rate: float64(limitUp) / float64(touch) * 100, Known: true}
 }
 
 // ---- planning ----
@@ -459,8 +537,9 @@ func defaultBacktestConfig() model.BacktestConfig {
 			MaxPositionPct: 1, MaxTotalPct: 1,
 			MaxTranches: 2, MaxPositions: 3, MinHoldingDays: 1, MaxHoldingDays: 5,
 		},
-		Fees: model.BacktestFees{CommissionRate: 0.00025, MinCommission: 5, StampRate: 0.0005, TransferRate: 0.00001},
-		Data: model.BacktestData{CompletenessRatio: 0.9, RequireLimitPool: true},
+		Fees:          model.BacktestFees{CommissionRate: 0.00025, MinCommission: 5, StampRate: 0.0005, TransferRate: 0.00001},
+		Data:          model.BacktestData{CompletenessRatio: 0.9, RequireLimitPool: true},
+		IntradayGuard: model.BacktestIntradayGuard{MinBoardFills: 1},
 	}
 }
 
@@ -551,6 +630,9 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 			c.Rules[i].Fraction = 1
 		}
 	}
+	if c.IntradayGuard.MinBoardFills <= 0 {
+		c.IntradayGuard.MinBoardFills = 1
+	}
 	// Legacy fields are migration input only.
 	c.Entry = model.TradeRule{}
 	c.Add = model.TradeRule{}
@@ -639,6 +721,9 @@ func validateBacktestConfig(c model.BacktestConfig) error {
 	}
 	if c.Size.MaxTotalPct <= 0 || c.Size.MaxTotalPct > 1 {
 		return fmt.Errorf("%w: max_total_pct must be in (0,1]", ErrInvalidBacktest)
+	}
+	if c.IntradayGuard.MinBoardFills < 1 {
+		return fmt.Errorf("%w: intraday_guard.min_board_fills must be >= 1", ErrInvalidBacktest)
 	}
 	seen := make(map[string]bool, len(c.Rules))
 	for _, r := range c.Rules {

@@ -38,10 +38,11 @@ func (e *backtestEngine) runGroup(
 		}
 		price, ok := 0.0, false
 		mode := "daily"
+		fillMinute := -1
 		if e.minuteLevel != "daily" {
-			p, filled, degraded := e.minuteFill(pos, bar, holding, rule, up, down, false)
+			p, mIdx, filled, degraded := e.minuteFill(pos, bar, holding, rule, up, down, false)
 			if filled {
-				price, ok, mode = p, true, "minute"
+				price, ok, mode, fillMinute = p, true, "minute", mIdx
 			} else if !degraded {
 				continue // matched nothing intraday
 			} else {
@@ -52,6 +53,10 @@ func (e *backtestEngine) runGroup(
 		}
 		if !ok {
 			continue
+		}
+		if action == "add" && e.boardBuyBlocked() {
+			e.bump(skips, "day_broken_board")
+			return false
 		}
 		if action == "add" {
 			price = e.buyFill(price, up, bar.High)
@@ -119,6 +124,7 @@ func (e *backtestEngine) runGroup(
 				Amount: amount, Fee: fee, Reason: "rule:" + rule.ID + "@" + mode,
 				CreatedAt: time.Now().UTC().Format(time.RFC3339),
 			})
+			e.recordBoardFill(bar, date, price, mode, fillMinute)
 			if next := e.nextDate(idx); next != "" {
 				e.seal2Total++
 				e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: pos.Code, Stage: 2})
@@ -204,14 +210,14 @@ func (e *backtestEngine) minuteFill(
 	rule model.TradeActionRule,
 	up, down float64,
 	entry bool,
-) (float64, bool, bool) {
+) (float64, int, bool, bool) {
 	if e.minuteLevel == "daily" || e.minuteLoader == nil {
-		return 0, false, false
+		return 0, -1, false, false
 	}
 	minutes, ok := e.minuteLoader(bar.Code)
 	if !ok || len(minutes) == 0 {
 		e.degradedCodes[bar.Code] = true
-		return 0, false, true
+		return 0, -1, false, true
 	}
 	buySide := entry || rule.Action == "add"
 	for i, m := range minutes {
@@ -244,7 +250,7 @@ func (e *backtestEngine) minuteFill(
 			if ok, _ := EvaluateIR(e.ir, tb); !ok {
 				continue
 			}
-			ctx := entryContext(bar, price, up, down)
+			ctx := e.entryTradeContext(bar, price, up, down)
 			if !evalTradeRule(rule.Trigger, ctx) {
 				continue
 			}
@@ -254,9 +260,9 @@ func (e *backtestEngine) minuteFill(
 				continue
 			}
 		}
-		return price, true, false
+		return price, i, true, false
 	}
-	return 0, false, false
+	return 0, -1, false, false
 }
 
 // collectEntries returns one candidate per unheld stock, using the first
@@ -283,15 +289,16 @@ func (e *backtestEngine) collectEntries(input *SelectionInput, date string, skip
 				continue
 			}
 			mode := "daily"
+			minuteIndex := -1
 			if e.minuteLevel != "daily" {
-				if p, filled, degraded := e.minuteFill(nil, bar, 0, rule, up, down, true); filled {
-					price, mode = p, "minute"
+				if p, mIdx, filled, degraded := e.minuteFill(nil, bar, 0, rule, up, down, true); filled {
+					price, mode, minuteIndex = p, "minute", mIdx
 				} else if !degraded {
 					continue // daily range matched but no minute did
 				}
 			}
 			price = e.buyFill(price, up, bar.High)
-			out = append(out, btCandidate{Bar: bar, Limit: price, RuleID: rule.ID, Mode: mode, Fillable: true, Size: rule.Size})
+			out = append(out, btCandidate{Bar: bar, Limit: price, RuleID: rule.ID, Mode: mode, MinuteIndex: minuteIndex, Fillable: true, Size: rule.Size})
 			break
 		}
 	}
@@ -319,7 +326,7 @@ func (e *backtestEngine) solveEntry(
 		if ok, _ := EvaluateIR(e.ir, tb); !ok {
 			continue
 		}
-		ctx := entryContext(bar, p, up, down)
+		ctx := e.entryTradeContext(bar, p, up, down)
 		if !evalTradeRule(rule.Trigger, ctx) {
 			continue
 		}

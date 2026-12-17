@@ -49,6 +49,11 @@ export type TradeActionRule = {
   size?: TradeSize
 }
 
+export type BacktestIntradayGuard = {
+  failed_board_stop?: boolean
+  min_board_fills?: number
+}
+
 export type BacktestConfig = {
   version?: number
   rules?: TradeActionRule[]
@@ -64,6 +69,7 @@ export type BacktestConfig = {
     completeness_ratio: number
     require_limit_pool: boolean
   }
+  intraday_guard?: BacktestIntradayGuard
 }
 
 export type BacktestSummary = {

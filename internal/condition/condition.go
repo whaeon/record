@@ -125,6 +125,7 @@ var (
 		{ID: "window_range_pct", Label: "区间高低差(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 日区间高低差（%）"},
 		{ID: "window_amplitude_pct", Label: "区间振幅(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 日区间振幅（同花顺口径，%）"},
 		// ---- trade-trigger-only fields ----
+		{ID: "prev_strategy_seal_rate", Label: "前一日策略封板率(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "前一交易日该策略自动指标封板率（%）= 涨停/(涨停+炸板)×100"},
 		{ID: "holding_days", Label: "持有交易日", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "持有交易日"},
 		{ID: "prev_sealed", Label: "前日封板", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "前一交易日收盘封板"},
 		{ID: "one_word", Label: "一字板", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownClose, Missing: missingExclude, Explain: "一字涨停板"},

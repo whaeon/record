@@ -89,17 +89,26 @@ type BacktestExecution struct {
 	Level string `json:"level"`
 }
 
+// BacktestIntradayGuard controls same-day portfolio risk rules. Currently it
+// stops later open/add attempts after a day's board fill breaks once at least
+// MinBoardFills board fills (open + add) have occurred; reduce/clear stay free.
+type BacktestIntradayGuard struct {
+	FailedBoardStop bool `json:"failed_board_stop"`
+	MinBoardFills   int  `json:"min_board_fills"`
+}
+
 type BacktestConfig struct {
-	Version   int               `json:"version"`
-	Execution BacktestExecution `json:"execution"`
-	Rules     []TradeActionRule `json:"rules"`
-	Fill      BacktestFill      `json:"fill"`
-	Size      BacktestSize      `json:"size"`
-	Fees      BacktestFees      `json:"fees"`
-	Data      BacktestData      `json:"data"`
-	Entry     TradeRule         `json:"entry,omitempty"`
-	Add       TradeRule         `json:"add,omitempty"`
-	Exit      []TradeRule       `json:"exit,omitempty"`
+	Version       int                   `json:"version"`
+	Execution     BacktestExecution     `json:"execution"`
+	Rules         []TradeActionRule     `json:"rules"`
+	Fill          BacktestFill          `json:"fill"`
+	Size          BacktestSize          `json:"size"`
+	Fees          BacktestFees          `json:"fees"`
+	Data          BacktestData          `json:"data"`
+	IntradayGuard BacktestIntradayGuard `json:"intraday_guard,omitempty"`
+	Entry         TradeRule             `json:"entry,omitempty"`
+	Add           TradeRule             `json:"add,omitempty"`
+	Exit          []TradeRule           `json:"exit,omitempty"`
 }
 
 // BacktestSummary is the run-level result. Per-order and per-day detail lives

@@ -325,7 +325,7 @@ func TestMinuteFillOrdering(t *testing.T) {
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "pct_chg", Op: "gte", Value: 5.0},
 	}}}
-	price, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
+	price, _, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
 	if degraded || !ok || price != 10.5 {
 		t.Fatalf("minute fill = %v/%v/%v, want 10.5/true/false", price, ok, degraded)
 	}
@@ -347,7 +347,7 @@ func TestMinuteLockedLimitUp(t *testing.T) {
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "at_limit_up", Op: "eq", Value: true},
 	}}}
-	price, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
+	price, _, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
 	if degraded || !ok || price != 11 {
 		t.Fatalf("locked limit-up fill = %v/%v/%v, want 11/true/false", price, ok, degraded)
 	}
@@ -368,7 +368,7 @@ func TestMinuteLockedLimitDown(t *testing.T) {
 	rule := model.TradeActionRule{Action: "clear", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "holding_days", Op: "gte", Value: 1.0},
 	}}}
-	price, ok, degraded := e.minuteFill(pos, bar, 1, rule, 11, 9, false)
+	price, _, ok, degraded := e.minuteFill(pos, bar, 1, rule, 11, 9, false)
 	if degraded || !ok || price != 9.1 {
 		t.Fatalf("locked limit-down fill = %v/%v/%v, want 9.1/true/false", price, ok, degraded)
 	}
@@ -386,7 +386,7 @@ func TestMinuteDegraded(t *testing.T) {
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "at_limit_up", Op: "eq", Value: true},
 	}}}
-	if _, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true); ok || !degraded {
+	if _, _, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true); ok || !degraded {
 		t.Fatalf("degraded = %v/%v, want false/true", ok, degraded)
 	}
 	if !e.degradedCodes["000001"] {

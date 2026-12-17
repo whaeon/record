@@ -48,7 +48,7 @@ func TestRegistryCoversSelectionAndTradeFields(t *testing.T) {
 		"holding_days", "prev_sealed", "one_word", "touched_limit", "sealed",
 		"price", "limit_price", "limit_up", "limit_down", "at_limit_up",
 		"at_limit_down", "one_word", "one_word_up", "one_word_down", "opened_after_seal",
-		"from_open_pct",
+		"from_open_pct", "prev_strategy_seal_rate",
 	} {
 		meta, ok := Lookup(id)
 		if !ok {
@@ -84,6 +84,12 @@ func TestValidationDomainsAndTiming(t *testing.T) {
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "prev_consecutive_count", Op: "eq", Value: 1.0}}, trade); err == nil {
 		t.Fatal("prev_consecutive_count accepted in trade rules")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "prev_strategy_seal_rate", Op: "gte", Value: 60.0}}, trade); err != nil {
+		t.Fatalf("prev_strategy_seal_rate rejected in trade rules: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "prev_strategy_seal_rate", Op: "gte", Value: 60.0}}, screen); err == nil {
+		t.Fatal("prev_strategy_seal_rate accepted in screening")
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "holding_days", Op: "gte", Value: 1.0}}, screen); err == nil {
 		t.Fatal("trade-only field accepted in screening")
@@ -173,6 +179,7 @@ func TestExplainCondition(t *testing.T) {
 		{Condition{Field: "open_limit", Op: "eq", Value: false}, "开盘价 ≠ 涨停价"},
 		{Condition{Field: "prev_limit_up", Op: "eq", Value: true}, "昨日涨停"},
 		{Condition{Field: "prev_consecutive_count", Op: "eq", Value: 1.0}, "昨日连板数 = 1"},
+		{Condition{Field: "prev_strategy_seal_rate", Op: "gte", Value: 60.0}, "前一日策略封板率(%) ≥ 60"},
 		{Condition{Field: "window_amplitude_pct", Op: "gt", Window: 10, Value: 15.0}, "近10日区间振幅(%) > 15"},
 		{Condition{Field: "free_float_mktcap", Op: "between", Value: []any{20.0, 150.0}}, "自由流通市值(亿) 20 ~ 150"},
 		{Condition{Field: "board", Op: "in", Value: []any{"main", "gem"}}, "板块 ∈ 主板/创业板"},
