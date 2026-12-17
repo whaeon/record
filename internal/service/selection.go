@@ -240,6 +240,7 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 	if err != nil {
 		return nil, err
 	}
+	hasFailedPool := false
 	for _, l := range limits {
 		bar, ok := input.Bars[l.Code]
 		if !ok {
@@ -250,6 +251,7 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 			bar.IsLimitUp = true
 			bar.ConsecutiveCount = l.ConsecutiveCount
 		case "failed":
+			hasFailedPool = true
 			bar.IsFailedLimit = true
 			bar.ConsecutiveCount = l.ConsecutiveCount
 		case "limit_down":
@@ -258,6 +260,12 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 			continue
 		}
 		input.Bars[l.Code] = bar
+	}
+	// 同花顺历史回退的 limit_pool 只有涨停/跌停行，没有炸板池（上游东财接口只保留
+	// 最近 30 个交易日）。这些日期用已有日线 OHLC 按相同涨停价口径补算炸板：
+	// 非 ST、最高价触及涨停价且收盘未封住。最新有上游炸板池的日期仍以池为准。
+	if !hasFailedPool {
+		applyDerivedFailedLimits(input, date)
 	}
 
 	if len(windows) > 0 {
@@ -324,6 +332,27 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows [
 		input.Datasets = append(input.Datasets, dv)
 	}
 	return input, nil
+}
+
+// applyDerivedFailedLimits fills IsFailedLimit from daily OHLC when the day's
+// limit_pool has no failed rows (historical THS fallback). It follows the pool
+// convention of ignoring ST names and uses the board/ST-aware limit price rounded
+// to the cent as-of date; a session that touched the limit-up price (high) but
+// closed below it (close) is 炸板.
+func applyDerivedFailedLimits(input *SelectionInput, date string) {
+	for code, bar := range input.Bars {
+		if bar.IsST || bar.IsLimitUp || bar.IsFailedLimit || bar.PreClose <= 0 || bar.High <= 0 || bar.Close <= 0 {
+			continue
+		}
+		up, _, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
+		if !ok {
+			continue
+		}
+		if bar.High >= up-amountEpsilon && bar.Close < up-amountEpsilon {
+			bar.IsFailedLimit = true
+			input.Bars[code] = bar
+		}
+	}
 }
 
 // applyPreviousLimitUp attaches the previous trading day's limit-up pool to

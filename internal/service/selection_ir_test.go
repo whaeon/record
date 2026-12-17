@@ -82,3 +82,30 @@ func TestApplyPreviousLimitUp(t *testing.T) {
 		t.Fatalf("000003 = %+v", input.Bars["000003"])
 	}
 }
+
+func TestApplyDerivedFailedLimits(t *testing.T) {
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{
+		"main_failed": {Code: "main_failed", Board: "main", PreClose: 10, High: 11.0, Close: 10.5},
+		"main_sealed": {Code: "main_sealed", Board: "main", PreClose: 10, High: 11.0, Close: 11.0},
+		"main_below":  {Code: "main_below", Board: "main", PreClose: 10, High: 10.9, Close: 10.2},
+		"main_st":     {Code: "main_st", Board: "main", IsST: true, PreClose: 10, High: 10.5, Close: 10.1},
+		"gem_failed":  {Code: "gem_failed", Board: "gem", PreClose: 10, High: 12.0, Close: 11.0},
+		"gem_below":   {Code: "gem_below", Board: "gem", PreClose: 10, High: 11.9, Close: 11.0},
+		"bse_failed":  {Code: "bse_failed", Board: "bse", PreClose: 10, High: 13.0, Close: 12.9},
+	}}
+	applyDerivedFailedLimits(input, "2026-10-30")
+	want := map[string]bool{
+		"main_failed": true,
+		"main_sealed": false,
+		"main_below":  false,
+		"main_st":     false,
+		"gem_failed":  true,
+		"gem_below":   false,
+		"bse_failed":  true,
+	}
+	for code, expected := range want {
+		if got := input.Bars[code].IsFailedLimit; got != expected {
+			t.Fatalf("%s IsFailedLimit=%v, want %v", code, got, expected)
+		}
+	}
+}
