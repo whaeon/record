@@ -425,8 +425,7 @@ export default function MetricsChart() {
   // does not keep stale pre-backfill values (mirrors MarketOverviewPanel).
   useEffect(() => {
     let lastRun = 0
-    const refresh = () => {
-      if (document.visibilityState === "hidden") return
+    const reload = () => {
       const now = Date.now()
       if (now - lastRun < 800) return
       lastRun = now
@@ -438,13 +437,22 @@ export default function MetricsChart() {
         .then((list) => setNoteDates(new Set(list.filter((n) => n.content.trim()).map((n) => n.date))))
         .catch(() => {})
     }
+    const refresh = () => {
+      if (document.visibilityState === "hidden") return
+      reload()
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "metrics.refresh") reload()
+    }
     window.addEventListener("focus", refresh)
+    window.addEventListener("storage", onStorage)
     const onVisibility = () => {
       if (document.visibilityState === "visible") refresh()
     }
     document.addEventListener("visibilitychange", onVisibility)
     return () => {
       window.removeEventListener("focus", refresh)
+      window.removeEventListener("storage", onStorage)
       document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [])

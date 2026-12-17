@@ -50,6 +50,16 @@ const BOARD_LABEL: Record<string, string> = {
 
 const HISTORY_DAYS = 30
 
+// Let other open tabs (the review chart) know auto metrics/snapshots changed so
+// they refresh without waiting for a manual page reload.
+function notifyMetricsChanged() {
+  try {
+    window.localStorage.setItem("metrics.refresh", `${Date.now()}:${Math.random()}`)
+  } catch {
+    // localStorage may be unavailable; the chart still refreshes on focus.
+  }
+}
+
 function addDaysISO(iso: string, days: number): string {
   const [y, m, d] = iso.split("-").map(Number)
   const dt = new Date(y, m - 1, d + days)
@@ -263,6 +273,7 @@ export default function TrackingPage() {
             await loadDays(strategyID, historyFrom, historyTo)
             await loadPicks(strategyID, date)
           }
+          notifyMetricsChanged()
           toast.success(`补齐结束：${cur.status}（完成 ${cur.done_days}/${cur.total_days} 天）`)
           return
         }
@@ -278,6 +289,7 @@ export default function TrackingPage() {
     try {
       await runStrategyAutoMetrics(strategyID, date)
       toast.success(`已按「${strategy?.name ?? strategyID}」重算 ${date} 的选股与命中票快照`)
+      notifyMetricsChanged()
       await loadDays(strategyID)
       await loadPicks(strategyID, date)
     } catch (err) {
