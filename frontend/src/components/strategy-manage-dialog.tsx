@@ -616,7 +616,7 @@ export function StrategyManageDialog({
                                     key={`${step.field}-${i}`}
                                     className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]"
                                   >
-                                    {conditionText(step, irSchema)}
+                                    {step.explain || parsed.explanation[i] || conditionText(step, irSchema)}
                                     <span className="font-semibold tabular-nums">{step.count}</span>
                                     <span className="text-muted-foreground">只</span>
                                   </span>

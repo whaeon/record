@@ -237,7 +237,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 规则：无选股数据（`no_data`）时不写空快照；历史读取只读快照，不用当前数据重算
 - 规则：`total_picks` 由快照行数派生；与同日 `strategy_metrics` 的手动值可能不同，读取接口同时返回 `metric_total` / `metric_source` 供前端提示
 - 规则（T-84）：`evidence` 在选股时由 IR 求值产生并随快照冻结；历史读取不重算，策略修改不影响历史依据；缺少输入（如无自由流通市值）标记为缺数据且判定不通过
-- 条件漏斗（T-84）：每次选股另存 `selection_funnels(date, strategy_id, funnel, ir_version, created_at)`，`funnel` 为按 IR 顺序的累计计数 `[{field, op, window?, window2?, value, count}]`——每一项表示「通过该条件及之前所有条件」的票数，最后一项等于 `total_picks`；页面在筛选依据区展示为「非ST 5386 只」形式
+- 条件漏斗（T-84）：每次选股另存 `selection_funnels(date, strategy_id, funnel, ir_version, created_at)`，`funnel` 为按 IR 顺序的累计计数 `[{field, op, window?, window2?, value, explain, count}]`（`explain` 为服务端生成的中文条件说明，供前端直接展示）——每一项表示「通过该条件及之前所有条件」的票数，最后一项等于 `total_picks`；页面在筛选依据区展示为「非ST 5386 只」形式
 
 ### backtest_runs / backtest_orders / backtest_daily（策略回测）［已实现·T-88］
 - 回测是可选功能，只由用户显式创建；**不写 strategy_metrics / selection_picks**，不参与定时调度、自动选股和导出指标聚合。
@@ -666,7 +666,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PUT    /api/strategies/:id/active ［已实现］　body `{ "is_active": true|false }`；停用不删历史数据、不生成 revision
 - DELETE /api/strategies/:id?confirm=true ［已实现］　未带 confirm 且存在关联数据 409；带 confirm 级联删除
 - GET    /api/strategies/:id/revisions ［已实现］　changed_at 倒序，每条含 detail、ir 与 params 快照
-- GET    /api/strategies/:id/picks ［已实现·T-80/T-101］　查询参数 `date`（必填）、`forward_days`（可选，0–5，缺省 3）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照，`funnel` 为条件漏斗 `[{field, op, window?, window2?, value, count}]`（累计通过票数），`picks[].evidence` 为逐条件判定明细 `[{field, op, window?, window2?, value, actual, pass, missing?}]`；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404。T-101：`forward_days` 指定「后续表现」列数（命中日之后的交易日数，缺省 3、最多 5）；返回 `forward_dates`（仅包含确有行情的日期）与每只票的 `forward:[{date, close, pct_chg}]`（逐日自身涨跌幅，不计算累计值/相邻差值）；某日无行情的票该日 `close=0`；越界 400。另返回同日指标的手动值 `metric_total / metric_limit_up / metric_failed_limit`，供「显示手动录入」使用
+- GET    /api/strategies/:id/picks ［已实现·T-80/T-101］　查询参数 `date`（必填）、`forward_days`（可选，0–5，缺省 3）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照，`funnel` 为条件漏斗 `[{field, op, window?, window2?, value, explain, count}]`（累计通过票数与服务端中文条件说明），`picks[].evidence` 为逐条件判定明细 `[{field, op, window?, window2?, value, actual, pass, missing?}]`；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404。T-101：`forward_days` 指定「后续表现」列数（命中日之后的交易日数，缺省 3、最多 5）；返回 `forward_dates`（仅包含确有行情的日期）与每只票的 `forward:[{date, close, pct_chg}]`（逐日自身涨跌幅，不计算累计值/相邻差值）；某日无行情的票该日 `close=0`；越界 400。另返回同日指标的手动值 `metric_total / metric_limit_up / metric_failed_limit`，供「显示手动录入」使用
 - GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up}]`，按日期倒序，最多 200 条；快照包含 `selection_funnels` 中已计算但 0 命中的日期（`total=0`），只有未计算的日子不出现在列表中；策略不存在 404
 
 ### 指标

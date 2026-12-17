@@ -476,7 +476,10 @@ func evaluateFunnel(ir model.StrategyIR, bars map[string]model.SelectionBar) []m
 	}
 	steps := make([]model.FunnelStep, len(ir.Conditions))
 	for i, c := range ir.Conditions {
-		steps[i] = model.FunnelStep{Field: c.Field, Op: c.Op, Window: c.Window, Window2: c.Window2, Value: c.Value}
+		steps[i] = model.FunnelStep{
+			Field: c.Field, Op: c.Op, Window: c.Window, Window2: c.Window2,
+			Value: c.Value, Explain: condition.ExplainCondition(c),
+		}
 	}
 	for _, bar := range bars {
 		pass := true

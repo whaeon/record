@@ -312,6 +312,7 @@ type FunnelStep struct {
 	Window  int    `json:"window,omitempty"`
 	Window2 int    `json:"window2,omitempty"`
 	Value   any    `json:"value"`
+	Explain string `json:"explain,omitempty"`
 	Count   int    `json:"count"`
 }
 

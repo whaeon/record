@@ -45,6 +45,12 @@ func TestSelectionMAFields(t *testing.T) {
 	if !ok || res[0].Window != 5 || res[0].Window2 != 10 || math.Abs(res[0].Actual.(float64)-(-100.0/11.0)) > 1e-6 {
 		t.Fatalf("window2 evidence: ok=%v res=%+v", ok, res[0])
 	}
+
+	// Funnel steps carry a server-rendered Chinese explanation for the UI.
+	steps := evaluateFunnel(maReq("ma_compare_pct", "gt", 5, 10, 0.0), map[string]model.SelectionBar{"000001": bar})
+	if len(steps) != 1 || steps[0].Explain != "5日线相对10日线(%) > 0" || steps[0].Window != 5 || steps[0].Window2 != 10 {
+		t.Fatalf("funnel explain/window2: %+v", steps)
+	}
 }
 
 func TestSelectionMACrossFields(t *testing.T) {

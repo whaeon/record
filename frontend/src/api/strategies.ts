@@ -207,6 +207,7 @@ export type FunnelStep = {
   window?: number
   window2?: number
   value: unknown
+  explain?: string
   count: number
 }
 
