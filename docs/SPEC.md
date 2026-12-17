@@ -1,6 +1,6 @@
 # SPEC · 产品规格
 
-> 最后更新：2026-12-16
+> 最后更新：2026-12-17
 > 本文件是技术栈、数据模型、API 契约的唯一来源。变更必须同步本文件并在 CHANGELOG 记录。
 > 字段标注：［已确认］当前生效 ｜［待实现］已定义、尚未落地
 > 接口标注：［已实现］当前生效 ｜［待实现］已定义、尚未落地
@@ -79,7 +79,7 @@
 Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编辑器（TipTap / Lexical / Milkdown / ProseMirror）。
 
 ## 模块划分
-1. 策略回顾：大盘全景 + 历史图表工作台；大盘全景标题行提供个股搜索（结果下拉，选中打开个股详情弹窗），指标录入与策略 CRUD 为页内弹窗，无独立策略页、无每日明细表；工具栏可切换「手动 / 自动」指标来源，至少保留一个指标（取消最后一个时回退默认「封板率」），历史存储中的空指标选择也按默认处理；自动模式下区间无数据时提示可在策略追踪页「历史 → 补齐历史」生成并提供跳转入口
+1. 策略回顾：大盘全景 + 历史图表工作台；大盘全景标题行提供个股搜索（结果下拉，选中打开个股详情弹窗），指标录入与策略 CRUD 为页内弹窗，无独立策略页、无每日明细表；工具栏可切换「手动 / 自动」指标来源，至少保留一个指标（取消最后一个时回退默认「封板率」），历史存储中的空指标选择也按默认处理；自动模式下区间无数据时提示可在策略追踪页「历史 → 补齐历史」生成并提供跳转入口；窗口重新聚焦/页面恢复可见时自动刷新指标、指标日期与复盘日期，若当前处于「本月/近两月/全部」预设则同步扩展日期范围，补齐历史后无需手动刷新即可看到自动图表结果
 2. 复盘记录：按日期的 Markdown 编辑与预览，左侧记录列表
 3. 全局：三主题切换（跟随系统/黑夜/白天，默认跟随系统）；导航两项：策略回顾 / 复盘记录；未登录进入登录页，业务页不可用；导航提供退出
 4. 数据源服务：独立进程，负责全市场行情数据的采集、规范化与写库（`datasource` schema）；对外按数据集提供通用 API，源差异封装在 Provider 适配层
@@ -209,13 +209,13 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - failed_limit_count INTEGER NOT NULL DEFAULT 0
 - source TEXT NOT NULL DEFAULT 'manual'　—— manual / auto，区分手动录入与自动计算
 - provenance TEXT NOT NULL DEFAULT ''　—— auto 行的来源留痕（JSON：`{strategy_id, strategy_updated, datasets:[{name, schema_version, rows}]}`）；manual 行保留其被修正前的最后一版 auto provenance
-- auto_total_picks / auto_limit_up_count / auto_failed_limit_count INTEGER　—— 人工修正留痕：首次由 auto 改为 manual 时快照修正前的三列自动值；未修正为 NULL
+- auto_total_picks / auto_limit_up_count / auto_failed_limit_count INTEGER　—— 自动计算留痕：最近一次自动计算（选股/补齐/重算）的三列自动值；自动计算遇到已有 manual 行时也会写入（不覆盖 manual 当前值），人工修正时保留并随后续自动计算更新；从未自动计算过为 NULL
 - corrected_at TEXT NOT NULL DEFAULT ''　—— 人工修正时间（ISO8601）；未修正为空
 - UNIQUE(date, strategy_id)
 - 索引：idx_metrics_date_strategy (date, strategy_id)
 - 规则：只存 strategy_id，展示时 JOIN strategies 取当前名称；策略改名后历史指标显示新名称（已确认接受）
-- 规则：PUT 更新时若原 source 为 auto，更新后置为 manual，并把修正前的三列自动值快照进 auto_* 列、写入 corrected_at，同时保留 auto 行的 provenance；对已是 manual 的行再次修正，保留首次记录的 auto_* 快照与 corrected_at，只更新当前值
-- 规则：自动写入（source=auto）按 (date, strategy_id) 幂等；已存在的 manual 行不被覆盖，保留原值（返回 kept_manual）
+- 规则：PUT 更新时若原 source 为 auto，更新后置为 manual，并把当前三列自动值保留在 auto_* 列、写入 corrected_at，同时保留 auto 行的 provenance；对已是 manual 的行再次修正，保留 auto_* 与 corrected_at（auto_* 随后续自动计算更新），只更新当前值
+- 规则：自动写入（source=auto）按 (date, strategy_id) 幂等；已存在的 manual 行不被覆盖，保留原值（返回 kept_manual），同时把本次自动计算的三列写入 auto_* 留痕，供 `GET /api/metrics?source=auto` 读取（自动图表不会因补齐历史遇到 manual 行而缺天或与历史快照对不上）
 - 规则：修正痕迹（原自动值 + 修正时间）通过 GET /api/metrics 返回并在图表 tooltip 展示，可追溯
 
 ### selection_picks（策略命中票快照）［已实现·T-80］
@@ -670,7 +670,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up}]`，按日期倒序，最多 200 条；快照包含 `selection_funnels` 中已计算但 0 命中的日期（`total=0`），只有未计算的日子不出现在列表中；策略不存在 404
 
 ### 指标
-- GET  /api/metrics?from=&to=&strategy_id=&source= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate（当日任一条 source=auto 则聚合 source=auto）；省略或数字为单策略/未筛选明细；`source=manual|auto` 只看对应来源（回顾页通过「手动 / 自动」切换传入，默认 `auto`）；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source
+- GET  /api/metrics?from=&to=&strategy_id=&source= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate，数字为单策略、省略为未筛选明细；`source=manual|auto` 只看对应来源（回顾页通过「手动 / 自动」切换传入，默认 `auto`）：`auto` 返回自动计算结果——auto 行用当前值，manual 行若有 auto_* 留痕则投影为 source=auto 并使用 auto_* 三列（不返回 corrected_at 与 auto_* 审计字段），从未自动计算的 manual 行不出现；`manual` 返回 manual 行的手动值并保留 auto_*/corrected_at 审计字段；未传 source 返回原始行（当日聚合任一条 auto 则 source=auto）；strategy_id=all 的过滤/投影语义同上；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source
 - POST /api/metrics ［待实现］　date+strategy_id 冲突 409 + 已有记录体（含 id）
 - PUT  /api/metrics/:id ［待实现］
 - GET  /api/metrics/dates ［待实现］　已有指标日期，升序去重
@@ -691,7 +691,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   10. 价格上限：`close <= max_price`
 - 统计口径：total_picks = 通过全部条件的代码数；limit_up_count / failed_limit_count 为 picks 中命中 `limit_pool` 对应状态的数量。
 - 判定明细（T-84）：对每只命中票输出每个 IR 条件的实际值与是否通过（缺输入记 missing），随快照保存到 `selection_picks.evidence`；同时按条件顺序计算累计漏斗并存 `selection_funnels`，页面展示「非ST 5386 只」这类逐条件剩余票数。
-- 写库与幂等：按 (date, strategy_id) upsert 到 `strategy_metrics`，写 `source='auto'` 及 provenance；重复执行同参数结果为 update，不产生重复行；若目标行已是 `manual`，保留原值并返回 `kept_manual`。
+- 写库与幂等：按 (date, strategy_id) upsert 到 `strategy_metrics`，写 `source='auto'` 及 provenance；重复执行同参数结果为 update，不产生重复行；若目标行已是 `manual`，保留手工值并返回 `kept_manual`，同时把本次自动三列写入 auto_* 留痕（快照仍按引擎结果落库，`source=auto` 自动图表读取该留痕）。
 - POST /api/selection/run　［已实现］　body `{date, strategy_ids?}`；无 strategy_ids 时对全部启用策略计算。返回 `{date, results:[SelectionResult]}`；`SelectionResult` 含 date、strategy_id、strategy_name、status（computed / written / kept_manual）、total_picks、limit_up_count、failed_limit_count、funnel（条件累计计数）、picks、datasets（各数据集 schema_version / rows 版本快照）。错误：date 非法 400 `invalid_params`；`daily_bars` 缺失 422 `no_data`；无启用策略 422 `no_active_strategies`；数据源服务不可用 503 `datasource_unavailable`。
 - POST /api/strategies/:id/auto　［已实现］　body `{date}`；对单个策略计算并写库，返回单个 `SelectionResult`；策略不存在 404。错误码同上。
 - 已移除（T-116）：普通用户解析词条/未识别接口 `GET/POST /api/parse/lexicon`、`PUT /api/parse/lexicon/:id/enabled`、`DELETE /api/parse/lexicon/:id`、`GET /api/parse/unknowns`、`POST /api/parse/unknowns/status` 与前端 `/parse-lexicon` 页面/导航/`api/parse.ts` 均已删除；未识别管理改走 `/api/admin/parse/unknowns*`。

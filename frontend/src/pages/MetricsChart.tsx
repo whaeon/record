@@ -420,6 +420,54 @@ export default function MetricsChart() {
       .catch(() => {})
   }, [])
 
+  // A screening/backfill job or a manual entry can finish while this page is
+  // open in another tab/window. Refresh on focus/visibility so the auto chart
+  // does not keep stale pre-backfill values (mirrors MarketOverviewPanel).
+  useEffect(() => {
+    let lastRun = 0
+    const refresh = () => {
+      if (document.visibilityState === "hidden") return
+      const now = Date.now()
+      if (now - lastRun < 800) return
+      lastRun = now
+      setReloadTick((n) => n + 1)
+      listMetricDates()
+        .then(setExistingDates)
+        .catch(() => {})
+      listNotes()
+        .then((list) => setNoteDates(new Set(list.filter((n) => n.content.trim()).map((n) => n.date))))
+        .catch(() => {})
+    }
+    window.addEventListener("focus", refresh)
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refresh()
+    }
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => {
+      window.removeEventListener("focus", refresh)
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
+  }, [])
+
+  // When dates arrive after a backfill (e.g. while a preset was active), extend
+  // the preset's URL range so newly generated auto metrics are included without
+  // requiring the user to re-click the preset.
+  useEffect(() => {
+    if (!datesReady || !pinnedPreset) return
+    let next: { from: string; to: string } | null = null
+    if (pinnedPreset === "month") next = clipRangeToExistingDates(thisMonthTradingRange(), existingDates)
+    else if (pinnedPreset === "2months") next = clipRangeToExistingDates(lastTwoMonthsTradingRange(), existingDates)
+    else if (pinnedPreset === "all") next = allTradingRange(existingDates)
+    if (!next || (next.from === from && next.to === to)) return
+    const q = new URLSearchParams(searchParams)
+    q.set("from", next.from)
+    q.set("to", next.to)
+    const sid = selectedIds.length === 1 ? selectedIds[0] : "all"
+    q.set("strategy_id", sid === "all" ? "all" : String(sid))
+    if (focusDate) q.set("date", focusDate)
+    setSearchParams(q, { replace: true })
+  }, [existingDates, datesReady, pinnedPreset, from, to, searchParams, focusDate, selectedIds, setSearchParams])
+
   useEffect(() => {
     let cancelled = false
     setLoading(true)

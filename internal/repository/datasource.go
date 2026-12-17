@@ -1068,6 +1068,17 @@ func (r *MetricRepository) UpsertAuto(ctx context.Context, m *model.StrategyMetr
 		return "", err
 	}
 	if err == nil && existingSource == "manual" {
+		// Preserve the manual row's values/source, but record the freshly
+		// computed auto result so source=auto (backfill/scheduled/auto chart) can
+		// show values that match the selection snapshot instead of a gap.
+		if _, uerr := q(ctx, r.db).ExecContext(ctx,
+			`UPDATE strategy_metrics
+			    SET auto_total_picks = $1, auto_limit_up_count = $2, auto_failed_limit_count = $3
+			  WHERE id = $4`,
+			m.TotalPicks, m.LimitUpCount, m.FailedLimitCount, existingID,
+		); uerr != nil {
+			return "", uerr
+		}
 		return "kept_manual", nil
 	}
 	if err == sql.ErrNoRows {

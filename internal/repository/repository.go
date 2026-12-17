@@ -415,7 +415,13 @@ func (r *MetricRepository) List(ctx context.Context, from, to string, strategyID
 		args = append(args, strategyID)
 		query += fmt.Sprintf(` AND m.strategy_id = $%d`, len(args))
 	}
-	if source != "" {
+	if source == "auto" {
+		// A manual row may coexist with automatic calculations. When the
+		// automatic columns have been recorded (backfill/scheduled/manual
+		// recompute), expose that effective auto result under source=auto without
+		// overwriting the manual row's own numbers.
+		query += ` AND (m.source = 'auto' OR (m.source = 'manual' AND m.auto_total_picks IS NOT NULL AND m.auto_limit_up_count IS NOT NULL AND m.auto_failed_limit_count IS NOT NULL))`
+	} else if source != "" {
 		args = append(args, source)
 		query += fmt.Sprintf(` AND m.source = $%d`, len(args))
 	}
@@ -433,18 +439,43 @@ func (r *MetricRepository) List(ctx context.Context, from, to string, strategyID
 		if err != nil {
 			return nil, err
 		}
+		if source == "auto" && m.Source == "manual" {
+			if m.AutoTotalPicks == nil || m.AutoLimitUpCount == nil || m.AutoFailedLimitCount == nil {
+				return nil, fmt.Errorf("manual metric %d has incomplete auto values", m.ID)
+			}
+			m.TotalPicks = *m.AutoTotalPicks
+			m.LimitUpCount = *m.AutoLimitUpCount
+			m.FailedLimitCount = *m.AutoFailedLimitCount
+			m.Source = "auto"
+			m.CorrectedAt = ""
+			m.AutoTotalPicks = nil
+			m.AutoLimitUpCount = nil
+			m.AutoFailedLimitCount = nil
+		}
 		list = append(list, m)
 	}
 	return list, rows.Err()
 }
 
-func (r *MetricRepository) ListAggregatedByDate(ctx context.Context, from, to string) ([]model.StrategyMetric, error) {
-	query := `SELECT m.date,
-		SUM(m.total_picks),
-		SUM(m.limit_up_count),
-		SUM(m.failed_limit_count),
-		CASE WHEN BOOL_OR(m.source = 'auto') THEN 'auto' ELSE 'manual' END
-		FROM strategy_metrics m WHERE TRUE`
+func (r *MetricRepository) ListAggregatedByDate(ctx context.Context, from, to, source string) ([]model.StrategyMetric, error) {
+	totalExpr := "SUM(m.total_picks)"
+	limitExpr := "SUM(m.limit_up_count)"
+	failedExpr := "SUM(m.failed_limit_count)"
+	sourceExpr := "CASE WHEN BOOL_OR(m.source = 'auto') THEN 'auto' ELSE 'manual' END"
+	where := " WHERE TRUE"
+	switch source {
+	case "auto":
+		totalExpr = "SUM(CASE WHEN m.source = 'manual' THEN COALESCE(m.auto_total_picks, 0) ELSE m.total_picks END)"
+		limitExpr = "SUM(CASE WHEN m.source = 'manual' THEN COALESCE(m.auto_limit_up_count, 0) ELSE m.limit_up_count END)"
+		failedExpr = "SUM(CASE WHEN m.source = 'manual' THEN COALESCE(m.auto_failed_limit_count, 0) ELSE m.failed_limit_count END)"
+		sourceExpr = "'auto'"
+		where += " AND (m.source = 'auto' OR (m.source = 'manual' AND m.auto_total_picks IS NOT NULL AND m.auto_limit_up_count IS NOT NULL AND m.auto_failed_limit_count IS NOT NULL))"
+	case "manual":
+		sourceExpr = "'manual'"
+		where += " AND m.source = 'manual'"
+	}
+	query := `SELECT m.date, ` + totalExpr + `, ` + limitExpr + `, ` + failedExpr + `, ` + sourceExpr + `
+		FROM strategy_metrics m` + where
 	args := make([]any, 0, 2)
 	if from != "" {
 		args = append(args, from)

@@ -569,9 +569,13 @@ func (s *Service) ListMetrics(ctx context.Context, from, to, strategyIDRaw, sour
 			return nil, err
 		}
 	}
+	source = strings.TrimSpace(source)
+	if source != "" && source != "auto" && source != "manual" {
+		return []model.StrategyMetric{}, nil
+	}
 	raw := strings.TrimSpace(strategyIDRaw)
 	if raw == "all" {
-		list, err := s.metrics.ListAggregatedByDate(ctx, from, to)
+		list, err := s.metrics.ListAggregatedByDate(ctx, from, to, source)
 		if err != nil {
 			return nil, err
 		}
