@@ -1912,7 +1912,7 @@ export default function BacktestPage() {
                   </div>
                 ) : (
                   <div className="min-h-0 flex-1 overflow-auto max-xl:max-h-[60vh]">
-                    <table className="w-full min-w-[620px] text-xs">
+                    <table className="w-full min-w-[700px] text-xs">
                       <thead className="sticky top-0 z-10 bg-muted text-left text-[11px] uppercase text-muted-foreground">
                         <tr>
                           <th className="whitespace-nowrap px-2 py-2 font-medium">日期</th>
@@ -1921,6 +1921,12 @@ export default function BacktestPage() {
                           <th className="whitespace-nowrap px-2 py-2 text-right font-medium">价格</th>
                           <th className="whitespace-nowrap px-2 py-2 text-right font-medium">股数</th>
                           <th className="whitespace-nowrap px-2 py-2 text-right font-medium">盈亏</th>
+                          <th
+                            className="whitespace-nowrap px-2 py-2 text-right font-medium"
+                            title="清仓时整票累计收益率（含加仓与费用）"
+                          >
+                            盈亏率
+                          </th>
                           <th className="px-2 py-2 font-medium">原因</th>
                         </tr>
                       </thead>
@@ -1964,6 +1970,15 @@ export default function BacktestPage() {
                               {o.side === "sell" || o.side === "reduce" || o.side === "clear"
                                 ? `${o.pnl >= 0 ? "+" : ""}${fmtMoney(o.pnl)}`
                                 : "—"}
+                            </td>
+                            <td
+                              className={cn(
+                                "whitespace-nowrap px-2 py-1.5 text-right tabular-nums",
+                                typeof o.pnl_rate === "number" ? toneClass(o.pnl_rate) : "text-muted-foreground"
+                              )}
+                              title={typeof o.pnl_rate === "number" ? "清仓时整票累计收益率（含加仓与费用）" : undefined}
+                            >
+                              {typeof o.pnl_rate === "number" ? fmtPct(o.pnl_rate) : "—"}
                             </td>
                             <td className="px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
                               {describeOrderReason(o.reason, runRules, irSchema)}

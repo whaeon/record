@@ -132,6 +132,7 @@ export type BacktestOrder = {
   amount: number
   fee: number
   pnl: number
+  pnl_rate?: number
   reason: string
   created_at: string
 }

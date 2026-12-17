@@ -135,7 +135,12 @@ func (s *BacktestService) GetRun(ctx context.Context, id int64) (*model.Backtest
 }
 
 func (s *BacktestService) Orders(ctx context.Context, id int64) ([]model.BacktestOrder, error) {
-	return s.runs.Orders(ctx, id)
+	orders, err := s.runs.Orders(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	annotateOrderReturns(orders)
+	return orders, nil
 }
 
 func (s *BacktestService) Daily(ctx context.Context, id int64) ([]model.BacktestDaily, error) {

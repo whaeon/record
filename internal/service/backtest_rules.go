@@ -580,6 +580,48 @@ func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext 
 // sellShares sells a number of shares with FIFO cost accounting. A partial sale
 // keeps the position and its remaining lots; a full sale closes it and records
 // the completed trade.
+// annotateOrderReturns derives the whole-position return rate for full-exit
+// orders from the persisted order stream. Old runs gain the rate without a
+// schema migration, and clearing positions reset the accumulator so a later
+// re-entry starts a fresh position.
+func annotateOrderReturns(orders []model.BacktestOrder) {
+	type positionState struct {
+		shares    int64
+		totalCost float64
+		realized  float64
+	}
+	states := make(map[string]*positionState)
+	for i := range orders {
+		o := &orders[i]
+		o.PnLRate = nil
+		switch o.Side {
+		case "buy", "add":
+			st := states[o.Code]
+			if st == nil {
+				st = &positionState{}
+				states[o.Code] = st
+			}
+			st.shares += o.Shares
+			st.totalCost += o.Amount + o.Fee
+		case "sell", "reduce", "clear":
+			st := states[o.Code]
+			if st == nil {
+				st = &positionState{}
+				states[o.Code] = st
+			}
+			st.shares -= o.Shares
+			st.realized += o.PnL
+			if st.shares <= 0 {
+				if st.totalCost > 0 {
+					rate := st.realized / st.totalCost * 100
+					o.PnLRate = &rate
+				}
+				delete(states, o.Code)
+			}
+		}
+	}
+}
+
 func (e *backtestEngine) sellShares(
 	pos *btPosition,
 	date string,
@@ -636,8 +678,16 @@ func (e *backtestEngine) sellShares(
 		if base <= 0 {
 			base = pos.Cost + cost
 		}
+		ret := 0.0
+		if base > 0 {
+			ret = pos.Realized / base * 100
+		}
+		if n := len(e.orders); n > 0 {
+			rate := ret
+			e.orders[n-1].PnLRate = &rate
+		}
 		e.trades = append(e.trades, btTrade{
-			Return:      pos.Realized / base * 100,
+			Return:      ret,
 			Pnl:         pos.Realized,
 			HoldingDays: e.dateIndex[date] - pos.EntryIndex,
 		})

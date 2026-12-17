@@ -1,6 +1,7 @@
 package service
 
 import (
+	"math"
 	"testing"
 
 	"github.com/whaeon/record/internal/model"
@@ -112,6 +113,53 @@ func TestSellSharesFIFO(t *testing.T) {
 	}
 	if len(e.trades) != 0 {
 		t.Fatal("partial sale must not record a completed trade")
+	}
+	if e.orders[0].PnLRate != nil {
+		t.Fatalf("partial reduce must not carry a whole-position rate: %+v", e.orders[0])
+	}
+
+	e.sellShares(pos, "2026-12-14", 14, 150, "clear", "exit")
+	if len(e.orders) != 2 || e.orders[1].Side != "clear" || e.orders[1].PnLRate == nil || len(e.trades) != 1 {
+		t.Fatalf("full exit rate missing: orders=%+v trades=%+v", e.orders, e.trades)
+	}
+	if math.Abs(*e.orders[1].PnLRate-e.trades[0].Return) > 1e-9 {
+		t.Fatalf("exit rate=%v, trade return=%v", *e.orders[1].PnLRate, e.trades[0].Return)
+	}
+}
+
+func TestAnnotateOrderReturnsWholePosition(t *testing.T) {
+	orders := []model.BacktestOrder{
+		{Code: "000001", Side: "buy", Shares: 1000, Amount: 10000, Fee: 10},
+		{Code: "000001", Side: "add", Shares: 1000, Amount: 12000, Fee: 12},
+		{Code: "000001", Side: "reduce", Shares: 500, PnL: 1000, Fee: 5},
+		{Code: "000001", Side: "clear", Shares: 1500, PnL: 2500, Fee: 8},
+		// Re-entry after a full clear starts a fresh position.
+		{Code: "000001", Side: "buy", Shares: 100, Amount: 1000, Fee: 1},
+		{Code: "000001", Side: "clear", Shares: 100, PnL: 200, Fee: 1},
+		// A clear order blocked by T+1 leaves shares open: no rate until the
+		// remaining shares are actually closed.
+		{Code: "000002", Side: "buy", Shares: 100, Amount: 1000, Fee: 1},
+		{Code: "000002", Side: "clear", Shares: 50, PnL: 100, Fee: 1},
+		{Code: "000002", Side: "clear", Shares: 50, PnL: 100, Fee: 1},
+	}
+	annotateOrderReturns(orders)
+	if orders[0].PnLRate != nil || orders[1].PnLRate != nil || orders[2].PnLRate != nil {
+		t.Fatalf("non-exit orders must not get a rate: %+v", orders[:3])
+	}
+	wantFirst := (1000.0 + 2500.0) / (10010.0 + 12012.0) * 100
+	if orders[3].PnLRate == nil || math.Abs(*orders[3].PnLRate-wantFirst) > 1e-9 {
+		t.Fatalf("first clear rate=%v, want %v", orders[3].PnLRate, wantFirst)
+	}
+	wantSecond := 200.0 / 1001.0 * 100
+	if orders[5].PnLRate == nil || math.Abs(*orders[5].PnLRate-wantSecond) > 1e-9 {
+		t.Fatalf("re-entry clear rate=%v, want %v", orders[5].PnLRate, wantSecond)
+	}
+	if orders[7].PnLRate != nil {
+		t.Fatalf("partial clear must not get a rate: %+v", orders[7])
+	}
+	wantFinal := 200.0 / 1001.0 * 100
+	if orders[8].PnLRate == nil || math.Abs(*orders[8].PnLRate-wantFinal) > 1e-9 {
+		t.Fatalf("final clear rate=%v, want %v", orders[8].PnLRate, wantFinal)
 	}
 }
 

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"math"
 	"testing"
 
 	"github.com/whaeon/record/internal/model"
@@ -72,6 +73,18 @@ func TestBacktestEngineEntryAddExit(t *testing.T) {
 	}
 	if len(engine.positions) != 0 {
 		t.Fatalf("position not closed: %v", engine.positions)
+	}
+	var clearOrder *model.BacktestOrder
+	for i := range engine.orders {
+		if engine.orders[i].Side == "clear" {
+			clearOrder = &engine.orders[i]
+		}
+	}
+	if clearOrder == nil || clearOrder.PnLRate == nil || len(engine.trades) != 1 {
+		t.Fatalf("clear order rate missing: order=%+v trades=%+v", clearOrder, engine.trades)
+	}
+	if math.Abs(*clearOrder.PnLRate-engine.trades[0].Return) > 1e-9 {
+		t.Fatalf("clear order rate=%v, trade return=%v", *clearOrder.PnLRate, engine.trades[0].Return)
 	}
 	engine.forceCloseLast(plan)
 	engine.touchLastDaily()

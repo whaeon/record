@@ -811,7 +811,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/backtests　［已实现·T-88］　创建并异步执行，返回 202 与 run；strategy_id 必填、revision 必须属于策略、日期/区间/config 非法 400；已有活动回测 409 `backtest_in_progress`；策略不存在 404。
 - GET /api/backtests?limit=　［已实现·T-88］　最近运行记录（默认 50，上限 200，id 倒序）。
 - GET /api/backtests/:id　［已实现·T-88］　运行状态、配置、IR、汇总、数据版本；不存在 404。
-- GET /api/backtests/:id/orders　［已实现·T-88］　成交明细（日期、代码、名称、side、tranche、价格、股数、金额、费用、盈亏、原因）。
+- GET /api/backtests/:id/orders　［已实现·T-88］　成交明细（日期、代码、名称、side、tranche、价格、股数、金额、费用、盈亏、盈亏率 `pnl_rate`、原因）。`pnl_rate` 仅在清仓/整票完整卖出成交行返回，为整票自首次建仓至清仓的累计收益率%（累计已实现盈亏 ÷ 累计买入及加仓成本 ×100，含买卖费用，与汇总单笔交易收益率同口径）；部分减仓/买入/加仓行不返回。读取旧回测成交记录时按同一代码的成交流重放累计成本与已实现盈亏计算，无需迁移数据库。
 - GET /api/backtests/:id/daily　［已实现·T-88］　逐日权益、现金、市值、持仓数、信号/买卖数、回撤、跳过原因。
 - POST /api/backtests/:id/cancel　［已实现·T-88］　取消 pending/running；保留部分结果；已结束返回 400。
 - DELETE /api/backtests/:id　［已实现·T-88］　删除 run 及其 orders/daily；不存在 404。
