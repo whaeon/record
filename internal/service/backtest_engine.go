@@ -98,6 +98,8 @@ type tradeContext struct {
 	Amount               float64
 	FreeFloatMktcap      float64
 	TotalMktcap          float64
+	FreeFloatTurnover    float64
+	HasFreeFloatTurnover bool
 	HoldingDays          int
 	Tranche              int
 	ConsecutiveCount     int
@@ -411,6 +413,10 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 	if bar.TotalMktcap != nil && bar.Close > 0 {
 		totalCapYi = *bar.TotalMktcap * price / bar.Close / yi
 	}
+	ffTurnover, hasFFTurnover := 0.0, false
+	if bar.FreeFloatTurnover != nil {
+		ffTurnover, hasFFTurnover = *bar.FreeFloatTurnover, true
+	}
 	up, down, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, e.lastDate))
 	distUp, distDown := 0.0, 0.0
 	if ok && bar.PreClose > 0 {
@@ -427,6 +433,7 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 		Amplitude: amplitude, HighRatio: highRatio,
 		Turnover: turnover, HasTurnover: hasTurnover, Amount: bar.Amount / yi,
 		FreeFloatMktcap: capYi, TotalMktcap: totalCapYi,
+		FreeFloatTurnover: ffTurnover, HasFreeFloatTurnover: hasFFTurnover,
 		HoldingDays: holding, Tranche: pos.Tranches,
 		ConsecutiveCount: derefInt(bar.ConsecutiveCount), PositionReturn: ret,
 		PrevStrategySealRate: e.prevStrategySealRate, HasPrevStrategySeal: e.hasPrevStrategySeal,
@@ -787,6 +794,8 @@ func (t tradeConditionContext) Number(field string, window, window2 int) (float6
 		return c.Amount, c.Amount > 0
 	case "free_float_mktcap":
 		return c.FreeFloatMktcap, c.FreeFloatMktcap > 0
+	case "free_float_turnover":
+		return c.FreeFloatTurnover, c.HasFreeFloatTurnover
 	case "total_mktcap":
 		return c.TotalMktcap, c.TotalMktcap > 0
 	case "holding_days":

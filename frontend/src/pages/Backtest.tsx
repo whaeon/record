@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   AlertTriangle,
   ChartNoAxesCombined,
+  CircleHelp,
   FlaskConical,
   History,
   Loader2,
@@ -320,26 +321,41 @@ function RuleEditor({
               )
             return (
               <div key={index} className="flex flex-wrap items-center gap-1">
-                <Select
-                  size="xs"
-                  width="auto"
-                  className="min-w-0 flex-1"
-                  value={cond.field}
-                  onChange={(v) => {
-                    const next = metaOf(schema, v)
-                    const op = defaultOpFor(next, "trade")
-                    const patch: Partial<TradeCondition> = {
-                      field: next.id,
-                      op,
-                      value: defaultValueFor(next, op, "trade", schema),
-                    }
-                    patch.window = next.window ? defaultWindowFor(next, false) : undefined
-                    patch.window2 = next.window2 ? defaultWindowFor(next, true) : undefined
-                    update(index, patch)
-                  }}
-                  options={fieldOptions.map((f) => ({ value: f.id, label: f.label }))}
-                  aria-label={`${title}字段`}
-                />
+                <div
+                  className="flex min-w-[10rem] flex-1 items-center gap-1"
+                  title={meta.help || undefined}
+                >
+                  <Select
+                    size="xs"
+                    width="auto"
+                    className="min-w-0 flex-1"
+                    value={cond.field}
+                    onChange={(v) => {
+                      const next = metaOf(schema, v)
+                      const op = defaultOpFor(next, "trade")
+                      const patch: Partial<TradeCondition> = {
+                        field: next.id,
+                        op,
+                        value: defaultValueFor(next, op, "trade", schema),
+                      }
+                      patch.window = next.window ? defaultWindowFor(next, false) : undefined
+                      patch.window2 = next.window2 ? defaultWindowFor(next, true) : undefined
+                      update(index, patch)
+                    }}
+                    options={fieldOptions.map((f) => ({ value: f.id, label: f.label }))}
+                    aria-label={`${title}字段`}
+                  />
+                  {meta.help ? (
+                    <span
+                      className="inline-flex shrink-0 cursor-help items-center text-muted-foreground"
+                      title={meta.help}
+                      aria-label={meta.help}
+                      role="img"
+                    >
+                      <CircleHelp className="size-3.5" />
+                    </span>
+                  ) : null}
+                </div>
                 <Select
                   size="xs"
                   width="auto"
@@ -354,6 +370,7 @@ function RuleEditor({
                     <Select
                       size="xs"
                       width="auto"
+                      className="shrink-0"
                       value={String(cond.window ?? defaultWindowFor(meta, false))}
                       onChange={(v) => update(index, { window: Number(v) })}
                       options={meta.windows.map((w) => ({ value: String(w), label: windowOptionLabel(w) }))}
@@ -375,6 +392,7 @@ function RuleEditor({
                     <Select
                       size="xs"
                       width="auto"
+                      className="shrink-0"
                       value={String(cond.window2 ?? defaultWindowFor(meta, true))}
                       onChange={(v) => update(index, { window2: Number(v) })}
                       options={meta.windows.map((w) => ({ value: String(w), label: windowOptionLabel(w) }))}

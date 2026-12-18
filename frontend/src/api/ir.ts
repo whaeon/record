@@ -16,6 +16,7 @@ export type IRFieldMeta = {
   windows?: number[]
   missing: string
   explain: string
+  help?: string
 }
 
 export type IRBoardOption = {

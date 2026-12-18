@@ -46,6 +46,7 @@ type FieldMeta struct {
 	Windows   []int    `json:"windows,omitempty"`
 	Missing   string   `json:"missing"`
 	Explain   string   `json:"explain"`
+	Help      string   `json:"help,omitempty"`
 }
 
 // BoardOption is one board value/label pair.
@@ -154,7 +155,8 @@ var (
 		{ID: "from_open_pct", Label: "距开盘涨幅(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "触发价距开盘价涨幅（%），(价格-开盘价)/开盘价×100"},
 		{ID: "high_pct", Label: "最高涨幅（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "最高涨幅（%）"},
 		{ID: "low_pct", Label: "最低涨幅（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "最低涨幅（%）"},
-		{ID: "turnover", Label: "换手率（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "换手率（%）"},
+		{ID: "turnover", Label: "换手率（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "换手率（%，日线行情流通股本口径）", Help: "日线行情换手率（流通股本口径，来自 daily_bars）；实际换手率请使用「实际换手率（%）」"},
+		{ID: "free_float_turnover", Label: "实际换手率（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "实际换手率（%）= 成交量 ÷ 自由流通股本 × 100（自由流通口径）", Help: "按自由流通股本换算：当日成交量 ÷ 自由流通股本 × 100；不是按总股本或总市值口径计算的换手率。"},
 		{ID: "amount", Label: "成交额（亿元）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "成交额（亿元）"},
 		{ID: "at_limit_up", Label: "触及涨停价", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "当前价等于涨停价"},
 		{ID: "at_limit_down", Label: "触及跌停价", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "当前价等于跌停价"},

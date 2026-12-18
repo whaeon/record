@@ -86,3 +86,39 @@ func TestTotalMktcapTradeContext(t *testing.T) {
 		t.Fatal("total_mktcap >= 150 should match at scaled price")
 	}
 }
+
+func TestFreeFloatTurnoverPctAndTradeContext(t *testing.T) {
+	got, ok := freeFloatTurnoverPct(1_000_000, 50_000_000)
+	if !ok || math.Abs(got-2) > 1e-9 {
+		t.Fatalf("freeFloatTurnoverPct = %v, %v; want 2, true", got, ok)
+	}
+	if _, ok := freeFloatTurnoverPct(1_000_000, 0); ok {
+		t.Fatal("zero free-float shares must be missing")
+	}
+
+	e := newBacktestEngine(1, model.StrategyIR{}, defaultBacktestConfig(), &backtestPlan{})
+	bar := model.SelectionBar{
+		Code: "000001", Board: "main", Close: 10, PreClose: 10,
+		Open: 10, High: 11, Low: 9.5,
+		FreeFloatTurnover: ptrF(4.2),
+	}
+	pos := &btPosition{Code: "000001", Shares: 100, Cost: 1000, EntryCost: 1000, Tranches: 1, EntryIndex: 0}
+	rule := model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "free_float_turnover", Op: "gte", Value: 4.0},
+	}}
+	if !evalTradeRule(rule, e.contextFor(pos, bar, 10, 1)) {
+		t.Fatal("contextFor free_float_turnover >= 4 should match")
+	}
+	if !evalTradeRule(rule, e.entryTradeContext(bar, 10, 11, 9)) {
+		t.Fatal("entryTradeContext free_float_turnover >= 4 should match")
+	}
+	missing := bar
+	missing.FreeFloatTurnover = nil
+	ctx := tradeConditionContext{c: e.contextFor(pos, missing, 10, 1)}
+	if _, ok := ctx.Number("free_float_turnover", 0, 0); ok {
+		t.Fatal("missing free_float_turnover must be marked missing")
+	}
+	if evalTradeRule(rule, ctx.c) {
+		t.Fatal("missing free_float_turnover condition must not match")
+	}
+}

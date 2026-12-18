@@ -41,6 +41,16 @@ func NewSelectionService(
 	return &SelectionService{ds: ds, repo: repo, metrics: metrics}
 }
 
+// freeFloatTurnoverPct computes the actual turnover rate from free-float
+// shares: volume / free_float_shares * 100 (%). It deliberately does not use
+// total shares or total market cap.
+func freeFloatTurnoverPct(volume float64, freeFloatShares int64) (float64, bool) {
+	if freeFloatShares <= 0 {
+		return 0, false
+	}
+	return volume / float64(freeFloatShares) * 100, true
+}
+
 // tenThousand is the divisor from yuan to 亿元 for free-float market cap.
 const yi = 1e8
 
@@ -185,6 +195,7 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 			Close:    b.Close,
 			PreClose: b.PreClose,
 			PctChg:   b.PctChg,
+			Volume:   b.Volume,
 			Amount:   b.Amount,
 			Turnover: b.Turnover,
 		}
@@ -429,6 +440,10 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 			// the date's close (same 亿元 result as the old snapshot).
 			mktcap := math.Round(float64(f.FreeFloatShares)*bar.Close*100) / 100
 			bar.FreeFloatMktcap = &mktcap
+			updated = true
+		}
+		if turnover, ok := freeFloatTurnoverPct(bar.Volume, f.FreeFloatShares); ok {
+			bar.FreeFloatTurnover = &turnover
 			updated = true
 		}
 		if f.TotalShares != nil && *f.TotalShares > 0 && bar.Close > 0 {

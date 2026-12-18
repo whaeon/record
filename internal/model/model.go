@@ -259,24 +259,26 @@ type LimitEventSnapshot struct {
 // read-only datasource datasets. Pointers are nil when the source row is
 // absent (e.g. no free-float snapshot or not in the limit pool).
 type SelectionBar struct {
-	Code             string
-	Name             string
-	Board            string
-	ListDate         string
-	IsST             bool
-	Open             float64
-	High             float64
-	Low              float64
-	Close            float64
-	PreClose         float64
-	PctChg           float64
-	Amount           float64
-	Turnover         *float64
-	FreeFloatMktcap  *float64
-	TotalMktcap      *float64
-	ConsecutiveCount *int
-	IsLimitUp        bool
-	IsFailedLimit    bool
+	Code              string
+	Name              string
+	Board             string
+	ListDate          string
+	IsST              bool
+	Open              float64
+	High              float64
+	Low               float64
+	Close             float64
+	PreClose          float64
+	PctChg            float64
+	Volume            float64
+	Amount            float64
+	Turnover          *float64
+	FreeFloatMktcap   *float64
+	FreeFloatTurnover *float64
+	TotalMktcap       *float64
+	ConsecutiveCount  *int
+	IsLimitUp         bool
+	IsFailedLimit     bool
 	// IR-derived fields (T-82).
 	OpenPct              float64
 	HighRatio            float64

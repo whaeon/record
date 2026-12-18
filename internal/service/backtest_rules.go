@@ -568,6 +568,10 @@ func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext 
 	if bar.TotalMktcap != nil && bar.Close > 0 {
 		totalCapYi = *bar.TotalMktcap * price / bar.Close / yi
 	}
+	ffTurnover, hasFFTurnover := 0.0, false
+	if bar.FreeFloatTurnover != nil {
+		ffTurnover, hasFFTurnover = *bar.FreeFloatTurnover, true
+	}
 	return tradeContext{
 		Price: price, MAWindows: bar.MAWindows, LimitPrice: up, LimitDown: down,
 		DistToUpPct: distUp, DistToDownPct: distDown,
@@ -577,6 +581,7 @@ func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext 
 		Amplitude: amplitude, HighRatio: highRatio,
 		Turnover: turnover, HasTurnover: hasTurnover, Amount: bar.Amount / yi,
 		FreeFloatMktcap: capYi, TotalMktcap: totalCapYi,
+		FreeFloatTurnover: ffTurnover, HasFreeFloatTurnover: hasFFTurnover,
 		Tranche: 1, ConsecutiveCount: derefInt(bar.ConsecutiveCount),
 		Board: bar.Board, OpenLimit: openAtLimit(bar, up),
 		OneWord: oneWordUp(bar, up), OneWordDown: oneWordDown(bar, down),

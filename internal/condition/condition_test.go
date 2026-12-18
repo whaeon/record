@@ -52,6 +52,7 @@ func TestRegistryCoversSelectionAndTradeFields(t *testing.T) {
 		"close_vs_ma_pct", "ma_compare_pct", "price_cross_up_ma", "price_cross_down_ma",
 		"ma_cross_up", "ma_cross_down",
 		"total_mktcap", "had_consecutive_board", "had_limit_down",
+		"turnover", "free_float_turnover",
 	} {
 		meta, ok := Lookup(id)
 		if !ok {
@@ -138,6 +139,16 @@ func TestValidationDomainsAndTiming(t *testing.T) {
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "had_limit_down", Op: "eq", Window: 5, Value: true}}, screen); err != nil {
 		t.Fatalf("had_limit_down: %v", err)
+	}
+	// Actual turnover is a trade-trigger field derived from free-float shares.
+	if err := ValidateGroup("and", []Condition{{Field: "free_float_turnover", Op: "gte", Value: 5.0}}, trade); err != nil {
+		t.Fatalf("free_float_turnover trade: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "free_float_turnover", Op: "gte", Value: 5.0}}, screen); err == nil {
+		t.Fatal("free_float_turnover accepted in screening")
+	}
+	if meta, ok := Lookup("free_float_turnover"); !ok || meta.Help == "" || meta.Label != "实际换手率（%）" {
+		t.Fatalf("free_float_turnover metadata/help missing: %+v", meta)
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "holding_days", Op: "gte", Value: 1.0}}, screen); err == nil {
 		t.Fatal("trade-only field accepted in screening")
@@ -240,6 +251,7 @@ func TestExplainCondition(t *testing.T) {
 		{Condition{Field: "had_consecutive_board", Op: "eq", Window: 6, Value: false}, "近6日未连板"},
 		{Condition{Field: "had_limit_down", Op: "eq", Window: 5, Value: true}, "近5日有跌停"},
 		{Condition{Field: "had_limit_down", Op: "eq", Window: 5, Value: false}, "近5日无跌停"},
+		{Condition{Field: "free_float_turnover", Op: "gte", Value: 5.0}, "实际换手率（%） ≥ 5"},
 		{Condition{Field: "board", Op: "in", Value: []any{"main", "gem"}}, "板块 ∈ 主板/创业板"},
 	}
 	for _, tc := range cases {

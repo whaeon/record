@@ -118,6 +118,7 @@ type BarRow struct {
 	Close    float64
 	PreClose float64
 	PctChg   float64
+	Volume   float64
 	Amount   float64
 	Turnover *float64
 }
@@ -413,7 +414,7 @@ func joinStrings(items []string, sep string) string {
 // DailyBars returns all bars for a date.
 func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]BarRow, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT code, open, high, low, close, pre_close, pct_chg, amount, turnover
+		`SELECT code, open, high, low, close, pre_close, pct_chg, volume, amount, turnover
 		 FROM datasource.daily_bars WHERE date = $1`, date)
 	if err != nil {
 		return nil, err
@@ -422,7 +423,7 @@ func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]Ba
 	list := make([]BarRow, 0, 6000)
 	for rows.Next() {
 		var b BarRow
-		if err := rows.Scan(&b.Code, &b.Open, &b.High, &b.Low, &b.Close, &b.PreClose, &b.PctChg, &b.Amount, &b.Turnover); err != nil {
+		if err := rows.Scan(&b.Code, &b.Open, &b.High, &b.Low, &b.Close, &b.PreClose, &b.PctChg, &b.Volume, &b.Amount, &b.Turnover); err != nil {
 			return nil, err
 		}
 		list = append(list, b)
