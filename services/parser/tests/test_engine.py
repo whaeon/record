@@ -342,9 +342,7 @@ class EngineTest(unittest.TestCase):
                     {"kind": "field", "field": "close"},
                     {"kind": "gap", "max": 8, "non_digits": True},
                     {"kind": "capture", "name": "v1", "type": "number"},
-                    {"kind": "literal", "text": "元", "optional": True},
-                    {"kind": "literal", "values": ["以下", "以内", "以上", "不低于", "不超过"], "optional": True},
-                    {"kind": "gap", "max": 8, "non_digits": True},
+                    {"kind": "gap", "max": 8, "non_digits": True, "min": 1},
                     {"kind": "capture", "name": "v2", "type": "number"},
                     {"kind": "literal", "text": "元", "optional": True},
                     {"kind": "literal", "values": ["以上", "以下", "以内"], "optional": True},
@@ -419,6 +417,12 @@ class EngineTest(unittest.TestCase):
         self.assertIn("近5日有跌停", g.parse("近5个交易日有跌停")["explanation"])
         self.assertIn("总市值(亿) ≤ 300", g.parse("总市值低于300亿")["explanation"])
         self.assertIn("股价(元) 2 ~ 25", g.parse("股价在25元以下2元以上")["explanation"])
+        # Single-threshold price wording must not be swallowed by the range template.
+        single = g.parse("股价低于25元")
+        self.assertEqual(single["warnings"], [])
+        self.assertEqual(single["ir"]["conditions"], [{"field": "close", "op": "lte", "value": 25}])
+        single2 = g.parse("股价低于2元")
+        self.assertEqual(single2["ir"]["conditions"], [{"field": "close", "op": "lte", "value": 2}])
 
     def test_unknown_is_not_fatal(self) -> None:
         res = self.g.parse("非ST,近期有资金流入")
