@@ -129,6 +129,35 @@
   #root {
     @apply h-dvh overflow-hidden;
   }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--muted-foreground) 34%, transparent) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: color-mix(in oklch, var(--muted-foreground) 34%, transparent);
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
+  }
+  @media (max-width: 767px) {
+    .mobile-fluid [class~="min-w-36"],
+    .mobile-fluid [class~="min-w-40"],
+    .mobile-fluid [class~="min-w-48"],
+    .mobile-fluid [class~="min-w-56"],
+    .mobile-fluid [class~="min-w-64"],
+    .mobile-fluid [class~="min-w-72"] {
+      min-width: 0;
+    }
+  }
   body {
     @apply bg-background text-foreground antialiased;
   }
@@ -164,6 +193,6 @@
     @apply rounded-xl border border-border/70 bg-card;
   }
   .app-control {
-    @apply h-8 rounded-lg border border-input bg-background px-2.5 text-sm text-foreground shadow-none outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60 max-md:h-11;
+    @apply h-8 rounded-lg border border-input bg-background px-2.5 text-sm text-foreground shadow-none outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60 max-md:h-9;
   }
 }

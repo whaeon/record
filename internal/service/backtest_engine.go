@@ -70,9 +70,23 @@ type btCandidate struct {
 	RuleID      string
 	Mode        string
 	MinuteIndex int
+	Audit       orderAudit
 	Size        *model.TradeSize
 	Fillable    bool
 	Skip        string
+}
+
+type orderAudit struct {
+	Minute            string
+	FreeFloatTurnover *float64
+}
+
+func dailyOrderAudit(bar model.SelectionBar) orderAudit {
+	if bar.FreeFloatTurnover == nil {
+		return orderAudit{}
+	}
+	v := *bar.FreeFloatTurnover
+	return orderAudit{FreeFloatTurnover: &v}
 }
 
 type tradeContext struct {
@@ -205,7 +219,7 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		if holding > e.cfg.Size.MaxHoldingDays {
 			if avail := pos.availableShares(date); avail > 0 {
 				if price, ok := sellFillAtClose(bar, down); ok {
-					e.sellShares(pos, date, price, avail, "clear", "max_holding")
+					e.sellShares(pos, date, price, avail, "clear", "max_holding", dailyOrderAudit(bar))
 					daySells++
 					continue
 				}
@@ -271,7 +285,9 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 			e.orders = append(e.orders, model.BacktestOrder{
 				RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
 				Side: "buy", Tranche: 1, Price: c.Limit, Shares: shares,
-				Amount: amount, Fee: fee, Reason: "rule:" + c.RuleID + "@" + c.Mode,
+				Amount: amount, Fee: fee,
+				Minute: c.Audit.Minute, FreeFloatTurnover: c.Audit.FreeFloatTurnover,
+				Reason:    "rule:" + c.RuleID + "@" + c.Mode,
 				CreatedAt: time.Now().UTC().Format(time.RFC3339),
 			})
 			if next := e.nextDate(idx); next != "" {
@@ -583,7 +599,7 @@ func (e *backtestEngine) forceCloseLast(plan *backtestPlan) {
 		if !ok {
 			continue
 		}
-		e.sellShares(pos, e.lastDate, bar.Close, pos.availableShares(e.lastDate), "clear", "range_end")
+		e.sellShares(pos, e.lastDate, bar.Close, pos.availableShares(e.lastDate), "clear", "range_end", dailyOrderAudit(bar))
 	}
 }
 

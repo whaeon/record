@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { CalendarDays, History, Loader2, Play, Target } from "lucide-react"
+import { CalendarDays, ChevronDown, History, Loader2, Play, Target } from "lucide-react"
 import {
   getStrategyPickDays,
   getStrategyPicks,
@@ -137,6 +137,9 @@ export default function TrackingPage() {
   const [historyTo, setHistoryTo] = useState("")
   const [job, setJob] = useState<ScreeningJob | null>(null)
   const [startingJob, setStartingJob] = useState(false)
+  const [criteriaOpen, setCriteriaOpen] = useState(false)
+  const [visiblePickCount, setVisiblePickCount] = useState(12)
+  const [expandedPick, setExpandedPick] = useState<string | null>(null)
   // Monotonic request ids: switching strategy/date fires overlapping requests,
   // and a slow earlier response must never overwrite the newer one.
   const daysSeq = useRef(0)
@@ -208,6 +211,16 @@ export default function TrackingPage() {
     if (strategyID == null || !date) return
     void loadPicks(strategyID, date)
   }, [strategyID, date, forwardDays, loadPicks])
+
+  useEffect(() => {
+    setVisiblePickCount(12)
+    setExpandedPick(null)
+  }, [strategyID, date])
+
+  useEffect(() => {
+    setVisiblePickCount(12)
+    setExpandedPick(null)
+  }, [data?.date])
 
   const strategy = useMemo(
     () => strategies.find((s) => s.id === strategyID),
@@ -325,7 +338,7 @@ export default function TrackingPage() {
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden max-md:flex-none max-md:gap-3 max-md:overflow-visible">
       <PageHeader
         icon={Target}
         title="策略追踪"
@@ -333,7 +346,7 @@ export default function TrackingPage() {
         className="shrink-0"
       />
 
-      <p className="shrink-0 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-[13px] text-muted-foreground">
+      <p className="hidden shrink-0 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-[13px] text-muted-foreground md:block">
         {strategy ? (
           <>
             <span className="font-medium text-foreground">{strategy.name}</span>
@@ -349,7 +362,7 @@ export default function TrackingPage() {
       </p>
 
       {data && data.total > 0 ? (
-        <div className="shrink-0 rounded-lg border bg-card px-3 py-2.5">
+        <div className="shrink-0 rounded-lg border bg-card px-3 py-2.5 max-md:px-2.5 max-md:py-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium">筛选依据</span>
             <span className="text-[11px] text-muted-foreground">
@@ -360,7 +373,17 @@ export default function TrackingPage() {
                 策略条件已更新，这里仍是旧快照；点「重算当日」按新条件重算
               </span>
             ) : null}
+            <button
+              type="button"
+              onClick={() => setCriteriaOpen((v) => !v)}
+              className="ml-auto inline-flex items-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground md:hidden"
+              aria-expanded={criteriaOpen}
+            >
+              {criteriaOpen ? "收起" : "展开"}
+              <ChevronDown className={cn("size-3 transition-transform", criteriaOpen && "rotate-180")} />
+            </button>
           </div>
+          <div className={cn("md:block", !criteriaOpen && "max-md:hidden")}>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {data.funnel && data.funnel.length > 0
               ? data.funnel.map((step, i) => (
@@ -387,10 +410,100 @@ export default function TrackingPage() {
             以上条件同时满足才会命中，未列出的条件未启用；筛选以这些结构化参数为准，上方策略说明仅作解释。
             表格中的收盘、涨幅、振幅、自由流通市值、连板即判定所依据的当日值。
           </p>
+          </div>
         </div>
       ) : null}
 
-      <div className="shrink-0 rounded-xl border border-border/60 bg-card px-3 py-2.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
+      <div className="space-y-2 rounded-xl border border-border/60 bg-card p-2.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)] md:hidden">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+          <Select
+            size="sm"
+            value={strategyID == null ? "" : String(strategyID)}
+            onChange={(v) => setStrategyID(Number(v))}
+            aria-label="选择策略"
+            options={strategies.map((s) => ({
+              value: String(s.id),
+              label: `${s.name}${s.is_active ? "" : "（停用）"}`,
+            }))}
+          />
+          <DatePicker
+            value={date}
+            onChange={setDate}
+            mode="entry"
+            tradingOnly
+            compact
+            className="bg-muted/60"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span>
+            命中 <span className="font-semibold tabular-nums">{data?.total ?? 0}</span> 只
+          </span>
+          <span className="text-red-600 dark:text-red-400">
+            涨停 <span className="font-semibold tabular-nums">{data?.limit_up ?? 0}</span>
+          </span>
+          <span className="text-amber-600 dark:text-amber-400">
+            炸板 <span className="font-semibold tabular-nums">{data?.failed_limit ?? 0}</span>
+          </span>
+          <span className="ml-auto text-[11px] text-muted-foreground">
+            {data ? `快照 ${data.date}` : "该日期没有快照"}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg border border-border bg-background p-0.5">
+            <span className="shrink-0 px-1 text-[11px] text-muted-foreground">后续</span>
+            {[1, 2, 3].map((n) => (
+              <Button
+                key={n}
+                type="button"
+                size="xs"
+                variant={forwardDays === n ? "default" : "ghost"}
+                className="min-w-0 flex-1 px-1"
+                onClick={() => setForwardDays(n)}
+              >
+                {n === 1 ? "次日" : `${n}日`}
+              </Button>
+            ))}
+          </div>
+          <Button type="button" variant="outline" size="sm" className="shrink-0 px-2" onClick={openHistory}>
+            <History className="size-3.5" />
+            历史
+          </Button>
+          <Button type="button" size="sm" className="shrink-0 px-2.5" onClick={() => void runSelection()} disabled={running}>
+            {running ? <Loader2 className="animate-spin" /> : <Play />}
+            重算
+          </Button>
+        </div>
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="shrink-0 text-[11px] text-muted-foreground">快照日</span>
+          {days.length === 0 ? (
+            <span className="shrink-0 text-[11px] text-muted-foreground">暂无快照，点「历史」补齐</span>
+          ) : (
+            days.slice(0, 5).map((d) => (
+              <button
+                key={d.date}
+                type="button"
+                onClick={() => setDate(d.date)}
+                className={cn(
+                  "shrink-0 rounded-full border px-2 py-1 text-[11px] tabular-nums transition-colors",
+                  d.date === date
+                    ? "border-primary bg-primary/10 font-medium text-foreground"
+                    : "border-border text-muted-foreground"
+                )}
+              >
+                {d.date.slice(5)}
+                <span className="ml-1 opacity-70">{d.total}</span>
+              </button>
+            ))
+          )}
+          {days.length > 5 ? (
+            <span className="shrink-0 text-[11px] text-muted-foreground">共 {days.length} 天</span>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="hidden shrink-0 rounded-xl border border-border/60 bg-card px-3 py-2.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)] md:block">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span>
@@ -406,7 +519,7 @@ export default function TrackingPage() {
 
           <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 max-md:w-full">
             <Select
               size="sm"
               width="auto"
@@ -429,7 +542,7 @@ export default function TrackingPage() {
             </Button>
           </div>
 
-          <span className="ml-auto text-xs text-muted-foreground">
+          <span className="ml-auto text-xs text-muted-foreground max-md:ml-0 max-md:w-full">
             {data ? (
               <>
                 {data.metric_source === "manual" && data.total > 0 && data.metric_total !== data.total ? (
@@ -448,7 +561,7 @@ export default function TrackingPage() {
           </span>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/50 pt-2">
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/50 pt-2 max-md:gap-1.5">
           <DatePicker
             value={date}
             onChange={setDate}
@@ -506,13 +619,14 @@ export default function TrackingPage() {
         </div>
       </div>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/60 bg-card text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/60 bg-card text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:flex-none max-md:overflow-visible">
         {loadingPicks ? (
           <div className="min-h-0 flex-1 overflow-auto p-3">
             <ListSkeleton rows={8} />
           </div>
         ) : data && data.picks.length > 0 ? (
-          <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+          <>
+          <div className="hidden min-h-0 min-w-0 flex-1 overflow-auto md:block">
             <table className="w-full min-w-[760px] text-sm">
               <thead className="sticky top-0 z-10 bg-muted">
                 <tr className="border-b text-left text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
@@ -598,6 +712,102 @@ export default function TrackingPage() {
               </tbody>
             </table>
           </div>
+          <div className="divide-y divide-border/50 md:hidden">
+            {data.picks.slice(0, visiblePickCount).map((p) => {
+              const expanded = expandedPick === p.code
+              return (
+                <div key={p.code} className="flex flex-wrap items-center gap-x-1.5 gap-y-0 px-3 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setStock({ code: p.code, date: data.date })}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1 text-left active:opacity-70"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-medium tabular-nums text-foreground">{p.code}</span>
+                        <span className="truncate text-[13px]">{p.name}</span>
+                        {p.is_limit_up ? (
+                          <span className="shrink-0 rounded bg-red-600/10 px-1 py-0.5 text-[10px] text-red-600 dark:text-red-400">
+                            涨停
+                          </span>
+                        ) : p.is_failed_limit ? (
+                          <span className="shrink-0 rounded bg-amber-500/10 px-1 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+                            炸板
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                        收 {fmtPrice(p.close)}
+                      </div>
+                    </div>
+                    <div className={cn("shrink-0 text-right text-[15px] font-semibold leading-tight tabular-nums", pctTone(p.pct_chg))}>
+                      {fmtPct(p.pct_chg)}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedPick(expanded ? null : p.code)}
+                    className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground active:bg-muted/60"
+                    aria-label={expanded ? `收起 ${p.name} 详情` : `展开 ${p.name} 详情`}
+                    aria-expanded={expanded}
+                  >
+                    <ChevronDown className={cn("size-4 transition-transform", expanded && "rotate-180")} />
+                  </button>
+                  {expanded ? (
+                    <div className="order-last mt-1 grid w-full grid-cols-3 gap-1.5 rounded-lg bg-muted/35 p-2 text-[11px] basis-full">
+                      <div>
+                        <div className="text-muted-foreground">板块</div>
+                        <div className="text-foreground">{BOARD_LABEL[p.board] ?? (p.board || "—")}</div>
+                      </div>
+                      <div>
+                        <div className="text-muted-foreground">振幅</div>
+                        <div className="tabular-nums text-foreground">
+                          {p.amplitude ? `${p.amplitude.toFixed(2)}%` : "—"}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-muted-foreground">自由流通市值</div>
+                        <div className="tabular-nums text-foreground">{fmtYi(p.free_float_mktcap)}</div>
+                      </div>
+                      <div>
+                        <div className="text-muted-foreground">连板</div>
+                        <div className="tabular-nums text-foreground">{p.consecutive_count || "—"}</div>
+                      </div>
+                      {(data.forward_dates ?? []).map((d) => {
+                        const hit = p.forward?.find((f) => f.date === d)
+                        return (
+                          <div key={d}>
+                            <div className="text-muted-foreground">{d.slice(5)} 涨幅</div>
+                            <div
+                              className={cn(
+                                "tabular-nums",
+                                hit && hit.close > 0 ? pctTone(hit.pct_chg) : "text-muted-foreground"
+                              )}
+                            >
+                              {hit && hit.close > 0 ? fmtPct(hit.pct_chg) : "—"}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
+            {data.picks.length > visiblePickCount ? (
+              <div className="border-t border-border/50 p-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-8 w-full"
+                  onClick={() => setVisiblePickCount((n) => n + 12)}
+                >
+                  加载更多（剩余 {data.picks.length - visiblePickCount} 只）
+                </Button>
+              </div>
+            ) : null}
+          </div>
+          </>
         ) : (
           <div className="flex min-h-0 flex-1 items-center justify-center px-3 py-8 text-center text-sm text-muted-foreground">
             {data && data.total === 0

@@ -10,9 +10,9 @@ export type SelectOption = {
 }
 
 const SIZES = {
-  xs: "h-6 gap-1 rounded-md px-1.5 text-[11px] [&_svg]:size-3",
-  sm: "h-7 gap-1.5 rounded-md px-2 text-xs [&_svg]:size-3.5",
-  default: "h-8 gap-2 rounded-lg px-2.5 text-sm [&_svg]:size-3.5",
+  xs: "h-6 max-md:h-7 gap-1 rounded-md px-1.5 text-[11px] [&_svg]:size-3",
+  sm: "h-7 max-md:h-8 gap-1.5 rounded-md px-2 text-xs [&_svg]:size-3.5",
+  default: "h-8 max-md:h-9 gap-2 rounded-lg px-2.5 text-sm [&_svg]:size-3.5",
 } as const
 
 // Radix Select forbids an empty string item value; map it to a sentinel so
@@ -62,7 +62,6 @@ export function Select({
           width === "full" ? "w-full" : "w-auto",
           "hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30",
           "data-[state=open]:border-ring disabled:cursor-not-allowed disabled:opacity-60",
-          "max-md:h-11",
           SIZES[size],
           className
         )}

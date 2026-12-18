@@ -97,7 +97,7 @@ func TestSellSharesFIFO(t *testing.T) {
 		},
 	}
 	e.positions[pos.Code] = pos
-	e.sellShares(pos, "2026-12-11", 12, 150, "reduce", "tp")
+	e.sellShares(pos, "2026-12-11", 12, 150, "reduce", "tp", orderAudit{})
 
 	if pos.Shares != 150 {
 		t.Fatalf("remaining shares = %d, want 150", pos.Shares)
@@ -118,7 +118,7 @@ func TestSellSharesFIFO(t *testing.T) {
 		t.Fatalf("partial reduce must not carry a whole-position rate: %+v", e.orders[0])
 	}
 
-	e.sellShares(pos, "2026-12-14", 14, 150, "clear", "exit")
+	e.sellShares(pos, "2026-12-14", 14, 150, "clear", "exit", orderAudit{})
 	if len(e.orders) != 2 || e.orders[1].Side != "clear" || e.orders[1].PnLRate == nil || len(e.trades) != 1 {
 		t.Fatalf("full exit rate missing: orders=%+v trades=%+v", e.orders, e.trades)
 	}
@@ -373,9 +373,9 @@ func TestMinuteFillOrdering(t *testing.T) {
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "pct_chg", Op: "gte", Value: 5.0},
 	}}}
-	price, _, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
-	if degraded || !ok || price != 10.5 {
-		t.Fatalf("minute fill = %v/%v/%v, want 10.5/true/false", price, ok, degraded)
+	res := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
+	if res.Degraded || !res.OK || res.Price != 10.5 {
+		t.Fatalf("minute fill = %v/%v/%v, want 10.5/true/false", res.Price, res.OK, res.Degraded)
 	}
 }
 
@@ -395,9 +395,9 @@ func TestMinuteLockedLimitUp(t *testing.T) {
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "at_limit_up", Op: "eq", Value: true},
 	}}}
-	price, _, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
-	if degraded || !ok || price != 11 {
-		t.Fatalf("locked limit-up fill = %v/%v/%v, want 11/true/false", price, ok, degraded)
+	res := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
+	if res.Degraded || !res.OK || res.Price != 11 {
+		t.Fatalf("locked limit-up fill = %v/%v/%v, want 11/true/false", res.Price, res.OK, res.Degraded)
 	}
 }
 
@@ -416,9 +416,9 @@ func TestMinuteLockedLimitDown(t *testing.T) {
 	rule := model.TradeActionRule{Action: "clear", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "holding_days", Op: "gte", Value: 1.0},
 	}}}
-	price, _, ok, degraded := e.minuteFill(pos, bar, 1, rule, 11, 9, false)
-	if degraded || !ok || price != 9.1 {
-		t.Fatalf("locked limit-down fill = %v/%v/%v, want 9.1/true/false", price, ok, degraded)
+	res := e.minuteFill(pos, bar, 1, rule, 11, 9, false)
+	if res.Degraded || !res.OK || res.Price != 9.1 {
+		t.Fatalf("locked limit-down fill = %v/%v/%v, want 9.1/true/false", res.Price, res.OK, res.Degraded)
 	}
 }
 
@@ -434,8 +434,8 @@ func TestMinuteDegraded(t *testing.T) {
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "at_limit_up", Op: "eq", Value: true},
 	}}}
-	if _, _, ok, degraded := e.minuteFill(nil, bar, 0, rule, 11, 9, true); ok || !degraded {
-		t.Fatalf("degraded = %v/%v, want false/true", ok, degraded)
+	if res := e.minuteFill(nil, bar, 0, rule, 11, 9, true); res.OK || !res.Degraded {
+		t.Fatalf("degraded = %v/%v, want false/true", res.OK, res.Degraded)
 	}
 	if !e.degradedCodes["000001"] {
 		t.Fatal("degraded code not recorded")

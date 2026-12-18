@@ -166,7 +166,7 @@ export function DatePicker({
           className={cn(
             "justify-between font-normal",
             compact
-              ? "h-7 max-md:h-11 w-auto min-w-0 gap-1 px-1.5 tabular-nums"
+              ? "h-7 max-md:h-8 w-auto min-w-0 gap-1 px-1.5 tabular-nums"
               : "w-full min-w-0 md:min-w-40",
             className
           )}
@@ -313,7 +313,7 @@ export function DatePicker({
             }
           }}
           onBlur={applyTyped}
-          className="mt-1 h-7 text-sm tabular-nums"
+          className="mt-1 h-7 text-sm tabular-nums max-md:h-8"
         />
       </PopoverContent>
     </Popover>

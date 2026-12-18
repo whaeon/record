@@ -169,6 +169,17 @@ func (s *BacktestService) Cancel(ctx context.Context, id int64) (*model.Backtest
 	return run, nil
 }
 
+func (s *BacktestService) SetRunStarred(ctx context.Context, id int64, starred bool) (*model.BacktestRun, error) {
+	ok, err := s.runs.SetStarred(ctx, id, starred)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return s.GetRun(ctx, id)
+}
+
 func (s *BacktestService) Delete(ctx context.Context, id int64) error {
 	ok, err := s.runs.Delete(ctx, id)
 	if err != nil {

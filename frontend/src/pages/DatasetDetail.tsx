@@ -206,7 +206,7 @@ function TestConnectionPanel({ dataset, summary }: { dataset: string; summary?: 
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-wrap items-end gap-3 max-md:grid max-md:grid-cols-2 max-md:items-stretch max-md:gap-2">
         {fetchParams.length === 0 ? (
           <p className="text-xs text-muted-foreground">该数据集不需要参数。</p>
         ) : (
@@ -219,12 +219,12 @@ function TestConnectionPanel({ dataset, summary }: { dataset: string; summary?: 
                 value={params[p] ?? ""}
                 placeholder={p === "date" ? "YYYY-MM-DD" : p}
                 onChange={(e) => setParams((prev) => ({ ...prev, [p]: e.target.value }))}
-                className="h-8 w-40 rounded-lg border border-border bg-background px-2 text-sm tabular-nums max-md:h-11"
+                className="h-8 w-40 rounded-lg border border-border bg-background px-2 text-sm tabular-nums max-md:h-9 max-md:w-full"
               />
             </div>
           ))
         )}
-        <Button type="button" variant="outline" onClick={() => void run()} disabled={running}>
+        <Button type="button" variant="outline" className="max-md:col-span-2 max-md:w-full" onClick={() => void run()} disabled={running}>
           {running ? <Loader2 className="animate-spin" /> : <FlaskConical />}
           试采集一次
         </Button>
@@ -501,8 +501,8 @@ export default function DatasetDetailPage() {
   const title = datasetShortLabel(dataset)
 
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto max-md:space-y-3 max-md:pb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 max-md:gap-2">
         <div className="space-y-1">
           <Link
             to="/datasource"
@@ -524,10 +524,11 @@ export default function DatasetDetailPage() {
             </p>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-md:w-full">
           <Button
             type="button"
             size="sm"
+            className="max-md:flex-1"
             onClick={() => void collectNow()}
             disabled={retrying || Boolean(activeJob)}
           >
@@ -538,13 +539,14 @@ export default function DatasetDetailPage() {
             type="button"
             variant="outline"
             size="sm"
+            className="max-md:flex-1"
             onClick={openBackfill}
             disabled={coverage?.snapshot === true}
           >
             <RotateCcw />
             补齐历史
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => setTab("data")}>
+          <Button type="button" variant="outline" size="sm" className="max-md:flex-1" onClick={() => setTab("data")}>
             <TableProperties />
             浏览数据
           </Button>
@@ -589,7 +591,7 @@ export default function DatasetDetailPage() {
         </div>
       ) : null}
 
-      <div className="flex gap-1 border-b">
+      <div className="flex gap-1 overflow-x-auto border-b">
         {(
           [
             { key: "overview", label: "概览" },
@@ -602,7 +604,7 @@ export default function DatasetDetailPage() {
             type="button"
             onClick={() => setTab(t.key)}
             className={cn(
-              "-mb-px border-b-2 px-3 py-1.5 text-sm",
+              "-mb-px shrink-0 border-b-2 px-3 py-2 text-sm md:py-1.5",
               tab === t.key
                 ? "border-primary font-medium text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -615,8 +617,8 @@ export default function DatasetDetailPage() {
 
       {tab === "overview" ? (
         <div className="space-y-4">
-          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10">
-            <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 xl:grid-cols-4">
+          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10 max-md:px-3 max-md:py-3">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 xl:grid-cols-4 max-md:gap-x-3 max-md:gap-y-2">
               {coverage?.snapshot ? (
                 <>
                   <InfoRow label="最近快照">
@@ -878,13 +880,13 @@ export default function DatasetDetailPage() {
               </div>
 
               {failures.unresolved.length > 0 ? (
-                <div className="flex items-center gap-2 border-b px-3 py-2">
+                <div className="flex items-center gap-2 border-b px-3 py-2 max-md:flex-col max-md:items-stretch">
                   <span className="shrink-0 text-[11px] text-muted-foreground">确认备注</span>
                   <input
                     value={ackNote}
                     onChange={(e) => setAckNote(e.target.value)}
                     placeholder="可选，例如「上游保留窗口外，不再追补」"
-                    className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs max-md:h-11"
+                    className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs max-md:h-9"
                   />
                 </div>
               ) : null}
@@ -936,7 +938,7 @@ export default function DatasetDetailPage() {
       ) : null}
 
       {tab === "data" ? (
-        <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10">
+        <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10 max-md:px-3 max-md:py-3">
           <DataBrowser
             dataset={dataset}
             summary={summary}
@@ -947,7 +949,7 @@ export default function DatasetDetailPage() {
 
       {tab === "advanced" ? (
         <div className="space-y-4">
-          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10">
+          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10 max-md:px-3 max-md:py-3">
             <div className="mb-2 text-xs font-medium">源优先级与能力</div>
             <p className="mb-3 text-[11px] text-muted-foreground">
               采集按以下顺序回退；熔断中的源会自动跳过，恢复后回到原顺序。仅调试时才允许临时钉源。
@@ -1064,7 +1066,7 @@ export default function DatasetDetailPage() {
             ) : null}
           </div>
 
-          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10">
+          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10 max-md:px-3 max-md:py-2.5">
             <div className="mb-2 text-xs font-medium">测试连接（调试）</div>
             <TestConnectionPanel dataset={dataset} summary={summary} />
           </div>

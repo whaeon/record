@@ -97,9 +97,9 @@ export function DataBrowser({ dataset, summary, initialDate }: DataBrowserProps)
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-wrap items-end gap-3 max-md:grid max-md:grid-cols-2 max-md:items-stretch max-md:gap-2">
         {hasDate ? (
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 max-md:col-span-2">
             <div className="text-xs font-medium text-muted-foreground">
               {fieldLabel("date", "filter")}
             </div>
@@ -122,7 +122,7 @@ export function DataBrowser({ dataset, summary, initialDate }: DataBrowserProps)
               value={board}
               onChange={(e) => setBoard(e.target.value)}
               placeholder="主板/创业板…"
-              className="w-32"
+              className="w-32 max-md:w-full"
             />
           </div>
         ) : null}
@@ -148,11 +148,11 @@ export function DataBrowser({ dataset, summary, initialDate }: DataBrowserProps)
               value={code}
               onChange={(e) => setCode(e.target.value)}
               placeholder="600000"
-              className="w-32"
+              className="w-32 max-md:w-full"
             />
           </div>
         ) : null}
-        <Button type="button" onClick={() => void load(0)} disabled={loading || !dataset}>
+        <Button type="button" className="max-md:col-span-2 max-md:w-full" onClick={() => void load(0)} disabled={loading || !dataset}>
           <RefreshCw className={loading ? "animate-spin" : ""} />
           查询
         </Button>
@@ -166,7 +166,7 @@ export function DataBrowser({ dataset, summary, initialDate }: DataBrowserProps)
             本结果来自：{datasetLabel(dataset)}
             {hasDate && date ? ` ｜ 这是截至 ${date} 的数据` : ""}
           </div>
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>
               共 {total.toLocaleString()} 行，当前 {total === 0 ? 0 : offset + 1}–{pageEnd}
             </span>
@@ -191,6 +191,7 @@ export function DataBrowser({ dataset, summary, initialDate }: DataBrowserProps)
               </Button>
             </div>
           </div>
+          <div className="text-[11px] text-muted-foreground md:hidden">表格可左右滑动查看全部列</div>
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>

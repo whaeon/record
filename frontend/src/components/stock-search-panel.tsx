@@ -6,6 +6,7 @@ import { StockDetailDialog } from "@/components/stock-detail-dialog"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { toastApiError } from "@/lib/notify"
+import { cn } from "cn"
 import { formatPct, pctToneClass } from "@/lib/stock-format"
 
 const BOARD_LABELS: Record<string, string> = {
@@ -15,7 +16,7 @@ const BOARD_LABELS: Record<string, string> = {
   bse: "北交所",
 }
 
-export function StockSearchPanel({ date }: { date?: string }) {
+export function StockSearchPanel({ date, className }: { date?: string; className?: string }) {
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<{ code: string; date?: string } | null>(null)
   const [result, setResult] = useState<StockSearchResult | null>(null)
@@ -63,7 +64,7 @@ export function StockSearchPanel({ date }: { date?: string }) {
       }}
     >
       <PopoverAnchor asChild>
-        <div className="relative w-full max-w-sm">
+        <div className={cn("relative w-full min-w-0 max-w-sm", className)}>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}

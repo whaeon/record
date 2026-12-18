@@ -696,7 +696,7 @@ export default function DatasourcePage() {
   }
 
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto max-md:space-y-3 max-md:pb-4">
       <PageHeader
         icon={Database}
         title="数据健康"
@@ -814,11 +814,12 @@ export default function DatasourcePage() {
               {auto.units_today >= auto.max_units ? "（今日配额已用完）" : ""} · 窗口{" "}
               {auto.window} · 回看 {auto.lookback_days} 天 · 同一缺口最多尝试 {auto.max_attempts} 次
             </span>
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-2 max-md:ml-0 max-md:w-full max-md:flex-wrap">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                className="max-md:flex-1"
                 onClick={() => void runAutoNow()}
                 disabled={autoBusy || !auto.enabled}
               >
@@ -828,6 +829,7 @@ export default function DatasourcePage() {
                 type="button"
                 variant="outline"
                 size="sm"
+                className="max-md:flex-1"
                 onClick={() => void toggleAuto()}
                 disabled={autoBusy || !auto.enabled}
               >
@@ -879,7 +881,7 @@ export default function DatasourcePage() {
                 <div
                   key={cov.dataset}
                   className={cn(
-                    "flex flex-col gap-3 px-4 py-4 xl:flex-row xl:items-center",
+                    "flex flex-col gap-3 px-4 py-4 xl:flex-row xl:items-center max-md:gap-2 max-md:px-3 max-md:py-3",
                     row.state === "attention" && "border-l-4 border-l-destructive/70",
                     row.state === "missing" && "border-l-4 border-l-amber-500/70",
                     row.state === "collecting" && "border-l-4 border-l-sky-500/70",
@@ -905,7 +907,7 @@ export default function DatasourcePage() {
                     </div>
                   </div>
 
-                  <div className="grid flex-1 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 xl:grid-cols-5">
+                  <div className="grid flex-1 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 xl:grid-cols-5 max-md:gap-x-3 max-md:gap-y-2">
                     {cov.snapshot ? (
                       <>
                         <Field label="最近快照">
@@ -1008,7 +1010,7 @@ export default function DatasourcePage() {
                     )}
                   </div>
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-2 xl:justify-end">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 xl:justify-end max-md:w-full">
                     {primaryAction(row)}
                     {row.coverage.snapshot || row.state === "collecting" ? null : (
                       <Button

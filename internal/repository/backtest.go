@@ -20,7 +20,7 @@ func NewBacktestRepository(db *sql.DB) *BacktestRepository {
 
 const backtestRunColumns = `id, strategy_id, strategy_name, revision_id, from_date, to_date,
 	status, config, ir, summary, data_versions, progress_done, progress_total,
-	current_step, error, created_at, started_at, finished_at`
+	current_step, error, starred, created_at, started_at, finished_at`
 
 func decodeJSONMap(raw string) map[string]any {
 	out := map[string]any{}
@@ -49,7 +49,7 @@ func scanBacktestRun(scanner interface {
 	err := scanner.Scan(
 		&r.ID, &r.StrategyID, &r.StrategyName, &r.RevisionID, &r.From, &r.To,
 		&r.Status, &configRaw, &irRaw, &summaryRaw, &dataRaw,
-		&r.ProgressDone, &r.ProgressTotal, &r.CurrentStep, &r.Error,
+		&r.ProgressDone, &r.ProgressTotal, &r.CurrentStep, &r.Error, &r.Starred,
 		&r.CreatedAt, &r.StartedAt, &r.FinishedAt,
 	)
 	if err != nil {
@@ -95,7 +95,7 @@ func (r *BacktestRepository) List(ctx context.Context, limit int) ([]model.Backt
 		limit = 50
 	}
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT `+backtestRunColumns+` FROM backtest_runs ORDER BY id DESC LIMIT $1`, limit)
+		`SELECT `+backtestRunColumns+` FROM backtest_runs ORDER BY starred DESC, id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +165,16 @@ func (r *BacktestRepository) Cancel(ctx context.Context, id int64, at string) (b
 	return n > 0, err
 }
 
+func (r *BacktestRepository) SetStarred(ctx context.Context, id int64, starred bool) (bool, error) {
+	res, err := q(ctx, r.db).ExecContext(ctx,
+		`UPDATE backtest_runs SET starred=$2 WHERE id=$1`, id, starred)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 func (r *BacktestRepository) Delete(ctx context.Context, id int64) (bool, error) {
 	res, err := q(ctx, r.db).ExecContext(ctx, `DELETE FROM backtest_runs WHERE id=$1`, id)
 	if err != nil {
@@ -184,12 +194,16 @@ func (r *BacktestRepository) InsertOrders(ctx context.Context, orders []model.Ba
 	}
 	defer tx.Rollback()
 	for _, o := range orders {
+		var fft any
+		if o.FreeFloatTurnover != nil {
+			fft = *o.FreeFloatTurnover
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO backtest_orders
-			 (run_id, date, code, name, side, tranche, price, shares, amount, fee, pnl, reason, created_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+			 (run_id, date, code, name, side, tranche, price, shares, amount, fee, pnl, minute, free_float_turnover, reason, created_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 			o.RunID, o.Date, o.Code, o.Name, o.Side, o.Tranche, o.Price, o.Shares,
-			o.Amount, o.Fee, o.PnL, o.Reason, o.CreatedAt,
+			o.Amount, o.Fee, o.PnL, o.Minute, fft, o.Reason, o.CreatedAt,
 		); err != nil {
 			return err
 		}
@@ -226,7 +240,7 @@ func (r *BacktestRepository) InsertDaily(ctx context.Context, days []model.Backt
 
 func (r *BacktestRepository) Orders(ctx context.Context, runID int64) ([]model.BacktestOrder, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT id, run_id, date, code, name, side, tranche, price, shares, amount, fee, pnl, reason, created_at
+		`SELECT id, run_id, date, code, name, side, tranche, price, shares, amount, fee, pnl, minute, free_float_turnover, reason, created_at
 		 FROM backtest_orders WHERE run_id=$1 ORDER BY date ASC, id ASC`, runID)
 	if err != nil {
 		return nil, err
@@ -235,9 +249,14 @@ func (r *BacktestRepository) Orders(ctx context.Context, runID int64) ([]model.B
 	out := make([]model.BacktestOrder, 0, 64)
 	for rows.Next() {
 		var o model.BacktestOrder
+		var fft sql.NullFloat64
 		if err := rows.Scan(&o.ID, &o.RunID, &o.Date, &o.Code, &o.Name, &o.Side,
-			&o.Tranche, &o.Price, &o.Shares, &o.Amount, &o.Fee, &o.PnL, &o.Reason, &o.CreatedAt); err != nil {
+			&o.Tranche, &o.Price, &o.Shares, &o.Amount, &o.Fee, &o.PnL, &o.Minute, &fft, &o.Reason, &o.CreatedAt); err != nil {
 			return nil, err
+		}
+		if fft.Valid {
+			v := fft.Float64
+			o.FreeFloatTurnover = &v
 		}
 		out = append(out, o)
 	}

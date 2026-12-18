@@ -2013,7 +2013,7 @@ export default function ParseAdminPage() {
   const effectiveRegressionId = regressionVersionId ?? selectedVersionId ?? activeVersion?.id ?? null
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-6">
+    <div className="mobile-fluid flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-6 max-md:flex-none max-md:gap-3 max-md:pb-4">
       <PageHeader
         icon={BookMarked}
         title="解析维护"
@@ -2048,7 +2048,7 @@ export default function ParseAdminPage() {
           type="button"
           aria-expanded={guideOpen}
           onClick={() => setGuideOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-sky-500/[0.04]"
+          className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-sky-500/[0.04] max-md:px-3"
         >
           <span className="flex min-w-0 items-center gap-2">
             <BookMarked className="size-4 shrink-0" />
@@ -2338,10 +2338,10 @@ export default function ParseAdminPage() {
       ) : null}
 
       {tab === "grammars" ? (
-        <div className="grid gap-4 lg:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]">
+        <div className="grid gap-4 lg:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)] max-md:gap-3">
           <Card className="h-fit" data-guide="versions">
             <CardHeader className="gap-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2">
                   语法版本
                   <span className="text-xs font-normal text-muted-foreground">{versions.length} 个</span>
@@ -2446,7 +2446,7 @@ export default function ParseAdminPage() {
                 <Card>
                   <CardHeader className="gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <CardTitle>v{selectedVersion.version}</CardTitle>
                         <StatusBadge type="grammar" status={selectedVersion.status} />
                         {selectedVersion.status === "draft" ? (

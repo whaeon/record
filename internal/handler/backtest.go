@@ -26,6 +26,7 @@ func (h *Handler) registerBacktest(api *gin.RouterGroup) {
 	api.GET("/backtests/:id/orders", h.BacktestOrders)
 	api.GET("/backtests/:id/daily", h.BacktestDaily)
 	api.POST("/backtests/:id/cancel", h.CancelBacktest)
+	api.POST("/backtests/:id/star", h.StarBacktest)
 	api.DELETE("/backtests/:id", h.DeleteBacktest)
 }
 
@@ -78,6 +79,31 @@ func (h *Handler) GetBacktest(c *gin.Context) {
 	run, err := h.svc.Backtest().GetRun(c.Request.Context(), id)
 	if err != nil {
 		writeBacktestError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, run)
+}
+
+func (h *Handler) StarBacktest(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Starred *bool `json:"starred"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Starred == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "starred is required", "code": "invalid_params"})
+		return
+	}
+	run, err := h.svc.Backtest().SetRunStarred(c.Request.Context(), id, *req.Starred)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "not_found"})
+		default:
+			writeError(c, err)
+		}
 		return
 	}
 	c.JSON(http.StatusOK, run)

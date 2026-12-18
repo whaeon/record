@@ -222,7 +222,8 @@ function JobDetail({ job }: { job: UploadJob }) {
       ) : null}
 
       {files.length > 0 ? (
-        <div className="overflow-x-auto rounded-lg border border-border/60">
+        <>
+        <div className="hidden overflow-x-auto rounded-lg border border-border/60 md:block">
           <table className="w-full min-w-[620px] text-left text-[12px]">
             <thead className="bg-muted/40 text-[11px] text-muted-foreground">
               <tr>
@@ -272,6 +273,60 @@ function JobDetail({ job }: { job: UploadJob }) {
             </tbody>
           </table>
         </div>
+        <div className="grid gap-2 md:hidden">
+          {files.map((file, index) => {
+            const kind: FileKind = file.kind ?? "unknown"
+            return (
+              <div key={`${file.file}-${index}`} className="rounded-lg border border-border/60 p-2.5 text-[12px]">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 break-all font-mono text-[11px]" title={file.file}>
+                    {file.file}
+                  </span>
+                  <KindChip kind={kind} />
+                </div>
+                <div className="mt-2 grid grid-cols-4 gap-1.5 text-center text-[11px]">
+                  <div className="rounded bg-muted/35 px-1 py-1">
+                    <div className="text-muted-foreground">解析</div>
+                    <div className="tabular-nums">{(file.rows ?? 0).toLocaleString()}</div>
+                  </div>
+                  <div className="rounded bg-muted/35 px-1 py-1">
+                    <div className="text-muted-foreground">新增</div>
+                    <div className="tabular-nums">{(file.added ?? 0).toLocaleString()}</div>
+                  </div>
+                  <div className="rounded bg-muted/35 px-1 py-1">
+                    <div className="text-muted-foreground">更新</div>
+                    <div className="tabular-nums">{(file.updated ?? 0).toLocaleString()}</div>
+                  </div>
+                  <div className="rounded bg-muted/35 px-1 py-1">
+                    <div className="text-muted-foreground">跳过</div>
+                    <div className="tabular-nums">{(file.skipped ?? 0).toLocaleString()}</div>
+                  </div>
+                </div>
+                {file.error ? (
+                  <div className="mt-1.5 break-all text-[11px] text-destructive">{file.error}</div>
+                ) : null}
+                {[
+                  file.existing ? `已存在 ${file.existing}` : "",
+                  file.no_prev_close ? `无前收 ${file.no_prev_close}` : "",
+                  file.invalid ? `非法 ${file.invalid}` : "",
+                  file.period ? `${file.period} 分钟` : "",
+                ].filter(Boolean).length > 0 ? (
+                  <div className="mt-1.5 text-[11px] text-muted-foreground">
+                    {[
+                      file.existing ? `已存在 ${file.existing}` : "",
+                      file.no_prev_close ? `无前收 ${file.no_prev_close}` : "",
+                      file.invalid ? `非法 ${file.invalid}` : "",
+                      file.period ? `${file.period} 分钟` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
+        </>
       ) : null}
     </div>
   )
@@ -342,8 +397,8 @@ function CanonicalTransferCard() {
         <CardTitle>规范数据导出 / 导入（跨服务器补数）</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="grid min-w-36 gap-1">
+        <div className="flex flex-wrap items-end gap-3 max-md:grid max-md:grid-cols-2 max-md:items-stretch max-md:gap-2">
+          <div className="grid min-w-36 gap-1 max-md:col-span-2 max-md:min-w-0">
             <span className="text-[11px] text-muted-foreground">数据集</span>
             <Select
               size="sm"
@@ -364,7 +419,7 @@ function CanonicalTransferCard() {
             <span className="text-[11px] text-muted-foreground">结束日期</span>
             <DatePicker value={to} onChange={setTo} mode="entry" tradingOnly={false} compact />
           </div>
-          <Button type="button" variant="outline" onClick={() => void exportData()} disabled={exporting}>
+          <Button type="button" variant="outline" className="max-md:col-span-2 max-md:w-full" onClick={() => void exportData()} disabled={exporting}>
             {exporting ? <Loader2 className="animate-spin" /> : <Download />}
             导出当前服务器数据
           </Button>
@@ -603,7 +658,7 @@ export default function ImportPage() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-6">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-6 max-md:gap-3 max-md:pb-4">
       <PageHeader
         icon={FileUp}
         title="数据导入"
@@ -642,7 +697,7 @@ export default function ImportPage() {
               if (!submitting) addFiles(event.dataTransfer.files)
             }}
             className={cn(
-              "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-8 text-center transition-colors",
+              "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-8 text-center transition-colors max-md:px-3 max-md:py-5",
               dragging ? "border-primary bg-primary/5" : "border-border/70 hover:border-primary/50 hover:bg-muted/40"
             )}
           >
@@ -650,11 +705,12 @@ export default function ImportPage() {
               <UploadCloud className="size-5" />
             </span>
             <div className="text-[13px]">拖拽文件或文件夹到这里</div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 max-md:w-full max-md:flex-col">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                className="max-md:w-full"
                 disabled={submitting}
                 onClick={(event) => {
                   event.stopPropagation()
@@ -667,6 +723,7 @@ export default function ImportPage() {
                 type="button"
                 variant="outline"
                 size="sm"
+                className="max-md:w-full"
                 disabled={submitting}
                 onClick={(event) => {
                   event.stopPropagation()
@@ -730,7 +787,7 @@ export default function ImportPage() {
                 {files.map((file, index) => (
                   <div
                     key={`${file.name}-${index}`}
-                    className="flex items-center gap-2 border-b border-border/40 px-2.5 py-1.5 text-[12px] last:border-b-0"
+                    className="flex flex-wrap items-center gap-2 border-b border-border/40 px-2.5 py-1.5 text-[12px] last:border-b-0 max-md:gap-y-1 max-md:py-2"
                   >
                     {kindOf(file.name) === "zip" ? (
                       <FileArchive className="size-3.5 shrink-0 text-amber-500" />
@@ -809,7 +866,7 @@ export default function ImportPage() {
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-2 border-t border-border/50 pt-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2 border-t border-border/50 pt-3 sm:flex-row sm:items-center sm:justify-between max-md:gap-3">
             <div className="space-y-1">
               <div className="text-[11px] text-muted-foreground">日线写入策略</div>
               <div className="flex gap-1">
@@ -847,6 +904,7 @@ export default function ImportPage() {
             </div>
             <Button
               type="button"
+              className="max-md:w-full"
               onClick={() => void submit()}
               disabled={files.length === 0 || tooLarge || submitting || active}
             >
@@ -904,7 +962,8 @@ export default function ImportPage() {
               <div className="text-[13px]">{recentLoading ? "读取中…" : "还没有导入记录"}</div>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-border/60">
+            <>
+            <div className="hidden overflow-x-auto rounded-lg border border-border/60 md:block">
               <table className="w-full min-w-[680px] text-left text-[12px]">
                 <thead className="bg-muted/40 text-[11px] text-muted-foreground">
                   <tr>
@@ -951,6 +1010,51 @@ export default function ImportPage() {
                 </tbody>
               </table>
             </div>
+            <div className="grid gap-2 md:hidden">
+              {recent.map((row) => {
+                const selected = job?.id === row.id
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => setJob(row)}
+                    className={cn(
+                      "rounded-lg border border-border/60 p-2.5 text-left text-[12px] transition-colors active:bg-muted/50",
+                      selected ? "border-primary/40 bg-muted/50" : undefined
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusChip status={row.status} />
+                      <span className="font-medium tabular-nums">#{row.id}</span>
+                      <span className="text-muted-foreground">{formatTime(row.created_at)}</span>
+                      <span className="ml-auto text-muted-foreground">
+                        {row.overwrite ? "覆盖" : "补缺"}
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-3 gap-1.5 text-[11px]">
+                      <div className="rounded bg-muted/35 px-1.5 py-1">
+                        <div className="text-muted-foreground">文件</div>
+                        <div className="tabular-nums">{row.files_done}/{row.files_total}</div>
+                      </div>
+                      <div className="rounded bg-muted/35 px-1.5 py-1">
+                        <div className="text-muted-foreground">写入</div>
+                        <div className="tabular-nums">{row.rows_written.toLocaleString()}</div>
+                      </div>
+                      <div className="rounded bg-muted/35 px-1.5 py-1">
+                        <div className="text-muted-foreground">跳过</div>
+                        <div className="tabular-nums">{row.rows_skipped.toLocaleString()}</div>
+                      </div>
+                    </div>
+                    {row.min_date ? (
+                      <div className="mt-1.5 text-[11px] text-muted-foreground">
+                        日期范围 {row.min_date} ~ {row.max_date}
+                      </div>
+                    ) : null}
+                  </button>
+                )
+              })}
+            </div>
+            </>
           )}
           <p className="mt-2 flex items-center gap-1 text-[11px] text-muted-foreground">
             <CheckCircle2 className="size-3" />

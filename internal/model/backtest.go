@@ -156,6 +156,7 @@ type BacktestRun struct {
 	ProgressTotal int             `json:"progress_total"`
 	CurrentStep   string          `json:"current_step"`
 	Error         string          `json:"error"`
+	Starred       bool            `json:"starred"`
 	CreatedAt     string          `json:"created_at"`
 	StartedAt     string          `json:"started_at"`
 	FinishedAt    string          `json:"finished_at"`
@@ -164,21 +165,23 @@ type BacktestRun struct {
 // BacktestOrder is one simulated buy/add/sell fill (or a skipped fill reason
 // when Side="skip").
 type BacktestOrder struct {
-	ID        int64    `json:"id"`
-	RunID     int64    `json:"run_id"`
-	Date      string   `json:"date"`
-	Code      string   `json:"code"`
-	Name      string   `json:"name"`
-	Side      string   `json:"side"` // buy/add/sell/skip
-	Tranche   int      `json:"tranche"`
-	Price     float64  `json:"price"`
-	Shares    int64    `json:"shares"`
-	Amount    float64  `json:"amount"`
-	Fee       float64  `json:"fee"`
-	PnL       float64  `json:"pnl"`
-	PnLRate   *float64 `json:"pnl_rate,omitempty"`
-	Reason    string   `json:"reason"`
-	CreatedAt string   `json:"created_at"`
+	ID                int64    `json:"id"`
+	RunID             int64    `json:"run_id"`
+	Date              string   `json:"date"`
+	Code              string   `json:"code"`
+	Name              string   `json:"name"`
+	Side              string   `json:"side"` // buy/add/sell/skip
+	Tranche           int      `json:"tranche"`
+	Price             float64  `json:"price"`
+	Shares            int64    `json:"shares"`
+	Amount            float64  `json:"amount"`
+	Fee               float64  `json:"fee"`
+	PnL               float64  `json:"pnl"`
+	PnLRate           *float64 `json:"pnl_rate,omitempty"`
+	Minute            string   `json:"minute,omitempty"`
+	FreeFloatTurnover *float64 `json:"free_float_turnover,omitempty"`
+	Reason            string   `json:"reason"`
+	CreatedAt         string   `json:"created_at"`
 }
 
 // BacktestDaily is the marked-to-market daily state.

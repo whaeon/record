@@ -39,17 +39,23 @@ func (e *backtestEngine) runGroup(
 		price, ok := 0.0, false
 		mode := "daily"
 		fillMinute := -1
+		fillHigh, fillLow := bar.High, bar.Low
+		audit := orderAudit{}
 		if e.minuteLevel != "daily" {
-			p, mIdx, filled, degraded := e.minuteFill(pos, bar, holding, rule, up, down, false)
-			if filled {
-				price, ok, mode, fillMinute = p, true, "minute", mIdx
-			} else if !degraded {
-				continue // matched nothing intraday
-			} else {
+			res := e.minuteFill(pos, bar, holding, rule, up, down, false)
+			if res.OK {
+				price, ok, mode, fillMinute = res.Price, true, "minute", res.Index
+				fillHigh, fillLow = res.High, res.Low
+				audit = res.Audit
+			} else if res.Degraded {
 				price, ok = e.matchRule(pos, bar, holding, rule, up, down)
+				audit = dailyOrderAudit(bar)
+			} else {
+				continue // matched nothing intraday
 			}
 		} else {
 			price, ok = e.matchRule(pos, bar, holding, rule, up, down)
+			audit = dailyOrderAudit(bar)
 		}
 		if !ok {
 			continue
@@ -59,7 +65,7 @@ func (e *backtestEngine) runGroup(
 			return false
 		}
 		if action == "add" {
-			price = e.buyFill(price, up, bar.High)
+			price = e.buyFill(price, up, fillHigh)
 			// Daily approximation: a buy at the limit-up price follows the same
 			// touch fill rule as entries. One-word / open-limit boards cannot be
 			// bought, so an "add on limit touch" must not fill on them. Minute
@@ -74,7 +80,7 @@ func (e *backtestEngine) runGroup(
 				return true
 			}
 		} else {
-			price = e.sellFill(price, down, bar.Low)
+			price = e.sellFill(price, down, fillLow)
 		}
 		switch action {
 		case "clear":
@@ -83,7 +89,7 @@ func (e *backtestEngine) runGroup(
 				e.bump(skips, "t1_locked")
 				return true
 			}
-			e.sellShares(pos, date, price, avail, "clear", rule.ID+"@"+mode)
+			e.sellShares(pos, date, price, avail, "clear", rule.ID+"@"+mode, audit)
 			return true
 		case "reduce":
 			avail := pos.availableShares(date)
@@ -100,7 +106,7 @@ func (e *backtestEngine) runGroup(
 			if shares > avail {
 				shares = avail
 			}
-			e.sellShares(pos, date, price, shares, "reduce", rule.ID+"@"+mode)
+			e.sellShares(pos, date, price, shares, "reduce", rule.ID+"@"+mode, audit)
 			return true
 		case "add":
 			equity := e.equityAtOpen(e.lastInput, idx)
@@ -121,7 +127,9 @@ func (e *backtestEngine) runGroup(
 			e.orders = append(e.orders, model.BacktestOrder{
 				RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
 				Side: "add", Tranche: pos.Tranches, Price: price, Shares: shares,
-				Amount: amount, Fee: fee, Reason: "rule:" + rule.ID + "@" + mode,
+				Amount: amount, Fee: fee,
+				Minute: audit.Minute, FreeFloatTurnover: audit.FreeFloatTurnover,
+				Reason:    "rule:" + rule.ID + "@" + mode,
 				CreatedAt: time.Now().UTC().Format(time.RFC3339),
 			})
 			e.recordBoardFill(bar, date, price, mode, fillMinute)
@@ -203,6 +211,28 @@ func (e *backtestEngine) solvePrice(
 // minuteFill walks the day's minute bars and returns the first price at which
 // the rule matches. degraded means the stock has no minute data for the day and
 // the caller should fall back to the daily approximation.
+type minuteFillResult struct {
+	Price    float64
+	Index    int
+	Minute   string
+	High     float64
+	Low      float64
+	Audit    orderAudit
+	OK       bool
+	Degraded bool
+}
+
+func minuteAmount(m model.MinuteBar) float64 {
+	if m.Amount != nil {
+		return *m.Amount
+	}
+	px := (m.High + m.Low + m.Close) / 3
+	if px <= 0 {
+		px = m.Close
+	}
+	return px * m.Volume
+}
+
 func (e *backtestEngine) minuteFill(
 	pos *btPosition,
 	bar model.SelectionBar,
@@ -210,66 +240,136 @@ func (e *backtestEngine) minuteFill(
 	rule model.TradeActionRule,
 	up, down float64,
 	entry bool,
-) (float64, int, bool, bool) {
+) minuteFillResult {
 	if e.minuteLevel == "daily" || e.minuteLoader == nil {
-		return 0, -1, false, false
+		return minuteFillResult{Index: -1}
 	}
 	minutes, ok := e.minuteLoader(bar.Code)
 	if !ok || len(minutes) == 0 {
 		e.degradedCodes[bar.Code] = true
-		return 0, -1, false, true
+		return minuteFillResult{Index: -1, Degraded: true}
 	}
 	buySide := entry || rule.Action == "add"
 	cumVolume := 0.0
+	cumAmount := 0.0
+	runHigh, runLow := 0.0, 0.0
 	for i, m := range minutes {
 		cumVolume += m.Volume
+		cumAmount += minuteAmount(m)
+		if i == 0 {
+			runHigh, runLow = m.High, m.Low
+		} else {
+			if m.High > runHigh {
+				runHigh = m.High
+			}
+			if m.Low < runLow {
+				runLow = m.Low
+			}
+		}
 		if rule.At == "open" && i != 0 {
 			break
 		}
 		if rule.At == "close" && i != len(minutes)-1 {
 			continue
 		}
-		price := m.Close
+		basePrice := m.Close
 		if rule.At == "open" {
-			price = m.Open
+			basePrice = m.Open
 		}
-		if price <= 0 {
+		if basePrice <= 0 {
 			continue
 		}
-		if buySide {
-			// A minute locked at limit-up cannot be bought.
-			if up > 0 && price >= up-amountEpsilon && m.Low >= up-amountEpsilon {
-				continue
+		prices := []float64{basePrice}
+		if rule.At == "" {
+			// 1-minute OHLC approximation for board trading: when the minute
+			// touched limit-up but also traded below it (low < limit_up), allow
+			// the board trigger at the limit-up price for that minute.
+			if buySide && up > 0 && m.High >= up-amountEpsilon && m.Low < up-amountEpsilon && basePrice < up-amountEpsilon {
+				prices = append(prices, up)
 			}
-		} else {
-			// A minute locked at limit-down cannot be sold.
-			if down > 0 && price <= down+amountEpsilon && m.High <= down+amountEpsilon {
-				continue
+			if !buySide && down > 0 && m.Low <= down+amountEpsilon && m.High > down+amountEpsilon && basePrice > down+amountEpsilon {
+				prices = append(prices, down)
 			}
 		}
-		ctxBar := bar
-		if bar.FreeFloatShares > 0 {
-			turnover := cumVolume / float64(bar.FreeFloatShares) * 100
-			ctxBar.FreeFloatTurnover = &turnover
-		}
-		if entry {
-			tb := barAt(bar, price, up)
-			if ok, _ := EvaluateIR(e.ir, tb); !ok {
-				continue
+		for _, price := range prices {
+			if buySide {
+				// A minute entirely locked at limit-up cannot be bought.
+				if up > 0 && price >= up-amountEpsilon && m.Low >= up-amountEpsilon {
+					continue
+				}
+				// Opening at limit-up cannot be bought at the opening price.
+				if rule.At == "open" && up > 0 && price >= up-amountEpsilon {
+					continue
+				}
+			} else {
+				if down > 0 && price <= down+amountEpsilon && m.High <= down+amountEpsilon {
+					continue
+				}
+				if rule.At == "open" && down > 0 && price <= down+amountEpsilon {
+					continue
+				}
 			}
-			ctx := e.entryTradeContext(ctxBar, price, up, down)
+			ctxBar := bar
+			ctxBar.High = runHigh
+			ctxBar.Low = runLow
+			ctxBar.Volume = cumVolume
+			ctxBar.Amount = cumAmount
+			if bar.Turnover != nil && bar.Volume > 0 {
+				v := *bar.Turnover * cumVolume / bar.Volume
+				ctxBar.Turnover = &v
+			} else {
+				ctxBar.Turnover = nil
+			}
+			var ffTurnover *float64
+			if bar.FreeFloatShares > 0 {
+				v := cumVolume / float64(bar.FreeFloatShares) * 100
+				ffTurnover = &v
+			}
+			ctxBar.FreeFloatTurnover = ffTurnover
+			var ctx tradeContext
+			if entry {
+				tb := barAt(bar, price, up)
+				tb.High = runHigh
+				tb.Low = runLow
+				tb.Volume = cumVolume
+				tb.Amount = cumAmount
+				tb.Turnover = ctxBar.Turnover
+				tb.FreeFloatTurnover = ffTurnover
+				if ok, _ := EvaluateIR(e.ir, tb); !ok {
+					continue
+				}
+				ctx = e.entryTradeContext(ctxBar, price, up, down)
+			} else {
+				ctx = e.contextFor(pos, ctxBar, price, holding)
+			}
+			if rule.At == "open" {
+				ctx.SealedKnown = false
+			} else {
+				ctx.Sealed = up > 0 && price >= up-amountEpsilon
+				ctx.SealedKnown = true
+			}
 			if !evalTradeRule(rule.Trigger, ctx) {
 				continue
 			}
-		} else {
-			ctx := e.contextFor(pos, ctxBar, price, holding)
-			if !evalTradeRule(rule.Trigger, ctx) {
-				continue
+			audit := orderAudit{Minute: m.TS}
+			if ffTurnover != nil {
+				v := *ffTurnover
+				audit.FreeFloatTurnover = &v
+			}
+			fillHigh, fillLow := m.High, m.Low
+			if fillHigh <= 0 {
+				fillHigh = price
+			}
+			if fillLow <= 0 {
+				fillLow = price
+			}
+			return minuteFillResult{
+				Price: price, Index: i, Minute: m.TS,
+				High: fillHigh, Low: fillLow, Audit: audit, OK: true,
 			}
 		}
-		return price, i, true, false
 	}
-	return 0, -1, false, false
+	return minuteFillResult{Index: -1}
 }
 
 // collectEntries returns one candidate per unheld stock, using the first
@@ -288,24 +388,39 @@ func (e *backtestEngine) collectEntries(input *SelectionInput, date string, skip
 			if rule.Action != "open" {
 				continue
 			}
-			price, ok, skip := e.solveEntry(bar, rule, up, down)
-			if !ok {
+			price := 0.0
+			found := false
+			mode := "daily"
+			skip := ""
+			minuteIndex := -1
+			fillHigh := bar.High
+			audit := orderAudit{}
+			if e.minuteLevel != "daily" {
+				res := e.minuteFill(nil, bar, 0, rule, up, down, true)
+				if res.OK {
+					price, found, mode, minuteIndex, audit = res.Price, true, "minute", res.Index, res.Audit
+					fillHigh = res.High
+				} else if res.Degraded {
+					price, found, skip = e.solveEntry(bar, rule, up, down)
+					audit = dailyOrderAudit(bar)
+				} else {
+					continue
+				}
+			} else {
+				price, found, skip = e.solveEntry(bar, rule, up, down)
+				audit = dailyOrderAudit(bar)
+			}
+			if !found {
 				if skip != "" {
 					e.bump(skips, skip)
 				}
 				continue
 			}
-			mode := "daily"
-			minuteIndex := -1
-			if e.minuteLevel != "daily" {
-				if p, mIdx, filled, degraded := e.minuteFill(nil, bar, 0, rule, up, down, true); filled {
-					price, mode, minuteIndex = p, "minute", mIdx
-				} else if !degraded {
-					continue // daily range matched but no minute did
-				}
-			}
-			price = e.buyFill(price, up, bar.High)
-			out = append(out, btCandidate{Bar: bar, Limit: price, RuleID: rule.ID, Mode: mode, MinuteIndex: minuteIndex, Fillable: true, Size: rule.Size})
+			price = e.buyFill(price, up, fillHigh)
+			out = append(out, btCandidate{
+				Bar: bar, Limit: price, RuleID: rule.ID, Mode: mode,
+				MinuteIndex: minuteIndex, Audit: audit, Fillable: true, Size: rule.Size,
+			})
 			break
 		}
 	}
@@ -648,6 +763,7 @@ func (e *backtestEngine) sellShares(
 	price float64,
 	shares int64,
 	side, reason string,
+	audit orderAudit,
 ) {
 	if pos == nil || shares <= 0 || price <= 0 {
 		return
@@ -690,7 +806,9 @@ func (e *backtestEngine) sellShares(
 	e.orders = append(e.orders, model.BacktestOrder{
 		RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
 		Side: side, Tranche: pos.Tranches, Price: price, Shares: shares,
-		Amount: amount, Fee: fee, PnL: pnl, Reason: reason,
+		Amount: amount, Fee: fee, PnL: pnl,
+		Minute: audit.Minute, FreeFloatTurnover: audit.FreeFloatTurnover,
+		Reason:    reason,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
 	if pos.Shares <= 0 {

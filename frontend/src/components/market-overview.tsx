@@ -59,7 +59,7 @@ function SummaryCell({
   )
   if (!onClick) {
     return (
-      <div title={title} className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5">
+      <div title={title} className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5 max-md:p-2">
         {body}
       </div>
     )
@@ -70,7 +70,7 @@ function SummaryCell({
       onClick={onClick}
       disabled={value === 0}
       title={title}
-      className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5 text-left transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-background/45"
+      className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5 text-left transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-background/45 max-md:p-2"
     >
       {body}
     </button>
@@ -101,12 +101,12 @@ function LimitListDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-xl">
+      <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-xl max-md:max-h-[calc(100dvh-1rem)]">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         {note ? <p className="-mt-1 text-xs text-amber-600 dark:text-amber-400">{note}</p> : null}
-        <div className="max-h-[60vh] overflow-y-auto">
+        <div className="max-h-[60vh] overflow-y-auto max-md:max-h-[calc(100dvh-8rem)]">
           {stocks.length > 0 ? (
             <div className="grid gap-1">
               {stocks.map((s) => (
@@ -184,7 +184,7 @@ function BucketBars({ up, down, flat }: { up: MarketBucket[]; down: MarketBucket
         <span className={textTone.flat}>平</span>
         <span className={textTone.down}>跌幅分布（%）</span>
       </div>
-      <div className="flex h-36 items-stretch gap-1 border-b border-border/70 px-1">
+      <div className="flex h-36 max-md:h-28 items-stretch gap-1 border-b border-border/70 px-1">
         {items.map((item, index) => {
           // 上限 92%，给柱顶数字留出空间
           const height = max > 0 ? Math.min(92, Math.max((item.count / max) * 92, item.count > 0 ? 4 : 0)) : 0
@@ -266,20 +266,21 @@ export function MarketOverviewPanel() {
 
   return (
     <Card size="sm">
-      <CardContent className="grid gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+      <CardContent className="grid gap-3 max-md:gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 max-md:gap-x-1.5 max-md:gap-y-2">
           <span className="flex items-center gap-2 text-sm font-semibold tracking-tight">
             <span className="grid size-6 place-items-center rounded-md bg-muted text-muted-foreground">
               <Activity className="size-3.5" />
             </span>
             大盘全景
           </span>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2 max-md:contents">
             <DatePicker
               id="market-date"
               mode="entry"
               tradingOnly
               compact
+              className="max-md:ml-auto"
               value={date}
               onChange={setDate}
             />
@@ -293,7 +294,7 @@ export function MarketOverviewPanel() {
             >
               <RefreshCw className="size-3.5" />
             </Button>
-            <StockSearchPanel date={date} />
+            <StockSearchPanel date={date} className="max-md:order-last max-md:basis-full" />
           </div>
         </div>
 
@@ -372,7 +373,17 @@ export function MarketOverviewPanel() {
               </button>
             </div>
 
-            <BucketBars up={data.up_buckets} down={data.down_buckets} flat={data.flat} />
+            <div className="hidden md:block">
+              <BucketBars up={data.up_buckets} down={data.down_buckets} flat={data.flat} />
+            </div>
+            <details className="rounded-lg border border-border/50 bg-background/40 px-2.5 py-2 md:hidden">
+              <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground">
+                查看涨跌分布
+              </summary>
+              <div className="pt-2">
+                <BucketBars up={data.up_buckets} down={data.down_buckets} flat={data.flat} />
+              </div>
+            </details>
           </div>
           </>
         )}
@@ -410,11 +421,11 @@ export function MarketOverviewPanel() {
         onClose={() => setStock(null)}
       />
       <Dialog open={suspendedOpen} onOpenChange={setSuspendedOpen}>
-        <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-lg">
+        <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-lg max-md:max-h-[calc(100dvh-1rem)]">
           <DialogHeader>
             <DialogTitle>停牌清单{data ? `（${data.suspended} 家）` : ""}</DialogTitle>
           </DialogHeader>
-          <div className="max-h-[60vh] overflow-y-auto">
+          <div className="max-h-[60vh] overflow-y-auto max-md:max-h-[calc(100dvh-8rem)]">
             {data && data.suspended_stocks.length > 0 ? (
               <div className="grid gap-1.5">
                 {data.suspended_stocks.map((s) => (

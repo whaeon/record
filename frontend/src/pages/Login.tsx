@@ -48,7 +48,7 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
   }
 
   return (
-    <div className="grid min-h-dvh bg-background lg:grid-cols-[1.05fr_.95fr]">
+    <div className="grid min-h-dvh bg-background max-md:min-h-dvh lg:grid-cols-[1.05fr_.95fr]">
       <aside className="relative hidden overflow-hidden bg-[#0b0e13] px-10 py-9 text-white lg:flex lg:flex-col xl:px-14">
         <div
           className="pointer-events-none absolute inset-0 opacity-70"
@@ -164,7 +164,7 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
       </aside>
 
       <main className="flex min-h-dvh min-w-0 flex-col">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b px-5 sm:px-8">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b px-4 sm:h-16 sm:px-8">
           <div className="flex items-center gap-2 lg:hidden">
             <span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground">
               <LineChart className="size-3.5" />
@@ -183,18 +183,18 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
         </header>
         <ConnectionBanner />
 
-        <div className="flex flex-1 items-center justify-center px-5 py-10 sm:px-8">
+        <div className="flex flex-1 items-center justify-center px-4 py-6 sm:px-8 sm:py-10">
           <div className="w-full max-w-[390px]">
-            <div className="mb-7">
+            <div className="mb-5 sm:mb-7">
               <div className="mb-2 text-[10px] font-semibold tracking-[0.18em] text-muted-foreground">
                 WELCOME BACK
               </div>
-              <h2 className="text-3xl font-semibold tracking-[-0.04em]">登录观澜</h2>
+              <h2 className="text-2xl font-semibold tracking-[-0.04em] sm:text-3xl">登录观澜</h2>
               <p className="mt-2 text-sm text-muted-foreground">观水有术，必观其澜。</p>
             </div>
 
             <form
-              className="rounded-2xl border border-border/70 bg-card p-5 shadow-[0_18px_50px_rgb(0_0_0/0.06)] sm:p-6"
+              className="rounded-2xl border border-border/70 bg-card p-4 shadow-[0_18px_50px_rgb(0_0_0/0.06)] sm:p-6"
               onSubmit={onSubmit}
             >
               <div className="grid gap-4">
@@ -240,7 +240,7 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
               </div>
             </form>
 
-            <div className="mt-5 flex items-center justify-between gap-4 text-[11px] text-muted-foreground">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
               <span>自托管 · 不开放注册</span>
               <a
                 className="inline-flex items-center gap-1 underline-offset-4 hover:text-foreground hover:underline"

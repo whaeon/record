@@ -306,6 +306,7 @@ type MinuteBar struct {
 	Low    float64
 	Close  float64
 	Volume float64
+	Amount *float64
 }
 
 // ConditionResult records how one IR condition evaluated for one stock at

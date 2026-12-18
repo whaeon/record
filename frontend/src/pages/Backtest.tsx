@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   AlertTriangle,
   ChartNoAxesCombined,
+  ChevronDown,
   CircleHelp,
   FlaskConical,
   History,
@@ -10,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Star,
   Trash2,
   X,
 } from "lucide-react"
@@ -30,6 +32,7 @@ import {
   getBacktestDaily,
   getBacktestOrders,
   listBacktests,
+  starBacktest,
   type BacktestConfig,
   type BacktestDaily,
   type BacktestOrder,
@@ -275,7 +278,7 @@ function RuleEditor({
                 <div className="flex min-w-0 items-center gap-0.5">
                   <input
                     type="number"
-                    className="app-control h-6 w-12 px-1 text-[11px]"
+                    className="app-control h-6 w-10 shrink-0 px-0.5 text-center text-[11px] max-md:h-8"
                     value={Array.isArray(cond.value) ? Number(cond.value[0]) : 0}
                     onChange={(e) => {
                       const arr = Array.isArray(cond.value) ? [...cond.value] : [0, 0]
@@ -287,7 +290,7 @@ function RuleEditor({
                   <span className="text-[10px] text-muted-foreground">~</span>
                   <input
                     type="number"
-                    className="app-control h-6 w-12 px-1 text-[11px]"
+                    className="app-control h-6 w-10 shrink-0 px-0.5 text-center text-[11px] max-md:h-8"
                     value={Array.isArray(cond.value) ? Number(cond.value[1]) : 0}
                     onChange={(e) => {
                       const arr = Array.isArray(cond.value) ? [...cond.value] : [0, 0]
@@ -300,7 +303,7 @@ function RuleEditor({
               ) : cond.op === "in" ? (
                 <input
                   type="text"
-                  className="app-control h-6 w-24 shrink-0 px-1 text-[11px]"
+                  className="app-control h-6 w-24 shrink-0 px-1 text-[11px] max-md:h-8 max-md:w-28"
                   placeholder="5,10"
                   value={(Array.isArray(cond.value) ? (cond.value as unknown[]) : []).join(",")}
                   onChange={(e) => {
@@ -315,7 +318,7 @@ function RuleEditor({
               ) : (
                 <input
                   type="number"
-                  className="app-control h-6 w-9 shrink-0 px-1 text-[11px]"
+                  className="app-control h-6 w-10 shrink-0 px-0.5 text-center text-[11px] max-md:h-8"
                   value={typeof cond.value === "number" ? cond.value : 0}
                   onChange={(e) => update(index, { value: Number(e.target.value) })}
                   aria-label={`${title}值`}
@@ -354,7 +357,7 @@ function RuleEditor({
                       aria-label={meta.help}
                       role="img"
                     >
-                      <CircleHelp className="size-3.5" />
+                      <CircleHelp className="size-3.5 max-md:size-5" />
                     </span>
                   ) : null}
                 </div>
@@ -377,7 +380,7 @@ function RuleEditor({
                   ) : (
                     <input
                       type="number"
-                      className="app-control h-6 w-12 shrink-0 px-1 text-[11px]"
+                      className="app-control h-6 w-12 shrink-0 px-1 text-[11px] max-md:h-8"
                       title="窗口交易日数"
                       value={cond.window ?? 10}
                       onChange={(e) => update(index, { window: Math.max(1, Math.min(250, Number(e.target.value) || 10)) })}
@@ -405,7 +408,7 @@ function RuleEditor({
                   ) : (
                     <input
                       type="number"
-                      className="app-control h-6 w-12 shrink-0 px-1 text-[11px]"
+                      className="app-control h-6 w-12 shrink-0 px-1 text-[11px] max-md:h-8"
                       title="第二个窗口交易日数"
                       value={cond.window2 ?? 20}
                       onChange={(e) => update(index, { window2: Math.max(1, Math.min(250, Number(e.target.value) || 20)) })}
@@ -595,7 +598,7 @@ function sizeExtra(
           <Input
             type="number"
             min={1}
-            className="h-6 w-20"
+            className="h-6 w-20 max-md:h-8"
             value={size.type === "pct" ? Math.round(size.value * 100) : size.value}
             onChange={(e) => {
               const v = Number(e.target.value)
@@ -885,14 +888,18 @@ function Metric({
   className?: string
 }) {
   return (
-    <div className="rounded-lg border border-border/60 bg-muted/15 px-3 py-2.5">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className={cn("mt-0.5 text-lg font-semibold tabular-nums tracking-tight", className)}>
+    <div className="rounded-lg border border-border/60 bg-muted/15 px-2.5 py-1.5 md:px-3 md:py-2.5">
+      <div className="text-[10px] text-muted-foreground md:text-[11px]">{label}</div>
+      <div className={cn("mt-0.5 text-base font-semibold tabular-nums tracking-tight md:text-lg", className)}>
         {value}
       </div>
-      {hint ? <div className="mt-0.5 text-[10px] text-muted-foreground">{hint}</div> : null}
+      {hint ? <div className="mt-0.5 hidden text-[9px] text-muted-foreground md:block md:text-[10px]">{hint}</div> : null}
     </div>
   )
+}
+
+function sortRuns(list: BacktestRun[]): BacktestRun[] {
+  return [...list].sort((a, b) => Number(b.starred) - Number(a.starred) || b.id - a.id)
 }
 
 export default function BacktestPage() {
@@ -906,6 +913,9 @@ export default function BacktestPage() {
   const [to, setTo] = useState(dates.to)
   const [runs, setRuns] = useState<BacktestRun[]>([])
   const [selectedID, setSelectedID] = useState<number | null>(null)
+  const [mobilePanel, setMobilePanel] = useState<"config" | "history" | null>(null)
+  const [mobileOrderLimit, setMobileOrderLimit] = useState(12)
+  const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null)
   const [run, setRun] = useState<BacktestRun | null>(null)
   const [orders, setOrders] = useState<BacktestOrder[]>([])
   const [daily, setDaily] = useState<BacktestDaily[]>([])
@@ -914,6 +924,7 @@ export default function BacktestPage() {
   const [loadingRun, setLoadingRun] = useState(false)
   const [running, setRunning] = useState(false)
   const [deletingRun, setDeletingRun] = useState(false)
+  const [starringRunID, setStarringRunID] = useState<number | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<BacktestRun | null>(null)
   const [loadError, setLoadError] = useState("")
   const [stock, setStock] = useState<{ code: string; date: string } | null>(null)
@@ -1100,6 +1111,11 @@ export default function BacktestPage() {
   }, [strategyID])
 
   useEffect(() => {
+    setMobileOrderLimit(12)
+    setExpandedOrderId(null)
+  }, [run?.id])
+
+  useEffect(() => {
     if (selectedID == null) {
       loadedRunID.current = null
       setRun(null)
@@ -1131,6 +1147,21 @@ export default function BacktestPage() {
     ])
   }
 
+  async function toggleStar(item: BacktestRun) {
+    if (starringRunID != null) return
+    setStarringRunID(item.id)
+    try {
+      const next = await starBacktest(item.id, !item.starred)
+      setRuns((prev) => sortRuns(prev.map((r) => (r.id === next.id ? next : r))))
+      setRun((prev) => (prev && prev.id === next.id ? next : prev))
+      toast.success(next.starred ? "已收藏回测" : "已取消收藏")
+    } catch (err) {
+      toastApiError(err, "更新星标失败")
+    } finally {
+      setStarringRunID(null)
+    }
+  }
+
   async function submit() {
     if (strategyID == null) {
       toast.error("请选择策略")
@@ -1149,8 +1180,9 @@ export default function BacktestPage() {
         to,
         config: formConfig,
       })
-      setRuns((prev) => [next, ...prev.filter((r) => r.id !== next.id)])
+      setRuns((prev) => sortRuns([next, ...prev.filter((r) => r.id !== next.id)]))
       setSelectedID(next.id)
+      setMobilePanel(null)
       toast.success("回测已创建，正在后台执行")
     } catch (err) {
       toastApiError(err, "创建回测失败")
@@ -1164,7 +1196,7 @@ export default function BacktestPage() {
     try {
       const next = await cancelBacktest(run.id)
       setRun(next)
-      setRuns((prev) => prev.map((r) => (r.id === next.id ? next : r)))
+      setRuns((prev) => sortRuns(prev.map((r) => (r.id === next.id ? next : r))))
       toast.success("已请求取消")
     } catch (err) {
       toastApiError(err, "取消失败")
@@ -1242,11 +1274,12 @@ export default function BacktestPage() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden max-xl:overflow-y-auto">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden max-xl:overflow-y-auto max-md:flex-none max-md:gap-3 max-md:overflow-visible">
       <PageHeader
         icon={FlaskConical}
         title="策略回测"
         description="用历史完整窗口验证交易剧本：打板买入、按权益加仓、按条件卖出。结果是模拟数据，不混入手动或自动指标。"
+        hideOnMobile
         actions={
           <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
             <RefreshCw />
@@ -1255,12 +1288,41 @@ export default function BacktestPage() {
         }
       />
 
-      <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)] xl:overflow-hidden max-xl:block max-xl:space-y-4">
-        <div className="min-h-0 min-w-0 space-y-4 xl:overflow-x-hidden xl:overflow-y-auto xl:pr-1">
-          <div className="rounded-xl border border-border/60 bg-card p-3 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
-            <div className="mb-3 flex items-center gap-2">
+      <div className="grid grid-cols-2 gap-2 md:hidden">
+        <Button type="button" className="h-9" onClick={() => setMobilePanel("config")}>
+          <Play />
+          新建回测
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-9"
+          onClick={() => setMobilePanel("history")}
+        >
+          <History />
+          运行记录{runs.length > 0 ? ` · ${runs.length}` : ""}
+        </Button>
+      </div>
+
+      <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)] xl:overflow-hidden max-xl:block max-xl:space-y-4 max-md:flex-none max-md:space-y-3">
+        <div className="min-h-0 min-w-0 space-y-4 xl:overflow-x-hidden xl:overflow-y-auto xl:pr-1 max-md:contents">
+          <div
+            className={cn(
+              mobilePanel === "config"
+                ? "max-md:fixed max-md:inset-0 max-md:z-[70] max-md:block max-md:h-dvh max-md:overflow-y-auto max-md:bg-background max-md:p-3 max-md:pb-[calc(env(safe-area-inset-bottom)+1rem)]"
+                : "max-md:hidden"
+            )}
+          >
+            <div className="sticky top-0 z-10 -mx-3 mb-3 flex items-center justify-between border-b bg-background px-3 py-2 md:hidden">
+              <span className="text-sm font-semibold">新建回测</span>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setMobilePanel(null)}>
+                关闭
+              </Button>
+            </div>
+          <div className="rounded-xl border border-border/60 bg-card p-3 shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:shadow-none">
+            <div className="mb-3 hidden items-center gap-2 md:flex">
               <span className="grid size-7 place-items-center rounded-lg bg-muted text-muted-foreground">
-                <ChartNoAxesCombined className="size-3.5" />
+                <ChartNoAxesCombined className="size-3.5 max-md:size-5" />
               </span>
               <div>
                 <div className="text-sm font-semibold">回测配置</div>
@@ -1304,7 +1366,7 @@ export default function BacktestPage() {
               <div className="grid gap-1.5">
                 <Label className="text-xs">回测区间</Label>
                 <div
-                  className="flex h-8 max-md:h-11 w-full items-center rounded-lg border border-border bg-background px-0.5 dark:border-input dark:bg-input/30"
+                  className="flex h-8 max-md:h-9 w-full items-center rounded-lg border border-border bg-background px-0.5 dark:border-input dark:bg-input/30"
                   role="group"
                   aria-label="回测日期范围"
                 >
@@ -1317,7 +1379,7 @@ export default function BacktestPage() {
                     compact
                     bare
                     displayValue={from}
-                    className="h-8 max-md:h-11 min-w-0 flex-1 px-2 tabular-nums"
+                    className="h-8 max-md:h-9 min-w-0 flex-1 px-2 tabular-nums"
                   />
                   <span className="px-0.5 text-xs text-muted-foreground" aria-hidden>
                     –
@@ -1331,7 +1393,7 @@ export default function BacktestPage() {
                     compact
                     bare
                     displayValue={to}
-                    className="h-8 max-md:h-11 min-w-0 flex-1 px-2 tabular-nums"
+                    className="h-8 max-md:h-9 min-w-0 flex-1 px-2 tabular-nums"
                   />
                 </div>
               </div>
@@ -1391,7 +1453,7 @@ export default function BacktestPage() {
                             )
                           )
                         }
-                        className="h-6 w-16"
+                        className="h-6 w-16 max-md:h-8"
                       />
                       <span className="text-muted-foreground">%</span>
                     </div>
@@ -1448,7 +1510,7 @@ export default function BacktestPage() {
                     aria-label="开启当日打板炸板熔断"
                     checked={failedBoardStop}
                     onChange={(e) => setFailedBoardStop(e.target.checked)}
-                    className="mt-0.5 size-3.5 shrink-0"
+                    className="mt-0.5 size-3.5 shrink-0 max-md:size-5"
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -1463,7 +1525,7 @@ export default function BacktestPage() {
                     value={minBoardFills}
                     disabled={!failedBoardStop}
                     onChange={(e) => setMinBoardFills(Math.max(1, Number(e.target.value) || 1))}
-                    className="h-7 w-16"
+                    className="h-7 w-16 max-md:h-8"
                   />
                   <span className="text-muted-foreground">笔后启用炸板停止</span>
                 </div>
@@ -1614,7 +1676,7 @@ export default function BacktestPage() {
                       type="checkbox"
                       checked={allowAddOnEntryDay}
                       onChange={(e) => setAllowAddOnEntryDay(e.target.checked)}
-                      className="size-3.5"
+                      className="size-3.5 max-md:size-5"
                     />
                     建仓当天允许加仓（默认关闭）
                   </label>
@@ -1670,15 +1732,34 @@ export default function BacktestPage() {
                 每次买入按当时权益的 {equityPct}% ，最多 {maxTranches} 笔。
               </div>
 
-              <Button type="button" onClick={() => void submit()} disabled={running || strategies.length === 0}>
+              <Button
+                type="button"
+                className="max-md:h-9 max-md:w-full"
+                onClick={() => void submit()}
+                disabled={running || strategies.length === 0}
+              >
                 {running ? <Loader2 className="animate-spin" /> : <Play />}
                 运行回测
               </Button>
             </div>
           </div>
+          </div>
 
-          <div className="rounded-xl border border-border/60 bg-card p-3 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
-            <div className="mb-2 flex items-center gap-2 text-xs font-medium">
+          <div
+            className={cn(
+              mobilePanel === "history"
+                ? "max-md:fixed max-md:inset-0 max-md:z-[70] max-md:block max-md:h-dvh max-md:overflow-y-auto max-md:bg-background max-md:p-3 max-md:pb-[calc(env(safe-area-inset-bottom)+1rem)]"
+                : "max-md:hidden"
+            )}
+          >
+            <div className="sticky top-0 z-10 -mx-3 mb-3 flex items-center justify-between border-b bg-background px-3 py-2 md:hidden">
+              <span className="text-sm font-semibold">运行记录</span>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setMobilePanel(null)}>
+                关闭
+              </Button>
+            </div>
+          <div className="rounded-xl border border-border/60 bg-card p-3 shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:shadow-none">
+            <div className="mb-2 hidden items-center gap-2 text-xs font-medium md:flex">
               <History className="size-3.5 text-muted-foreground" />
               运行记录
               <span className="text-[11px] font-normal text-muted-foreground">共 {runs.length} 次</span>
@@ -1686,21 +1767,24 @@ export default function BacktestPage() {
             {runs.length === 0 ? (
               <p className="px-1 py-3 text-xs text-muted-foreground">还没有回测记录。</p>
             ) : (
-              <div className="max-h-64 space-y-1 overflow-y-auto pr-1">
+              <div className="max-h-64 space-y-1 overflow-y-auto pr-1 max-md:max-h-none max-md:space-y-2 max-md:overflow-visible max-md:pr-0">
                 {runs.map((item) => (
                   <div
                     key={item.id}
                     className={cn(
-                      "group flex items-center gap-2 rounded-lg border px-2.5 py-2 transition-colors",
+                      "group flex items-center gap-2 rounded-lg border px-2.5 py-2 transition-colors max-md:px-3 max-md:py-3",
                       selectedID === item.id
                         ? "border-primary/25 bg-primary/5"
-                        : "border-transparent hover:bg-muted/40"
+                        : "border-transparent hover:bg-muted/40 max-md:border-border/60"
                     )}
                   >
                     <button
                       type="button"
                       className="min-w-0 flex-1 text-left"
-                      onClick={() => setSelectedID(item.id)}
+                      onClick={() => {
+                        setSelectedID(item.id)
+                        setMobilePanel(null)
+                      }}
                     >
                       <div className="flex items-center gap-2 text-xs">
                         <span className={cn("rounded px-1.5 py-0.5 text-[10px]", statusClass(item.status))}>
@@ -1714,16 +1798,32 @@ export default function BacktestPage() {
                     </button>
                     <button
                       type="button"
-                      className="rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-destructive group-hover:opacity-100"
+                      className={cn(
+                        "rounded p-2 transition-colors hover:bg-muted disabled:opacity-50 md:p-1",
+                        item.starred
+                          ? "text-amber-500"
+                          : "text-muted-foreground opacity-60 group-hover:opacity-100"
+                      )}
+                      aria-label={item.starred ? `取消收藏回测 #${item.id}` : `收藏回测 #${item.id}`}
+                      title={item.starred ? "取消收藏" : "收藏"}
+                      disabled={starringRunID === item.id}
+                      onClick={() => void toggleStar(item)}
+                    >
+                      <Star className={cn("size-3.5", item.starred && "fill-current")} />
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded p-2 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-destructive group-hover:opacity-100 max-md:opacity-100 md:p-1"
                       aria-label={`删除回测 #${item.id}`}
                       onClick={() => setDeleteTarget(item)}
                     >
-                      <Trash2 className="size-3.5" />
+                      <Trash2 className="size-3.5 max-md:size-5" />
                     </button>
                   </div>
                 ))}
               </div>
             )}
+          </div>
           </div>
         </div>
 
@@ -1733,12 +1833,12 @@ export default function BacktestPage() {
               <EmptyState
                 icon={FlaskConical}
                 title="选择或开始一次回测"
-                description="左侧配置候选策略、区间与仓位，运行后在右侧查看收益曲线、胜率和交易明细。"
+                description="点击「新建回测」配置候选策略、区间与仓位；运行完成后在这里查看收益曲线、胜率和成交明细。"
               />
             </div>
           ) : (
             <>
-              <div className="shrink-0 rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
+              <div className="shrink-0 rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:p-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1755,13 +1855,25 @@ export default function BacktestPage() {
                       {run.created_at.replace("T", " ").slice(0, 16)}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 max-md:w-full">
                     {run.status === "pending" || run.status === "running" ? (
                       <Button type="button" variant="outline" size="sm" onClick={() => void cancel()}>
                         <X />
                         取消
                       </Button>
                     ) : null}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className={run.starred ? "text-amber-600 dark:text-amber-400" : undefined}
+                      onClick={() => void toggleStar(run)}
+                      disabled={starringRunID === run.id}
+                      title={run.starred ? "取消收藏" : "收藏该回测记录"}
+                    >
+                      <Star className={cn("size-3.5", run.starred && "fill-current")} />
+                      {run.starred ? "已收藏" : "收藏"}
+                    </Button>
                     <Button
                       type="button"
                       variant="outline"
@@ -1800,14 +1912,26 @@ export default function BacktestPage() {
                   </p>
                 ) : null}
                 {summary?.warnings?.length ? (
-                  <div className="mt-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-                    {summary.warnings.map((w) => (
-                      <div key={w}>{w}</div>
-                    ))}
-                  </div>
+                  <>
+                    <div className="mt-3 hidden rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400 md:block">
+                      {summary.warnings.map((w) => (
+                        <div key={w}>{w}</div>
+                      ))}
+                    </div>
+                    <details className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-400 md:hidden">
+                      <summary className="cursor-pointer font-medium">
+                        数据提示（{summary.warnings.length}）
+                      </summary>
+                      <div className="mt-1 space-y-0.5">
+                        {summary.warnings.map((w) => (
+                          <div key={w}>{w}</div>
+                        ))}
+                      </div>
+                    </details>
+                  </>
                 ) : null}
 
-                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                <div className="mt-3 grid grid-cols-3 gap-1.5 sm:gap-2 lg:grid-cols-6">
                   <Metric
                     label="总收益"
                     value={summary ? fmtPct(summary.total_return * 100) : "—"}
@@ -1841,7 +1965,7 @@ export default function BacktestPage() {
                 </div>
 
                 {run ? (
-                  <details className="mt-3 rounded-lg border border-border/60 bg-muted/10 px-3 py-2">
+                  <details className="mt-2 rounded-lg border border-border/60 bg-muted/10 px-3 py-1.5 md:mt-3 md:py-2">
                     <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
                       本次配置（可回溯）
                     </summary>
@@ -1903,7 +2027,7 @@ export default function BacktestPage() {
                 ) : null}
               </div>
 
-              <div className="shrink-0 rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
+              <div className="shrink-0 rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:p-3">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <div className="text-sm font-semibold">收益曲线</div>
@@ -1943,7 +2067,7 @@ export default function BacktestPage() {
                       : "回测运行中，完成后显示收益曲线。"}
                   </div>
                 ) : (
-                  <div className="h-64 w-full">
+                  <div className="h-64 w-full max-md:h-48">
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart data={equity} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
@@ -1999,7 +2123,7 @@ export default function BacktestPage() {
                 )}
               </div>
 
-              <div className="flex shrink-0 flex-col rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)] xl:h-[420px]">
+              <div className="flex shrink-0 flex-col rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:p-3 xl:h-[420px]">
                 <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
                   <div className="text-sm font-semibold">成交明细</div>
                   <div className="text-[11px] text-muted-foreground">{orders.length} 条</div>
@@ -2009,21 +2133,33 @@ export default function BacktestPage() {
                     {run.status === "success" ? "没有成交。" : "暂无成交，等待回测完成。"}
                   </div>
                 ) : (
-                  <div className="min-h-0 flex-1 overflow-auto max-xl:max-h-[60vh]">
-                    <table className="w-full min-w-[700px] text-xs">
+                  <>
+                  <div className="hidden min-h-0 flex-1 overflow-auto max-xl:max-h-[60vh] md:block">
+                    <table className="w-full min-w-[900px] text-xs">
                       <thead className="sticky top-0 z-10 bg-muted text-left text-[11px] uppercase text-muted-foreground">
                         <tr>
                           <th className="whitespace-nowrap px-2 py-2 font-medium">日期</th>
+                          <th
+                            className="whitespace-nowrap px-2 py-2 font-medium"
+                            title="分钟撮合成交所在分钟；日线路径为空"
+                          >
+                            成交分钟
+                          </th>
                           <th className="whitespace-nowrap px-2 py-2 font-medium">代码 / 名称</th>
                           <th className="whitespace-nowrap px-2 py-2 font-medium">方向</th>
                           <th className="whitespace-nowrap px-2 py-2 text-right font-medium">价格</th>
                           <th className="whitespace-nowrap px-2 py-2 text-right font-medium">股数</th>
-                          <th className="whitespace-nowrap px-2 py-2 text-right font-medium">盈亏</th>
+                          <th
+                            className="whitespace-nowrap px-2 py-2 text-right font-medium"
+                            title="成交时点累计实际换手率（自由流通口径）：分钟路径按截至该分钟累计成交量，日线/回退路径为全天近似"
+                          >
+                            实际换手率
+                          </th>
                           <th
                             className="whitespace-nowrap px-2 py-2 text-right font-medium"
                             title="清仓时整票累计收益率（含加仓与费用）"
                           >
-                            盈亏率
+                            收益率
                           </th>
                           <th className="px-2 py-2 font-medium">原因</th>
                         </tr>
@@ -2037,6 +2173,7 @@ export default function BacktestPage() {
                             title="点击查看该日 K 线"
                           >
                             <td className="whitespace-nowrap px-2 py-1.5 tabular-nums text-muted-foreground">{o.date}</td>
+                            <td className="whitespace-nowrap px-2 py-1.5 tabular-nums text-muted-foreground">{o.minute || "—"}</td>
                             <td className="whitespace-nowrap px-2 py-1.5">
                               <span className="font-medium tabular-nums">{o.code}</span>
                               <span className="ml-1.5 text-muted-foreground">{o.name}</span>
@@ -2054,15 +2191,15 @@ export default function BacktestPage() {
                             <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">{o.price.toFixed(2)}</td>
                             <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">{o.shares}</td>
                             <td
-                              className={cn(
-                                "whitespace-nowrap px-2 py-1.5 text-right tabular-nums",
-                                o.side === "sell" || o.side === "reduce" || o.side === "clear"
-                                  ? toneClass(o.pnl)
-                                  : "text-muted-foreground"
-                              )}
+                              className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums"
+                              title={
+                                typeof o.free_float_turnover === "number"
+                                  ? "成交时点累计实际换手率（自由流通股本口径）"
+                                  : "旧记录未保存成交时点换手率"
+                              }
                             >
-                              {o.side === "sell" || o.side === "reduce" || o.side === "clear"
-                                ? `${o.pnl >= 0 ? "+" : ""}${fmtMoney(o.pnl)}`
+                              {typeof o.free_float_turnover === "number"
+                                ? `${o.free_float_turnover.toFixed(2)}%`
                                 : "—"}
                             </td>
                             <td
@@ -2082,6 +2219,106 @@ export default function BacktestPage() {
                       </tbody>
                     </table>
                   </div>
+                  <div className="divide-y divide-border/50 rounded-lg border border-border/60 md:hidden">
+                    {orders.slice(0, mobileOrderLimit).map((o) => {
+                      const expanded = expandedOrderId === o.id
+                      const sellSide = o.side === "sell" || o.side === "reduce" || o.side === "clear"
+                      return (
+                        <div key={o.id} className="flex flex-wrap items-center gap-x-1.5 gap-y-0 px-2.5 py-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setStock({ code: o.code, date: o.date })}
+                            className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1 text-left active:opacity-70"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={cn(
+                                    "shrink-0 rounded px-1 py-0.5 text-[10px] font-medium",
+                                    SIDE_TONE[o.side] ?? "bg-muted text-muted-foreground"
+                                  )}
+                                >
+                                  {SIDE_LABEL[o.side] ?? o.side}
+                                </span>
+                                <span className="font-medium text-[13px] tabular-nums">{o.code}</span>
+                                <span className="truncate text-[13px]">{o.name}</span>
+                              </div>
+                              <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                                {o.date.slice(5)}
+                                {o.minute ? ` ${o.minute}` : ""} · {o.shares}股
+                                {typeof o.free_float_turnover === "number"
+                                  ? ` · 换手 ${o.free_float_turnover.toFixed(2)}%`
+                                  : ""}
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <div className="text-[13px] font-medium tabular-nums">{o.price.toFixed(2)}</div>
+                              {sellSide ? (
+                                <div
+                                  className={cn(
+                                    "text-[11px] tabular-nums",
+                                    typeof o.pnl_rate === "number" ? toneClass(o.pnl_rate) : "text-muted-foreground"
+                                  )}
+                                >
+                                  {typeof o.pnl_rate === "number" ? fmtPct(o.pnl_rate) : "—"}
+                                </div>
+                              ) : null}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedOrderId(expanded ? null : o.id)}
+                            className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground active:bg-muted/60"
+                            aria-label={expanded ? `收起 ${o.name} 成交详情` : `展开 ${o.name} 成交详情`}
+                            aria-expanded={expanded}
+                          >
+                            <ChevronDown className={cn("size-4 transition-transform", expanded && "rotate-180")} />
+                          </button>
+                          {expanded ? (
+                            <div className="order-last mt-1 w-full basis-full space-y-1.5 rounded-lg bg-muted/35 p-2 text-[11px]">
+                              <div className="grid grid-cols-3 gap-1.5">
+                                <div>
+                                  <div className="text-muted-foreground">金额</div>
+                                  <div className="tabular-nums">¥{fmtMoney(o.amount)}</div>
+                                </div>
+                                <div>
+                                  <div className="text-muted-foreground">费用</div>
+                                  <div className="tabular-nums">¥{fmtMoney(o.fee)}</div>
+                                </div>
+                                <div>
+                                  <div className="text-muted-foreground">收益率</div>
+                                  <div
+                                    className={cn(
+                                      "tabular-nums",
+                                      typeof o.pnl_rate === "number" ? toneClass(o.pnl_rate) : "text-muted-foreground"
+                                    )}
+                                  >
+                                    {typeof o.pnl_rate === "number" ? fmtPct(o.pnl_rate) : "—"}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="text-muted-foreground">
+                                {describeOrderReason(o.reason, runRules, irSchema)}
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                      )
+                    })}
+                    {orders.length > mobileOrderLimit ? (
+                      <div className="p-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="h-8 w-full"
+                          onClick={() => setMobileOrderLimit((n) => n + 12)}
+                        >
+                          加载更多（剩余 {orders.length - mobileOrderLimit} 条）
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                  </>
                 )}
                 {summary && Object.keys(summary.skipped).length > 0 ? (
                   <div className="mt-3 flex shrink-0 flex-wrap items-center gap-1.5 border-t border-border/50 pt-3">

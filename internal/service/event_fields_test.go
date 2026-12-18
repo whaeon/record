@@ -144,32 +144,38 @@ func TestMinuteFreeFloatTurnoverCumulative(t *testing.T) {
 	entryRule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "free_float_turnover", Op: "gte", Value: 30.0},
 	}}}
-	price, idx, ok, degraded := e.minuteFill(nil, bar, 0, entryRule, 11, 9, true)
-	if degraded || !ok || price != 10.2 || idx != 1 {
-		t.Fatalf("entry minute turnover = %v/%d/%v/%v, want 10.2/1/true/false", price, idx, ok, degraded)
+	res := e.minuteFill(nil, bar, 0, entryRule, 11, 9, true)
+	if res.Degraded || !res.OK || res.Price != 10.2 || res.Index != 1 {
+		t.Fatalf("entry minute turnover = %v/%d/%v/%v, want 10.2/1/true/false", res.Price, res.Index, res.OK, res.Degraded)
+	}
+	if res.Audit.Minute != "10:00" || res.Audit.FreeFloatTurnover == nil || *res.Audit.FreeFloatTurnover != 40 {
+		t.Fatalf("entry audit = %+v, want minute 10:00 turnover 40", res.Audit)
 	}
 
 	// At open only the first-minute cumulative volume is visible (10% < 20%).
 	openFail := entryRule
 	openFail.At = "open"
 	openFail.Trigger.Conditions[0].Value = 20.0
-	if _, _, ok, _ := e.minuteFill(nil, bar, 0, openFail, 11, 9, true); ok {
+	if res := e.minuteFill(nil, bar, 0, openFail, 11, 9, true); res.OK {
 		t.Fatal("at=open must not see future minute volume")
 	}
 	openPass := openFail
 	openPass.Trigger.Conditions[0].Value = 10.0
-	price, idx, ok, _ = e.minuteFill(nil, bar, 0, openPass, 11, 9, true)
-	if !ok || price != 10.1 || idx != 0 {
-		t.Fatalf("at=open cumulative turnover = %v/%d/%v, want 10.1/0/true", price, idx, ok)
+	res = e.minuteFill(nil, bar, 0, openPass, 11, 9, true)
+	if !res.OK || res.Price != 10.1 || res.Index != 0 {
+		t.Fatalf("at=open cumulative turnover = %v/%d/%v, want 10.1/0/true", res.Price, res.Index, res.OK)
 	}
 
 	// At close all minutes are accumulated (100% >= 99%).
 	closeRule := entryRule
 	closeRule.At = "close"
 	closeRule.Trigger.Conditions[0].Value = 99.0
-	price, idx, ok, _ = e.minuteFill(nil, bar, 0, closeRule, 11, 9, true)
-	if !ok || price != 10.3 || idx != 2 {
-		t.Fatalf("at=close cumulative turnover = %v/%d/%v, want 10.3/2/true", price, idx, ok)
+	res = e.minuteFill(nil, bar, 0, closeRule, 11, 9, true)
+	if !res.OK || res.Price != 10.3 || res.Index != 2 {
+		t.Fatalf("at=close cumulative turnover = %v/%d/%v, want 10.3/2/true", res.Price, res.Index, res.OK)
+	}
+	if res.Audit.FreeFloatTurnover == nil || *res.Audit.FreeFloatTurnover != 100 {
+		t.Fatalf("at=close audit turnover = %+v, want 100", res.Audit)
 	}
 
 	// Add/reduce/clear path also uses cumulative turnover.
@@ -177,8 +183,192 @@ func TestMinuteFreeFloatTurnoverCumulative(t *testing.T) {
 	addRule := model.TradeActionRule{Action: "add", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "free_float_turnover", Op: "gte", Value: 35.0},
 	}}}
-	price, idx, ok, degraded = e.minuteFill(pos, bar, 1, addRule, 11, 9, false)
-	if degraded || !ok || price != 10.2 || idx != 1 {
-		t.Fatalf("add minute turnover = %v/%d/%v/%v, want 10.2/1/true/false", price, idx, ok, degraded)
+	res = e.minuteFill(pos, bar, 1, addRule, 11, 9, false)
+	if res.Degraded || !res.OK || res.Price != 10.2 || res.Index != 1 {
+		t.Fatalf("add minute turnover = %v/%d/%v/%v, want 10.2/1/true/false", res.Price, res.Index, res.OK, res.Degraded)
+	}
+}
+
+func TestMinuteEntryIgnoresDailyTurnoverPrefilter(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "minute"
+	cfg.Size.InitialCapital = 100_000
+	cfg.Rules = []model.TradeActionRule{
+		{ID: "board", Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "at_limit_up", Op: "eq", Value: true},
+			{Field: "free_float_turnover", Op: "lte", Value: 20.0},
+		}}},
+	}
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	plan := &backtestPlan{
+		dates: []string{"2026-12-15"}, eligible: map[string]bool{"2026-12-15": true},
+	}
+	e := newBacktestEngine(1, ir, cfg, plan)
+	bar := model.SelectionBar{
+		Code: "000001", Name: "x", Board: "main", PreClose: 10,
+		Open: 10.2, High: 11, Low: 10.1, Close: 11,
+		Volume: 4000, FreeFloatShares: 10000, FreeFloatTurnover: ptrF(40),
+	}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 10.2, High: 10.4, Low: 10.1, Close: 10.3, Volume: 500},
+		{TS: "09:31", Open: 10.3, High: 11, Low: 10.3, Close: 10.8, Volume: 500}, // cumulative 10%
+		{TS: "14:00", Open: 10.8, High: 11, Low: 10.8, Close: 11, Volume: 3000},  // rest of day reaches 40%
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
+	e.processDay("2026-12-15", 0, input, true)
+	if e.buys != 1 || len(e.orders) != 1 {
+		t.Fatalf("buys=%d orders=%d, want 1/1 (daily %v%% must not prefilter minute entry)", e.buys, len(e.orders), *bar.FreeFloatTurnover)
+	}
+	order := e.orders[0]
+	if order.Side != "buy" || order.Price != 11 || order.Minute != "09:31" {
+		t.Fatalf("order = %+v, want buy 11 at 09:31", order)
+	}
+	if order.Reason != "rule:board@minute" || order.FreeFloatTurnover == nil || *order.FreeFloatTurnover != 10 {
+		t.Fatalf("order audit = %+v, want minute rule with 10%% turnover", order)
+	}
+}
+
+func TestMinuteTurnoverRejectsOverLimitAtTouchMinute(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "minute"
+	cfg.Size.InitialCapital = 100_000
+	cfg.Rules = []model.TradeActionRule{
+		{ID: "board", Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "at_limit_up", Op: "eq", Value: true},
+			{Field: "free_float_turnover", Op: "lte", Value: 20.0},
+		}}},
+	}
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	plan := &backtestPlan{
+		dates: []string{"2026-12-15"}, eligible: map[string]bool{"2026-12-15": true},
+	}
+	e := newBacktestEngine(1, ir, cfg, plan)
+	bar := model.SelectionBar{
+		Code: "000001", Name: "x", Board: "main", PreClose: 10,
+		Open: 10.2, High: 11, Low: 10.1, Close: 11,
+		Volume: 3000, FreeFloatShares: 10000, FreeFloatTurnover: ptrF(30),
+	}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 10.2, High: 10.5, Low: 10.1, Close: 10.3, Volume: 500}, // 5%, not at limit
+		{TS: "09:31", Open: 10.3, High: 11, Low: 10.4, Close: 10.9, Volume: 2200},  // 27%, touches limit -> must reject
+		{TS: "14:00", Open: 11, High: 11, Low: 11, Close: 11, Volume: 300},         // sealed, cannot buy
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
+	e.processDay("2026-12-15", 0, input, true)
+	if e.buys != 0 || len(e.orders) != 0 {
+		t.Fatalf("buys=%d orders=%d, want 0 (cumulative turnover 27%% at touch must reject)", e.buys, len(e.orders))
+	}
+}
+
+func TestMinuteTouchedLimitIsPointInTime(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "minute"
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	e := newBacktestEngine(1, ir, cfg, &backtestPlan{})
+	bar := model.SelectionBar{
+		Code: "000001", Board: "main", PreClose: 10,
+		Open: 10.2, High: 11, Low: 10.1, Close: 10.8,
+	}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 10.2, High: 10.5, Low: 10.1, Close: 10.3},
+		{TS: "09:31", Open: 10.3, High: 11, Low: 10.3, Close: 10.8},
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "touched_limit", Op: "eq", Value: true},
+	}}}
+	res := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
+	if !res.OK || res.Index != 1 || res.Price != 10.8 {
+		t.Fatalf("touched_limit minute fill = %+v, want first touch at index 1 price 10.8", res)
+	}
+}
+
+func TestMinuteCumulativeTurnoverAndAmount(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "minute"
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	e := newBacktestEngine(1, ir, cfg, &backtestPlan{})
+	bar := model.SelectionBar{
+		Code: "000001", Board: "main", PreClose: 10, Open: 10.1, High: 10.4, Low: 10,
+		Close: 10.3, Volume: 1000, Turnover: ptrF(10), Amount: 50_000,
+	}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 10.1, High: 10.2, Low: 10.0, Close: 10.1, Volume: 100, Amount: ptrF(10_000)},
+		{TS: "09:31", Open: 10.1, High: 10.3, Low: 10.1, Close: 10.2, Volume: 400, Amount: ptrF(20_000)},
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "turnover", Op: "gte", Value: 4.0},
+		{Field: "amount", Op: "gte", Value: 0.00025},
+	}}}
+	res := e.minuteFill(nil, bar, 0, rule, 11, 9, true)
+	if !res.OK || res.Index != 1 || res.Price != 10.2 {
+		t.Fatalf("minute turnover/amount = %+v, want index 1 price 10.2", res)
+	}
+}
+
+func TestMinuteSlippageCappedByMinuteHigh(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "minute"
+	cfg.Size.InitialCapital = 100_000
+	cfg.Fees.Slippage = 0.01
+	cfg.Rules = []model.TradeActionRule{
+		{ID: "entry", Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "pct_chg", Op: "gte", Value: 5.0},
+		}}},
+	}
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	plan := &backtestPlan{
+		dates: []string{"2026-12-15"}, eligible: map[string]bool{"2026-12-15": true},
+	}
+	e := newBacktestEngine(1, ir, cfg, plan)
+	bar := model.SelectionBar{
+		Code: "000001", Name: "x", Board: "main", PreClose: 10,
+		Open: 10.2, High: 11, Low: 10.1, Close: 10.8,
+	}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 10.2, High: 10.55, Low: 10.2, Close: 10.5, Volume: 100},
+		{TS: "14:00", Open: 10.6, High: 11, Low: 10.6, Close: 10.8, Volume: 100},
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
+	e.processDay("2026-12-15", 0, input, true)
+	if e.buys != 1 || len(e.orders) != 1 || e.orders[0].Price != 10.55 {
+		t.Fatalf("order = %+v, want fill capped at minute high 10.55 not day high", e.orders)
+	}
+}
+
+func TestMinuteMissingFreeFloatSharesDoesNotFallBackToDailyTurnover(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "minute"
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	e := newBacktestEngine(1, ir, cfg, &backtestPlan{})
+	bar := model.SelectionBar{
+		Code: "000001", Board: "main", PreClose: 10, Open: 10.1, High: 10.6, Low: 10, Close: 10.5,
+		FreeFloatShares: 0, FreeFloatTurnover: ptrF(100),
+	}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 10.1, High: 10.2, Low: 10.0, Close: 10.1, Volume: 100},
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "free_float_turnover", Op: "gte", Value: 50.0},
+	}}}
+	if res := e.minuteFill(nil, bar, 0, rule, 11, 9, true); res.OK {
+		t.Fatalf("missing free_float_shares must not use daily full-day turnover: %+v", res)
 	}
 }

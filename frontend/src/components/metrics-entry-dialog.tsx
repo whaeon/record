@@ -340,15 +340,15 @@ export function MetricsEntryDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="flex! h-[min(92vh,42rem)] max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-          <DialogHeader className="shrink-0 gap-1 border-b px-5 pt-5 pb-4">
+        <DialogContent className="flex! h-[min(92vh,42rem)] max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl max-md:h-[calc(100dvh-1rem)] max-md:max-h-[calc(100dvh-1rem)]">
+          <DialogHeader className="shrink-0 gap-1 border-b px-5 pt-5 pb-4 max-md:px-3 max-md:pt-4 max-md:pb-3">
             <DialogTitle className="text-lg">录入指标</DialogTitle>
             <p className="text-xs text-muted-foreground">
               同一日期可一次填写多个策略；留空的策略不会提交。
             </p>
           </DialogHeader>
 
-          <div className="flex shrink-0 items-center gap-2 px-5 pt-4">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-4 max-md:px-3 max-md:pt-3">
             <div className="inline-flex rounded-lg border p-0.5">
               <Button
                 type="button"
@@ -391,7 +391,7 @@ export function MetricsEntryDialog({
                 void onSubmitBatch()
               }}
             >
-              <div className="shrink-0 px-5 py-3">
+              <div className="shrink-0 px-5 py-3 max-md:px-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <Label htmlFor="batch-date" className="shrink-0 text-xs text-muted-foreground">
                     录入日期
@@ -400,7 +400,7 @@ export function MetricsEntryDialog({
                 </div>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 max-md:px-3">
                 {/* 桌面：表格 */}
                 <div className="hidden overflow-hidden rounded-lg border md:block">
                   <Table>
@@ -531,7 +531,7 @@ export function MetricsEntryDialog({
                 </ul>
               </div>
 
-              <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3 max-md:flex-col max-md:items-stretch max-md:px-3">
                 <span className="text-xs text-muted-foreground">留空的策略会跳过，不写入数据</span>
                 <Button type="submit" disabled={batchSubmitting}>
                   {batchSubmitting ? "提交中..." : "提交已填项"}
@@ -540,7 +540,7 @@ export function MetricsEntryDialog({
             </form>
           ) : (
             <form className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmitMetric}>
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 max-md:px-3 max-md:py-3">
                 <div className="grid gap-4">
                   <div className="grid gap-1.5">
                     <Label>交易策略</Label>
@@ -586,7 +586,7 @@ export function MetricsEntryDialog({
                     <Label htmlFor="date">日期</Label>
                     <DatePicker id="date" className="w-40 max-w-full" mode="entry" value={date} dates={dates} onChange={setDate} />
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid grid-cols-3 gap-2 md:gap-3">
                     <div className="grid gap-1.5">
                       <Label htmlFor="total_picks">筛出票数</Label>
                       <Input
@@ -626,7 +626,7 @@ export function MetricsEntryDialog({
                   </div>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3 max-md:flex-col max-md:items-stretch max-md:px-3">
                 <span className="text-xs text-muted-foreground">同日期同策略已有记录时会提示覆盖</span>
                 <Button type="submit" disabled={submitting || strategyId <= 0}>
                   {submitting ? "提交中..." : "提交"}

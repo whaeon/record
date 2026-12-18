@@ -435,7 +435,7 @@ func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]Ba
 func (r *DatasourceRepository) MinuteBars(ctx context.Context, date, code string) ([]model.MinuteBar, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT to_char(ts AT TIME ZONE 'Asia/Shanghai', 'HH24:MI'),
-		        open, high, low, close, volume
+		        open, high, low, close, volume, amount
 		 FROM datasource.minute_bars
 		 WHERE date = $1 AND code = $2
 		 ORDER BY ts`, date, code)
@@ -446,8 +446,13 @@ func (r *DatasourceRepository) MinuteBars(ctx context.Context, date, code string
 	out := make([]model.MinuteBar, 0, 240)
 	for rows.Next() {
 		var b model.MinuteBar
-		if err := rows.Scan(&b.TS, &b.Open, &b.High, &b.Low, &b.Close, &b.Volume); err != nil {
+		var amount sql.NullFloat64
+		if err := rows.Scan(&b.TS, &b.Open, &b.High, &b.Low, &b.Close, &b.Volume, &amount); err != nil {
 			return nil, err
+		}
+		if amount.Valid {
+			v := amount.Float64
+			b.Amount = &v
 		}
 		out = append(out, b)
 	}

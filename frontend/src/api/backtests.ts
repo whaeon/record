@@ -114,6 +114,7 @@ export type BacktestRun = {
   progress_total: number
   current_step: string
   error: string
+  starred: boolean
   created_at: string
   started_at: string
   finished_at: string
@@ -133,6 +134,8 @@ export type BacktestOrder = {
   fee: number
   pnl: number
   pnl_rate?: number
+  minute?: string
+  free_float_turnover?: number
   reason: string
   created_at: string
 }
@@ -189,6 +192,15 @@ export async function createBacktest(input: {
 
 export async function cancelBacktest(id: number): Promise<BacktestRun> {
   const res = await apiFetch(`/api/backtests/${id}/cancel`, { method: "POST" })
+  return parseJson<BacktestRun>(res)
+}
+
+export async function starBacktest(id: number, starred: boolean): Promise<BacktestRun> {
+  const res = await apiFetch(`/api/backtests/${id}/star`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ starred }),
+  })
   return parseJson<BacktestRun>(res)
 }
 

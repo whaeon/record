@@ -408,8 +408,8 @@ export function StrategyManageDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="flex! h-[min(92vh,46rem)] max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
-          <DialogHeader className="shrink-0 gap-1 border-b px-5 pt-5 pb-4">
+        <DialogContent className="flex! h-[min(92vh,46rem)] max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl max-md:h-[calc(100dvh-1rem)] max-md:max-h-[calc(100dvh-1rem)]">
+          <DialogHeader className="shrink-0 gap-1 border-b px-5 pt-5 pb-4 max-md:px-3 max-md:pt-4 max-md:pb-3">
             <DialogTitle className="text-lg">策略管理</DialogTitle>
             <p className="text-xs text-muted-foreground">
               选择策略即可编辑，拖动手柄可调整展示顺序。
@@ -417,7 +417,7 @@ export function StrategyManageDialog({
           </DialogHeader>
 
           <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
-            <div className={`${editorOpen ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col gap-3 bg-muted/20 p-4 md:border-r`}>
+            <div className={`${editorOpen ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col gap-3 bg-muted/20 p-4 max-md:p-3 md:border-r`}>
 
               <div className="flex shrink-0 items-center gap-2">
                 <div className="relative min-w-0 flex-1">
@@ -527,12 +527,12 @@ export function StrategyManageDialog({
             </div>
 
             <div className={`${editorOpen ? "flex" : "hidden md:flex"} min-h-0 min-w-0 flex-col`}>
-              <div className="shrink-0 px-5 pt-3 md:hidden">
+              <div className="shrink-0 px-5 pt-3 max-md:px-3 md:hidden">
                 <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setEditorOpen(false)}>
                   ← 返回策略列表
                 </Button>
               </div>
-              <div className="flex shrink-0 items-center justify-between gap-2 px-5 pt-4">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 pt-4 max-md:px-3 max-md:pt-3">
                 <div className="min-w-0">
                   <h3 className="truncate text-sm font-medium">
                     {formMode === "create" ? "新建交易策略" : `编辑 · ${selected?.name ?? ""}`}
@@ -559,7 +559,7 @@ export function StrategyManageDialog({
               </div>
 
               <form className="flex min-h-0 flex-1 flex-col" onSubmit={onSave}>
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 max-md:px-3 max-md:py-3">
                   <div className="grid gap-4">
                     <div className="grid gap-1.5">
                       <Label htmlFor="strategy-name">策略名称</Label>
@@ -727,7 +727,7 @@ export function StrategyManageDialog({
                     ) : null}
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3 max-md:flex-col max-md:items-stretch max-md:px-3">
                   <span className="text-xs text-muted-foreground">
                     {formMode === "create" ? "创建后自动出现在录入选项" : "修改内容会在改动记录中留痕"}
                   </span>

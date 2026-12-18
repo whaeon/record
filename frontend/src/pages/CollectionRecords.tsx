@@ -368,10 +368,10 @@ function RunRow({
         run.status === "success" && "border-l-emerald-500/30"
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 text-sm">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 text-sm max-md:gap-x-2 max-md:px-2">
         <button
           type="button"
-          className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted md:size-5"
           aria-label={open ? "收起" : "展开"}
           onClick={() => setOpen((v) => !v)}
         >
@@ -652,7 +652,7 @@ export default function CollectionRecordsPage() {
   }
 
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto max-md:space-y-3 max-md:pb-4">
       <PageHeader
         icon={History}
         title="采集记录"
@@ -720,7 +720,7 @@ export default function CollectionRecordsPage() {
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card px-3 py-2.5">
+      <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card px-3 py-2.5 max-md:grid max-md:grid-cols-2 max-md:items-stretch max-md:gap-2 max-md:px-2.5 max-md:py-2">
         <div className="space-y-1">
           <div className="text-[11px] text-muted-foreground">状态</div>
           <Select
@@ -784,8 +784,8 @@ export default function CollectionRecordsPage() {
             重置筛选
           </Button>
         ) : null}
-        <div className="flex-1" />
-        <span className="text-[11px] text-muted-foreground">
+        <div className="flex-1 max-md:hidden" />
+        <span className="text-[11px] text-muted-foreground max-md:col-span-2">
           最近 {runs.length} 轮 · 符合条件的 {filteredRuns.length} 轮
         </span>
       </div>

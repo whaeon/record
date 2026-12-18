@@ -180,10 +180,12 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_runs (
 	progress_total INTEGER NOT NULL DEFAULT 0,
 	current_step TEXT NOT NULL DEFAULT '',
 	error TEXT NOT NULL DEFAULT '',
+	starred BOOLEAN NOT NULL DEFAULT FALSE,
 	created_at TEXT NOT NULL,
 	started_at TEXT NOT NULL DEFAULT '',
 	finished_at TEXT NOT NULL DEFAULT ''
 );
+ALTER TABLE __SCHEMA__.backtest_runs ADD COLUMN IF NOT EXISTS starred BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS idx_backtest_runs_strategy ON __SCHEMA__.backtest_runs (strategy_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_backtest_runs_status ON __SCHEMA__.backtest_runs (status, id);
 CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_orders (
@@ -199,10 +201,14 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_orders (
 	amount DOUBLE PRECISION NOT NULL DEFAULT 0,
 	fee DOUBLE PRECISION NOT NULL DEFAULT 0,
 	pnl DOUBLE PRECISION NOT NULL DEFAULT 0,
+	minute TEXT NOT NULL DEFAULT '',
+	free_float_turnover DOUBLE PRECISION,
 	reason TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	FOREIGN KEY (run_id) REFERENCES __SCHEMA__.backtest_runs(id) ON DELETE CASCADE
 );
+ALTER TABLE __SCHEMA__.backtest_orders ADD COLUMN IF NOT EXISTS minute TEXT NOT NULL DEFAULT '';
+ALTER TABLE __SCHEMA__.backtest_orders ADD COLUMN IF NOT EXISTS free_float_turnover DOUBLE PRECISION;
 CREATE INDEX IF NOT EXISTS idx_backtest_orders_run ON __SCHEMA__.backtest_orders (run_id, date, id);
 CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_daily (
 	run_id INTEGER NOT NULL,

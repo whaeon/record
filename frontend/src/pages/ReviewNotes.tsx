@@ -532,20 +532,20 @@ export default function ReviewNotes() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 md:gap-4 max-md:flex-none">
       <PageHeader
         icon={NotebookPen}
         title="复盘记录"
         description="按日期记录盘面、策略与执行复盘；左侧列表可搜索，编辑与预览同屏完成。"
         className="shrink-0"
       />
-      <div className="grid min-h-0 flex-1 overflow-hidden gap-4 md:grid-cols-[18rem_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 overflow-hidden gap-3 md:grid-cols-[18rem_minmax(0,1fr)] md:gap-4 max-md:flex-none max-md:overflow-visible">
         <aside className="hidden min-h-0 rounded-xl border border-border/60 bg-card text-card-foreground md:flex md:flex-col">
           {listPanel}
         </aside>
 
-        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <CardHeader className="flex shrink-0 flex-row flex-wrap items-end justify-between gap-4">
+        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden max-md:min-h-[calc(100dvh-11rem)]">
+        <CardHeader className="flex shrink-0 flex-row flex-wrap items-end justify-between gap-3 max-md:px-3">
           <CardTitle>
             {date} {weekdayLabel(date)}
           </CardTitle>
@@ -561,7 +561,7 @@ export default function ReviewNotes() {
             )}
           </div>
         </CardHeader>
-        <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden max-md:px-3">
           <button
             type="button"
             onClick={goToChart}

@@ -17,6 +17,7 @@ import {
   Expand,
   LineChart as LineChartIcon,
   Minus,
+  SlidersHorizontal,
 } from "lucide-react"
 import { listMetricDates, listMetrics, type StrategyMetric } from "@/api/metrics"
 import { listNotes } from "@/api/notes"
@@ -73,6 +74,12 @@ import {
   CommandList,
 } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -235,7 +242,7 @@ function MetricPicker({
           aria-expanded={open}
           className={
             compact
-              ? "h-5 max-w-[5.5rem] shrink-0 justify-between gap-0.5 px-1 text-xs font-normal text-muted-foreground max-md:h-5"
+              ? "h-5 max-w-[5.5rem] shrink-0 justify-between gap-0.5 px-1 text-xs font-normal text-muted-foreground max-md:h-8 max-md:max-w-[7rem] max-md:gap-1 max-md:px-2"
               : "max-w-36 justify-between font-normal"
           }
         >
@@ -326,6 +333,7 @@ export default function MetricsChart() {
   const [gridPickerId, setGridPickerId] = useState<number | null>(null)
   const [overviewPickerId, setOverviewPickerId] = useState<number | null>(null)
   const [overviewOpen, setOverviewOpen] = useState(false)
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false)
 
 
   function openEntry(date?: string) {
@@ -602,9 +610,9 @@ export default function MetricsChart() {
       <div className="shrink-0">
         <MarketOverviewPanel />
       </div>
-      <Card size="sm" className="shrink-0">
+      <Card size="sm" className="hidden shrink-0 md:block">
         <CardContent className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 max-md:col-span-2">
             {(
               [
                 ["month", "本月"],
@@ -617,6 +625,7 @@ export default function MetricsChart() {
                 type="button"
                 variant={activePreset === key ? "default" : "outline"}
                 size="sm"
+                className=""
                 onClick={() => applyPreset(key)}
               >
                 {label}
@@ -624,7 +633,7 @@ export default function MetricsChart() {
             ))}
           </div>
           <div
-            className="inline-flex h-7 max-md:h-11 shrink-0 items-center rounded-lg border border-border bg-background px-0.5 dark:border-input dark:bg-input/30"
+            className="inline-flex h-7 shrink-0 items-center rounded-lg border border-border bg-background px-0.5 dark:border-input dark:bg-input/30"
             role="group"
             aria-label="日期范围"
           >
@@ -672,7 +681,7 @@ export default function MetricsChart() {
                 <ChevronsUpDown className="size-4 opacity-50" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-56 p-0">
+            <PopoverContent align="start" className="z-[90] w-56 max-w-[calc(100vw-2rem)] p-0">
               <Command>
                 <CommandInput placeholder="搜索交易策略" />
                 <CommandList>
@@ -699,7 +708,7 @@ export default function MetricsChart() {
             onOpenChange={setGlobalMetricOpen}
             onToggle={toggleGlobalMetric}
           />
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 max-md:min-w-0">
             <Label htmlFor="seal-threshold" className="whitespace-nowrap text-xs text-muted-foreground">
               封板率阈值
             </Label>
@@ -723,7 +732,7 @@ export default function MetricsChart() {
             />
             <span className="text-xs text-muted-foreground">%</span>
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2 max-md:col-span-2 max-md:ml-0 max-md:flex-wrap">
             <div className="inline-flex h-7 items-center rounded-lg border border-border bg-background p-0.5">
               <Button
                 type="button"
@@ -748,6 +757,7 @@ export default function MetricsChart() {
               type="button"
               size="sm"
               variant="outline"
+              className=""
               disabled={visibleGroups.length === 0}
               onClick={() => setOverviewOpen(true)}
             >
@@ -764,8 +774,91 @@ export default function MetricsChart() {
         </CardContent>
       </Card>
 
-      <Card size="sm" className="flex min-h-0 flex-1 flex-col">
-        <CardContent className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
+      <div className="space-y-2 md:hidden">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {(
+            [
+              ["month", "本月"],
+              ["2months", "近两月"],
+              ["all", "全部"],
+            ] as const
+          ).map(([key, label]) => (
+            <Button
+              key={key}
+              type="button"
+              variant={activePreset === key ? "default" : "outline"}
+              size="sm"
+              className="h-8 shrink-0 rounded-full px-2.5 text-xs"
+              onClick={() => applyPreset(key)}
+            >
+              {label}
+            </Button>
+          ))}
+          <span className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden />
+          <div
+            className="inline-flex h-8 shrink-0 items-center rounded-full border border-border bg-background px-0.5 dark:border-input dark:bg-input/30"
+            role="group"
+            aria-label="日期范围"
+          >
+            <DatePicker
+              id="mobile-from"
+              mode="filter"
+              compact
+              bare
+              value={from}
+              dates={existingDates}
+              displayValue={compactDateLabel(from, to)}
+              onChange={(v) => {
+                setPinnedPreset(null)
+                patchParams({ from: v })
+              }}
+            />
+            <span className="px-0.5 text-xs text-muted-foreground" aria-hidden>
+              –
+            </span>
+            <DatePicker
+              id="mobile-to"
+              mode="filter"
+              compact
+              bare
+              value={to}
+              dates={existingDates}
+              displayValue={compactDateLabel(to, from)}
+              onChange={(v) => {
+                setPinnedPreset(null)
+                patchParams({ to: v })
+              }}
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMobileFilterOpen(true)}
+            className="flex h-9 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-left text-xs shadow-[0_1px_2px_rgb(0_0_0/0.03)]"
+          >
+            <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate">
+              {strategyLabel} · {metricSetLabel(globalMetrics)} · 阈值 {sealThreshold}%
+            </span>
+          </button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 px-2.5"
+            onClick={() => setManageOpen(true)}
+          >
+            策略管理
+          </Button>
+          <Button type="button" size="sm" className="h-9 px-3" onClick={() => openEntry()}>
+            录入
+          </Button>
+        </div>
+      </div>
+
+      <Card size="sm" className="flex min-h-0 flex-1 flex-col max-md:flex-none">
+        <CardContent className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 max-md:flex-none max-md:overflow-visible max-md:pr-0">
           {loading ? (
             <ChartSkeleton />
           ) : rows.length === 0 ? (
@@ -833,7 +926,7 @@ export default function MetricsChart() {
         }}
       >
         <DialogContent
-          className="flex h-[min(92vh,56rem)] w-[min(96vw,80rem)] max-w-none flex-col overflow-hidden sm:max-w-none"
+          className="flex h-[min(92vh,56rem)] w-[min(96vw,80rem)] max-w-none flex-col overflow-hidden sm:max-w-none max-md:h-[calc(100dvh-1rem)] max-md:w-[calc(100vw-1rem)] max-md:max-w-[calc(100vw-1rem)] max-md:p-3"
           onPointerDownOutside={(e) => {
             const t = e.target
             if (t instanceof Element && t.closest("[data-slot=popover-content]")) e.preventDefault()
@@ -866,6 +959,145 @@ export default function MetricsChart() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <Sheet open={mobileFilterOpen} onOpenChange={setMobileFilterOpen}>
+        <SheetContent
+          side="bottom"
+          className="max-h-[88dvh] overflow-y-auto rounded-t-2xl p-0 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:hidden"
+        >
+          <SheetHeader className="border-b px-4 pt-4 pb-3 text-left">
+            <SheetTitle>筛选与显示</SheetTitle>
+          </SheetHeader>
+          <div className="space-y-4 px-4 py-3">
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-muted-foreground">日期范围</div>
+              <div className="grid grid-cols-2 gap-2">
+                <DatePicker
+                  mode="filter"
+                  value={from}
+                  dates={existingDates}
+                  onChange={(v) => {
+                    setPinnedPreset(null)
+                    patchParams({ from: v })
+                  }}
+                />
+                <DatePicker
+                  mode="filter"
+                  value={to}
+                  dates={existingDates}
+                  onChange={(v) => {
+                    setPinnedPreset(null)
+                    patchParams({ to: v })
+                  }}
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-muted-foreground">交易策略</div>
+              <Popover open={strategyPickerOpen} onOpenChange={setStrategyPickerOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    role="combobox"
+                    aria-expanded={strategyPickerOpen}
+                    className="h-9 w-full justify-between font-normal"
+                  >
+                    <span className="truncate">{strategyLabel}</span>
+                    <ChevronsUpDown className="size-4 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="z-[90] w-[var(--radix-popover-trigger-width)] p-0">
+                  <Command>
+                    <CommandInput placeholder="搜索交易策略" />
+                    <CommandList>
+                      <CommandEmpty>未找到交易策略</CommandEmpty>
+                      <CommandGroup>
+                        {strategies.map((s) => (
+                          <CommandItem
+                            key={s.id}
+                            value={s.name}
+                            data-checked={selectedIds.includes(s.id) || undefined}
+                            onSelect={() => toggleStrategy(s.id)}
+                          >
+                            {s.is_active ? s.name : `${s.name}（已停用）`}
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+            </div>
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-muted-foreground">显示指标</div>
+              <MetricPicker
+                selected={globalMetrics}
+                open={globalMetricOpen}
+                onOpenChange={setGlobalMetricOpen}
+                onToggle={toggleGlobalMetric}
+              />
+            </div>
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-muted-foreground">封板率阈值（%）</div>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  inputMode="numeric"
+                  className="h-9 w-24 tabular-nums"
+                  value={thresholdDraft}
+                  onChange={(e) => setThresholdDraft(e.target.value)}
+                  onBlur={() => applySealThreshold(thresholdDraft)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur()
+                  }}
+                  aria-label="封板率阈值百分比"
+                />
+                <span className="text-xs text-muted-foreground">%</span>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-muted-foreground">指标来源</div>
+              <div className="inline-flex h-9 items-center rounded-lg border border-border bg-background p-0.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={metricSource === "manual" ? "default" : "ghost"}
+                  className="h-8 px-4"
+                  onClick={() => setMetricSource("manual")}
+                >
+                  手动
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={metricSource === "auto" ? "default" : "ghost"}
+                  className="h-9 px-4"
+                  onClick={() => setMetricSource("auto")}
+                >
+                  自动
+                </Button>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-9 w-full"
+              disabled={visibleGroups.length === 0}
+              onClick={() => {
+                setMobileFilterOpen(false)
+                setOverviewOpen(true)
+              }}
+            >
+              <Expand className="size-4" />
+              打开图表全览
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
 
       <MetricsEntryDialog
         open={entryOpen}
@@ -1060,11 +1292,11 @@ function ChartGroup({
       className="grid h-fit min-w-0 content-start gap-1 self-start"
       onMouseLeave={() => setHoverDate(null)}
     >
-      <h3 className="flex min-h-5 min-w-0 items-center gap-1">
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
-          <span className="max-w-full shrink-0 truncate text-xs font-medium">{name}</span>
+      <h3 className="flex min-h-5 min-w-0 items-start gap-1 md:items-center">
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden max-md:w-full max-md:flex-col max-md:items-start max-md:gap-0.5">
+          <span className="max-w-full shrink-0 truncate text-xs font-medium md:shrink-0">{name}</span>
           {detail ? (
-            <span className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground">{detail}</span>
+            <span className="min-w-0 flex-1 truncate text-[11px] font-normal text-muted-foreground md:text-xs max-md:w-full max-md:whitespace-normal max-md:line-clamp-2">{detail}</span>
           ) : null}
         </span>
         <MetricPicker
@@ -1075,9 +1307,9 @@ function ChartGroup({
           compact
         />
       </h3>
-      <div className="flex min-w-0 items-center justify-between gap-2 pr-2.5 text-xs tabular-nums text-muted-foreground">
+      <div className="flex min-w-0 items-center justify-between gap-2 pr-2.5 text-xs tabular-nums text-muted-foreground max-md:flex-col max-md:items-start max-md:gap-1 max-md:pr-0">
         <span className="shrink-0" title="日期">{barDateLabel(barDate)}</span>
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5 max-md:justify-start max-md:gap-x-3">
           <span title="涨停">{`涨停 ${row ? row.limit_up_count : dash}`}</span>
           <span title="炸板">{`炸板 ${row ? row.failed_limit_count : dash}`}</span>
           <span className="inline-flex items-center gap-0.5" title="封板率 当日·区间均值">
@@ -1172,7 +1404,7 @@ function MiniChart({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={isMobile ? 32 : 40}
+            width={isMobile ? 44 : 40}
             tickCount={isMobile ? 4 : undefined}
             domain={isRate ? [0, 100] : undefined}
             tickFormatter={isRate ? (v: number) => `${v}%` : undefined}
@@ -1241,7 +1473,7 @@ function MiniChart({
             dataKey={metric.key}
             stroke={`var(--color-${metric.key})`}
             strokeWidth={2}
-            dot={isMobile ? { r: 4 } : false}
+            dot={isMobile ? { r: 2.5 } : false}
             activeDot={{ r: 6 }}
           />
         </LineChart>

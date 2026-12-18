@@ -1,6 +1,6 @@
 # SPEC · 产品规格
 
-> 最后更新：2026-12-17
+> 最后更新：2026-12-18
 > 本文件是技术栈、数据模型、API 契约的唯一来源。变更必须同步本文件并在 CHANGELOG 记录。
 > 字段标注：［已确认］当前生效 ｜［待实现］已定义、尚未落地
 > 接口标注：［已实现］当前生效 ｜［待实现］已定义、尚未落地
@@ -95,6 +95,17 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 
 ## 前端目录
 src/pages, src/components, src/api
+
+### 移动端布局约定［已实现·T-124］
+- 断点：`<768px`（Tailwind `md` 以下）为手机端，验收基线 360×800 / 390×844 / 430×932；`md` 及以上保留桌面侧栏、固定高度与双栏交互。手机端按移动端交互重新组织，不是桌面版缩小：
+  - 全局壳：紧凑顶栏显示「观澜 / 当前页面」；主内容区独立纵向滚动，底部五栏导航「回顾 / 追踪 / 回测 / 复盘 / 更多」作为独立占位栏位于滚动区之外（滚动条不覆盖导航），「更多」打开抽屉菜单（数据页面、导出、主题、退出）。全局滚动条使用细透明轨道 + 半透明滑块，手机端主滚动区滚动条在底部导航上方结束；`PageHeader` 在手机端不再重复展示标题与说明（仅保留必要操作按钮或隐藏）。
+  - 移动端控件：Button 各尺寸、Select、Input、DatePicker、app-control 使用紧凑手机端高度（普通按钮/输入约 32–36px，次级与图标按钮约 28–32px），不再沿用桌面触摸大块尺寸；弹窗底部按钮按需纵向排列。
+  - 弹窗与浮层：Dialog / AlertDialog / Sheet / Popover 宽度不超过视口减边距、高度受 `100dvh` 约束并内部滚动；手机端优先底部抽屉/全屏面板。
+  - 策略回顾：大盘全景在手机端压缩为统计卡 + 可展开「查看涨跌分布」，搜索独立成行；主筛选收进「筛选与显示」底部抽屉（日期范围、交易策略、显示指标、阈值、指标来源、图表全览），主界面仅保留预设/日期范围与一行紧凑筛选摘要 + 策略管理/录入入口。
+  - 策略追踪：隐藏桌面说明与大幅筛选依据（筛选依据可展开），手机端使用策略/日期一行、汇总与后续天数/历史/重算一行、快照日横向滚动的紧凑控制卡；命中票列表默认首 12 只 + 「加载更多」，每行默认仅展示代码/名称/状态/收盘/涨幅，点击行打开个股 K 线弹窗，点击行尾展开按钮查看板块/振幅/自由流通市值/连板/后续涨幅，不显示桌面宽表。
+  - 策略回测：主界面直接展示所选运行结果；「新建回测」与「运行记录」通过按钮打开全屏手机面板（顶部标题 + 关闭），配置面板内规则/仓位/费用纵向排布，运行记录选中后关闭面板并切换结果；手机端数据提示默认折叠为「数据提示（N）」、核心指标三列紧凑展示；成交明细默认首 12 条 + 「加载更多」，每行默认仅展示方向/代码/名称/日期分钟/股数/换手率/价格与卖出盈亏，点击行打开个股 K 线弹窗，点击行尾展开按钮查看金额/费用/盈亏率/规则原因。
+  - 复盘记录、数据健康、采集记录、数据集详情、数据导入、解析维护：隐藏/折叠桌面说明与说明性段落，操作按钮按移动端换行；数据导入文件明细与最近导入记录改卡片，数据集数据浏览保留受控横向滚动并提示滑动；解析维护固定宽控件在窄屏收敛，复杂表单纵向排布。
+- 宽表仅在数据浏览等动态列场景保留容器内受控横向滚动，并在手机端给出滑动提示；长文本/文件名/错误/JSON 自动换行或截断，弹窗/全屏面板内操作可滚动到达。
 
 ## 为未来预留的架构决策（当前不实现，但不得设计成阻碍它们）
 - 指标数据存在「手动录入」与「自动计算」两种来源，数据模型需能区分（见下文 source 字段）。
@@ -241,8 +252,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 ### backtest_runs / backtest_orders / backtest_daily（策略回测）［已实现·T-88］
 - 回测是可选功能，只由用户显式创建；**不写 strategy_metrics / selection_picks**，不参与定时调度、自动选股和导出指标聚合。
-- `backtest_runs`：id、strategy_id、strategy_name（快照）、revision_id、from_date / to_date、status（pending/running/success/failed/cancelled）、config（交易剧本 JSON）、ir（策略条件树快照）、summary（汇总 JSON）、data_versions（数据完整性快照）、progress_done / progress_total / current_step、error、created_at / started_at / finished_at。
-- `backtest_orders`：run_id、date、code、name、side（buy/add/sell）、tranche、price、shares、amount、fee、pnl、reason、created_at；只记录实际成交，跳过原因按日汇总在 daily.skips 与 summary.skipped。
+- `backtest_runs`：id、strategy_id、strategy_name（快照）、revision_id、from_date / to_date、status（pending/running/success/failed/cancelled）、config（交易剧本 JSON）、ir（策略条件树快照）、summary（汇总 JSON）、data_versions（数据完整性快照）、progress_done / progress_total / current_step、error、starred（收藏星标，默认 false）、created_at / started_at / finished_at。
+- `backtest_orders`：run_id、date、code、name、side（buy/add/reduce/clear）、tranche、price、shares、amount、fee、pnl、minute（分钟撮合成交分钟，日线路径为空）、free_float_turnover（成交时点累计实际换手率%，旧记录/无自由流通股本为空）、reason、created_at；只记录实际成交，跳过原因按日汇总在 daily.skips 与 summary.skipped。
 - `backtest_daily`：run_id + date 主键，equity / cash / market_value / positions / signals / buys / adds / sells / drawdown / skips（JSON）。
 - 规则：run 创建后异步执行，逐日更新进度；取消后保留已完成的 orders/daily，并写取消说明；同一用户同时只允许一个 pending/running run。
 
@@ -799,7 +810,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 执行字段（T-106/T-122/本次）：交易条件新增 `open_pct`、`high_pct`、`low_pct`、`amplitude`、`high_ratio`、`turnover`、`free_float_turnover`（实际换手率%，自由流通口径 `成交量 ÷ 自由流通股本 × 100`，不使用总股本/总市值口径；仅 `trade_trigger` 域、`known_at=intraday`、缺失按不满足处理；分钟撮合按截至触发时点的累计分钟成交量计算，`at=open` 取首分钟累计、`at=close` 取全部分钟累计，日线模式或缺少分钟数据回退日线时按当日全天成交量近似并在摘要告警；schema `help` 说明口径）、`amount`、`free_float_mktcap`、`from_open_pct`（距开盘涨幅%，计算 `(触达价 - 当日开盘价) / 当日开盘价 × 100`，有符号，开盘价为 0 视为缺失，仅 `trade_trigger` 域且 `known_at=intraday`），以及 `total_mktcap`（总市值亿元，随触发价按总股本重算，选股/回测双域）、均线族 `close_vs_ma_pct`、`ma_compare_pct`、`price_cross_up_ma`、`price_cross_down_ma`、`ma_cross_up`、`ma_cross_down`（同时属于 `screening` 与 `trade_trigger`，`known_at=intraday`，均按当前触发价 `P` 动态计算，周期预设与缺失语义同选股，支持 `window`/`window2`；回测窗口规划同时收集策略 IR 与交易规则触发条件的窗口，提前加载前 N 日收盘数据/`limit_pool` 历史事件窗口）；单位统一为「涨幅/振幅/换手率 = %，成交额与自由流通市值 = 亿元，最高/昨收 = 倍数」，`dist_to_up_pct`/`dist_to_down_pct` 也按 % 展示，不再使用「点」。`amount`/`turnover` 缺失时条件不成立。
 - 前一日策略封板率（本次）：交易条件新增 `prev_strategy_seal_rate`（中文名「前一日策略封板率(%)」，`number`，操作符同数值字段，仅 `trade_trigger` 域、`known_at=open`、缺失按不满足处理）：按回测所选策略 IR 用与自动选股/自动指标相同口径计算前一交易日策略 picks 的 `涨停 / (涨停 + 炸板) × 100`（历史炸板含无 `failed` 行日期的日线补算），不读手动修正值、不受当前自动指标表是否已补齐影响；前一交易日无数据或无涨停/炸板样本视为缺失，条件不触发；回测首日预热加载 T-1 输入，后续复用前一日统计。
 - 条件引擎：`{logic: and|or, conditions:[{field, op, value, window?, window2?}]}`，操作符 `eq/neq/gt/gte/lt/lte/in/between`。规则结构 `{id, action, at?, trigger, fraction?}`；`action` 为 `open|add|reduce|clear`，`at` 为 `open|close` 或省略（盘中），`fraction` 仅减仓使用。
-- 撮合级别（T-106）：`config.execution.level` 为 `daily|minute|auto`，缺省 `daily`（旧配置不变；界面默认 `auto`）。`minute`/`auto` 按当日 `minute_bars` 逐分钟撮合：按时间顺序评估规则，`at=open` 只取第一分钟、`at=close` 只取最后一分钟；涨停封板（该分钟 `low >= 涨停价`）期间买单不成交，跌停封板（该分钟 `high <= 跌停价`）期间卖单不成交；某只票当日无分钟数据时回退日线近似，并在 `summary.warnings` 标注降级的交易日数；订单 `reason` 为 `rule:<id>@daily` 或 `rule:<id>@minute`，可追溯该笔成交走的哪条路径；前端按运行配置把规则还原成可读文字（如「建仓：触及涨停价 = 是（分钟）」）。回测运行记录保存完整 `config`（规则、仓位、费用、撮合级别），详情页可展开「本次配置（可回溯）」查看；成交明细行可点击打开该股当日 K 线。
+- 撮合级别（T-106/本次）：`config.execution.level` 为 `daily|minute|auto`，缺省 `daily`（旧配置不变；界面默认 `auto`）。`minute`/`auto` 有分钟数据时直接走逐分钟撮合，不再先用日线全天上下文预过滤条件；按时间顺序评估规则，`at=open` 只取第一分钟、`at=close` 只取最后一分钟。每分钟的交易上下文使用截至该分钟的可见数据：最高/最低/振幅/最高涨幅/触板等由当前分钟及之前分钟累计极值计算，换手率按 `累计分钟成交量 ÷ 当日流通股本` 折算，实际换手率按 `累计分钟成交量 ÷ 自由流通股本 × 100` 计算，成交额按分钟累计成交额（缺失时用分钟典型价×成交量估算）计算；`free_float_turnover`/`turnover`/`amount` 等字段不使用当日未来成交量。1 分钟 OHLC 近似：买单在分钟 `low >= 涨停价`（整分钟封死）时不可成交，分钟 `high >= 涨停价` 且 `low < 涨停价` 时允许在该分钟以涨停价尝试打板；卖单在分钟 `high <= 跌停价` 时不可成交，分钟 `low <= 跌停价` 且 `high > 跌停价` 时允许以跌停价尝试成交；`at=open` 开盘涨停/跌停不参与成交。成交价滑点按成交分钟当分钟最高/最低价封顶，不再按全天高低价。某只票当日无分钟数据时回退日线近似，并在 `summary.warnings` 标注降级的交易日数；订单 `reason` 为 `rule:<id>@daily` 或 `rule:<id>@minute`，可追溯该笔成交走的哪条路径；前端按运行配置把规则还原成可读文字（如「建仓：触及涨停价 = 是（分钟）」）。回测运行记录保存完整 `config`（规则、仓位、费用、撮合级别），详情页可展开「本次配置（可回溯）」查看；成交明细行可点击打开该股当日 K 线。
 - 配置版本：`config.version=2`，`config.fill.mode` 缺省 `touch`（非法值 400）。版本 1 的 `entry/add/exit` 在创建时迁移为 `rules`（`entry→open`、`add→add`、`exit→clear`，并给 entry/add 补 `at_limit_up=true` 以保持旧的打板语义），迁移后结果与 v1 一致；旧运行记录仍可读取。
 - 日内风控（本次）：`config.intraday_guard` 可选 `{failed_board_stop, min_board_fills}`（默认 `false` / `1`，旧配置缺省关闭、结果不变；`min_board_fills` 规范化为 ≥1，非法 400）。开启后，当日成交价触及涨停价的打板成交（建仓与加仓均计数、同一只票多次加仓按笔累计）达到 `min_board_fills` 笔后，每次尝试后续 `open`/`add` 前检查当日已成交打板标的是否已有炸板：分钟模式看成交分钟之后的分钟 `low < 涨停价`，日线/回退模式看 `close < 涨停价`（成交时已封住且后续未破板不算）；一旦炸板则当日后续建仓/加仓全部跳过并在跳过原因记 `day_broken_board`（页面显示「当日炸板熔断」），`reduce`/`clear` 仍允许执行。`min_board_fills=1` 表示第一笔打板炸板即停止后续买入；`N>1` 允许前 N 笔打板成交后再启用检查。
 - 数据完整性：T、T+1、T+2 三个交易日每天至少 100 行 `daily_bars`（与筛选历史就绪门槛一致），且 T-1 的 `limit_pool` 为 success（默认要求）时纳入回测；全市场覆盖低于 `completeness_ratio`（默认 0.9）的交易日不再跳过，而是按现有数据回测并在 `summary.warnings` 提示低覆盖交易日数量。开始日期前需预留给策略窗口使用的历史数据。
@@ -807,14 +818,16 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 资金与仓位（T-105）：初始资金默认 1,000,000。每笔建仓/加仓可用规则自带 `size`（`{type:"pct"|"amount", value}`，pct 相对当前权益、amount 为固定金额）；未配置时用 `size.default_position_pct`，再缺省回退 `size.equity_pct`。买入前依次受限于：单票市值 ≤ 权益 × `max_position_pct`、总持仓市值 ≤ 权益 × `max_total_pct`、可用现金；股数向下取整到 `lot`，不足一手不成交并记 `no_cash`/`max_position`/`max_total`。`allow_add_on_entry_day` 控制建仓当天是否允许加仓（默认 false）。减仓/清仓卖出可卖份额，T+1 约束不变。
 - 候选顺序：同一天通过选股 IR 与建仓规则的命中池随机打乱（随机种子由 run id 与日期确定，同一运行可复现、不同运行独立抽取），依次尝试直到现金/最大持仓约束；不再按连板数、开盘涨幅或代码排序。
 - 结果：`summary` 含初始/期末权益、总收益、年化、最大回撤、交易数、胜负、胜率、平均/中位收益、盈亏比、平均持有天数、信号/买入/加仓/卖出数、T+1/T+2 封板延续计数、跳过原因；`backtest_daily` 为逐日权益/回撤，`backtest_orders` 为成交明细。
-- 前端 `/backtest`：左侧配置候选策略/修订/区间/资金/费用与四组买卖条件（建仓/加仓/减仓/清仓，组内可排序），并提供「日内风控：打板炸板熔断」开关与允许打板成交笔数 N 配置；规则编辑器字段、操作符、值控件、板块与收盘时点限制由 `GET /api/ir/schema` 动态生成（含「前一日策略封板率(%)」）；右侧自上而下为运行信息与汇总（含「本次配置（可回溯）」与买卖统计）、收益曲线、成交明细与跳过原因；收益曲线卡片可在「收益率」（相对初始资金的累计收益率，默认）与「资金」（权益金额）之间切换，保留入场动画，只展示所选运行 `from~to` 区间内的交易日（标题显示起止日期与交易日数，tooltip 显示完整日期）；切换运行记录时先清空上一条记录的结果并忽略过期响应，避免上一条曲线残留。左侧配置列禁止横向溢出，规则行在窄宽度下换行。桌面端页面固定、右侧整列与成交表各自滚动，成交明细卡片给固定约 420px 高的可视区域（表头吸顶、内部滚动），不再被上方卡片挤扁；窄屏退回页面滚动。顶部固定标注「回测 · 模拟」。
-- 成交明细与 K 线（T-106）：成交行可点击打开该股当日个股详情（含日 K）；详情 K 线支持悬停读数（开盘/最高/最低/收盘/涨跌幅/成交量/成交额/涨停跌停状态），涨停、跌停、炸板分别用金/蓝/紫标记（普通涨跌仍为红绿）；从回测打开时按该股在该次运行的成交标注 `B`（买入）、`S`（卖出）、`T`（同日买卖）。
+- 前端 `/backtest`：左侧配置候选策略/修订/区间/资金/费用与四组买卖条件（建仓/加仓/减仓/清仓，组内可排序），并提供「日内风控：打板炸板熔断」开关与允许打板成交笔数 N 配置；规则编辑器字段、操作符、值控件、板块与收盘时点限制由 `GET /api/ir/schema` 动态生成（含「前一日策略封板率(%)」）；右侧自上而下为运行信息与汇总（含「本次配置（可回溯）」与买卖统计）、收益曲线、成交明细与跳过原因；收益曲线卡片可在「收益率」（相对初始资金的累计收益率，默认）与「资金」（权益金额）之间切换，保留入场动画，只展示所选运行 `from~to` 区间内的交易日（标题显示起止日期与交易日数，tooltip 显示完整日期）；切换运行记录时先清空上一条记录的结果并忽略过期响应，避免上一条曲线残留。左侧配置列禁止横向溢出，规则行在窄宽度下换行。桌面端页面固定、右侧整列与成交表各自滚动，成交明细卡片给固定约 420px 高的可视区域（表头吸顶、内部滚动），不再被上方卡片挤扁；手机端提供「配置与记录 / 回测结果」标签切换，配置字段/规则折叠展示，收益曲线与成交卡片列表可自然滚动。顶部固定标注「回测 · 模拟」。
+- 成交明细与 K 线（T-106/本次）：成交行可点击打开该股当日个股详情（含日 K）；明细表展示成交分钟与实际换手率（本次新增，供核对分钟累计换手是否满足条件；日线/回退路径分别显示空与全天近似并带说明提示，旧记录显示 `—`）；详情 K 线支持悬停读数（开盘/最高/最低/收盘/涨跌幅/成交量/成交额/涨停跌停状态），涨停、跌停、炸板分别用金/蓝/紫标记（普通涨跌仍为红绿）；从回测打开时按该股在该次运行的成交标注 `B`（买入）、`S`（卖出）、`T`（同日买卖）。
+- 运行记录星标（本次）：`backtest_runs.starred` 持久化收藏状态，运行记录列表按 `starred DESC, id DESC` 排序（收藏置顶）；列表每条记录与详情头部提供星标切换（收藏/取消收藏），调用 `POST /api/backtests/:id/star` 后同时更新列表与当前详情。
 - POST /api/backtests　［已实现·T-88］　创建并异步执行，返回 202 与 run；strategy_id 必填、revision 必须属于策略、日期/区间/config 非法 400；已有活动回测 409 `backtest_in_progress`；策略不存在 404。
-- GET /api/backtests?limit=　［已实现·T-88］　最近运行记录（默认 50，上限 200，id 倒序）。
+- GET /api/backtests?limit=　［已实现·T-88/本次］　最近运行记录（默认 50，上限 200，收藏优先 `starred DESC, id DESC`）；每项含 `starred`。
 - GET /api/backtests/:id　［已实现·T-88］　运行状态、配置、IR、汇总、数据版本；不存在 404。
-- GET /api/backtests/:id/orders　［已实现·T-88］　成交明细（日期、代码、名称、side、tranche、价格、股数、金额、费用、盈亏、盈亏率 `pnl_rate`、原因）。`pnl_rate` 仅在清仓/整票完整卖出成交行返回，为整票自首次建仓至清仓的累计收益率%（累计已实现盈亏 ÷ 累计买入及加仓成本 ×100，含买卖费用，与汇总单笔交易收益率同口径）；部分减仓/买入/加仓行不返回。读取旧回测成交记录时按同一代码的成交流重放累计成本与已实现盈亏计算，无需迁移数据库。
+- GET /api/backtests/:id/orders　［已实现·T-88/本次］　成交明细（日期、代码、名称、side、tranche、价格、股数、金额、费用、盈亏、盈亏率 `pnl_rate`、成交分钟 `minute`、成交时点实际换手率 `free_float_turnover`、原因）。`pnl_rate` 仅在清仓/整票完整卖出成交行返回，为整票自首次建仓至清仓的累计收益率%（累计已实现盈亏 ÷ 累计买入及加仓成本 ×100，含买卖费用，与汇总单笔交易收益率同口径）；部分减仓/买入/加仓行不返回。`minute`/`free_float_turnover` 为新成交审计字段：分钟路径记录触发分钟与该分钟累计实际换手率（自由流通口径），日线/回退路径 `minute` 为空、`free_float_turnover` 为全天近似，旧记录两字段为空不返回；读取旧回测成交记录时按同一代码的成交流重放累计成本与已实现盈亏计算，无需迁移数据库。
 - GET /api/backtests/:id/daily　［已实现·T-88］　逐日权益、现金、市值、持仓数、信号/买卖数、回撤、跳过原因。
 - POST /api/backtests/:id/cancel　［已实现·T-88］　取消 pending/running；保留部分结果；已结束返回 400。
+- POST /api/backtests/:id/star　［已实现·本次］　切换运行记录星标，body `{starred: boolean}`；返回更新后的完整 run；run 不存在 404，body 缺少 starred 或非法 400 `invalid_params`。星标不改变运行状态或结果，列表按收藏优先排序。
 - DELETE /api/backtests/:id　［已实现·T-88］　删除 run 及其 orders/daily；不存在 404。
 
 ### 策略筛选历史回填（screening jobs，T-99）［已实现］

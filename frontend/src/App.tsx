@@ -27,6 +27,28 @@ import CollectionRecordsPage from "@/pages/CollectionRecords"
 import ImportPage from "@/pages/Import"
 import ParseAdminPage from "@/pages/ParseAdmin"
 
+const mobileNavItems = [
+  { to: "/", label: "回顾", icon: LineChart },
+  { to: "/tracking", label: "追踪", icon: Target },
+  { to: "/backtest", label: "回测", icon: FlaskConical },
+  { to: "/notes", label: "复盘", icon: NotebookPen },
+] as const
+
+const mobileCorePaths = new Set<string>(mobileNavItems.map((item) => item.to))
+
+function mobilePageTitle(pathname: string): string {
+  if (pathname === "/" || pathname === "/chart") return "策略回顾"
+  if (pathname === "/tracking") return "策略追踪"
+  if (pathname === "/backtest") return "策略回测"
+  if (pathname === "/notes") return "复盘记录"
+  if (pathname === "/datasource") return "数据健康"
+  if (pathname === "/datasource/runs") return "采集记录"
+  if (pathname.startsWith("/datasource/")) return "数据集详情"
+  if (pathname === "/import") return "数据导入"
+  if (pathname === "/parse-admin") return "解析维护"
+  return "观澜"
+}
+
 const navGroups = [
   {
     title: "复盘",
@@ -54,6 +76,9 @@ function ChartRedirect() {
 }
 
 function App() {
+  const { pathname } = useLocation()
+  const pageTitle = mobilePageTitle(pathname)
+  const moreActive = !mobileCorePaths.has(pathname) && pathname !== "/chart"
   const [menuOpen, setMenuOpen] = useState(false)
   const [me, setMe] = useState<Me | null>(null)
   const [authReady, setAuthReady] = useState(false)
@@ -127,7 +152,7 @@ function App() {
   }
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-background text-foreground">
+    <div className="flex h-dvh overflow-hidden bg-background text-foreground max-md:flex-col">
       <aside className="hidden w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex">
         <div className="flex h-16 items-center gap-2.5 border-b border-sidebar-border px-4">
           <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm">
@@ -174,27 +199,20 @@ function App() {
         </div>
       </aside>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-background/95 px-4 backdrop-blur md:hidden">
-          <span className="flex items-center gap-2 font-medium">
-            <span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:min-h-0">
+        <header className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 pt-[env(safe-area-inset-top)] backdrop-blur md:hidden">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="grid size-6 place-items-center rounded-md bg-primary text-primary-foreground">
               <LineChart className="size-3.5" />
             </span>
-            观澜
+            <span className="text-sm font-semibold tracking-tight">观澜</span>
+            <span className="text-muted-foreground/35">/</span>
+            <span className="truncate text-xs font-medium text-muted-foreground">{pageTitle}</span>
           </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label="打开菜单"
-            onClick={() => setMenuOpen(true)}
-          >
-            <Menu />
-          </Button>
         </header>
         <ConnectionBanner />
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-4 md:px-8 md:py-6">
-          <div className="mx-auto flex min-h-0 w-full max-w-7xl min-w-0 flex-1 flex-col">
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-4 md:px-8 md:py-6 max-md:overflow-x-hidden max-md:overflow-y-auto max-md:px-3 max-md:py-3 max-md:pb-4 max-md:overscroll-contain">
+          <div className="mx-auto flex min-h-0 w-full max-w-7xl min-w-0 flex-1 flex-col max-md:min-h-full max-md:flex-none">
             <Routes>
               <Route path="/" element={<MetricsChart />} />
               <Route path="/chart" element={<ChartRedirect />} />
@@ -213,8 +231,45 @@ function App() {
         </main>
       </div>
 
+      <nav
+        aria-label="手机端主导航"
+        className="shrink-0 border-t border-border/70 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+      >
+        <div className="grid grid-cols-5">
+          {mobileNavItems.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end
+              className={({ isActive }) =>
+                [
+                  "flex min-h-14 flex-col items-center justify-center gap-1 text-[11px] transition-colors",
+                  isActive ? "font-medium text-primary" : "text-muted-foreground",
+                ].join(" ")
+              }
+            >
+              <item.icon className="size-5" />
+              {item.label}
+            </NavLink>
+          ))}
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            className={[
+              "flex min-h-14 flex-col items-center justify-center gap-1 text-[11px] transition-colors",
+              moreActive ? "font-medium text-primary" : "text-muted-foreground",
+            ].join(" ")}
+            aria-label="打开更多菜单"
+            aria-expanded={menuOpen}
+          >
+            <Menu className="size-5" />
+            更多
+          </button>
+        </div>
+      </nav>
+
       <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-        <SheetContent side="right" className="md:hidden">
+        <SheetContent side="right" className="overflow-y-auto md:hidden">
           <SheetHeader>
             <SheetTitle>菜单</SheetTitle>
           </SheetHeader>
@@ -248,7 +303,7 @@ function App() {
               </div>
             ))}
           </nav>
-          <div className="mt-4 grid gap-3 border-t px-4 py-3">
+          <div className="mt-4 grid gap-3 border-t px-4 py-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm text-muted-foreground">导出数据</span>
               <ExportMenu />
