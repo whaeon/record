@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -41,6 +42,51 @@ func (h *Handler) registerDatasource(api *gin.RouterGroup) {
 	api.POST("/datasource/uploads", h.DatasourceUpload)
 	api.GET("/datasource/uploads", h.DatasourceUploads)
 	api.GET("/datasource/uploads/:id", h.DatasourceUploadJob)
+	api.GET("/datasource/export", h.DatasourceExport)
+	api.POST("/datasource/import", h.DatasourceImport)
+}
+
+// DatasourceExport streams a canonical gzip CSV export produced by the
+// datasource service. The browser downloads it as a file.
+func (h *Handler) DatasourceExport(c *gin.Context) {
+	dataset := c.Query("dataset")
+	start := c.Query("start")
+	end := c.Query("end")
+	resp, err := h.svc.Datasource().ExportDataset(c.Request.Context(), dataset, start, end)
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		c.Data(resp.StatusCode, "application/json; charset=utf-8", raw)
+		return
+	}
+	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
+		c.Header("Content-Disposition", cd)
+	}
+	c.DataFromReader(resp.StatusCode, resp.ContentLength, resp.Header.Get("Content-Type"), resp.Body, nil)
+}
+
+// DatasourceImport streams one canonical export package to the datasource
+// service for background-free upsert and ledger refresh.
+func (h *Handler) DatasourceImport(c *gin.Context) {
+	const uploadLimit = 4 << 30
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, uploadLimit+16<<20)
+	raw, status, err := h.svc.Datasource().ImportCanonical(c.Request.Context(), c.GetHeader("Content-Type"), c.Request.Body)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{
+				"error": "upload too large (max 4GB)", "code": "invalid_params",
+			})
+			return
+		}
+		writeDatasourceError(c, err)
+		return
+	}
+	c.Data(status, "application/json; charset=utf-8", raw)
 }
 
 // DatasourceUpload proxies a multipart TDX upload to the datasource service.

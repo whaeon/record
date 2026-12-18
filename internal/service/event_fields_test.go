@@ -122,3 +122,63 @@ func TestFreeFloatTurnoverPctAndTradeContext(t *testing.T) {
 		t.Fatal("missing free_float_turnover condition must not match")
 	}
 }
+
+func TestMinuteFreeFloatTurnoverCumulative(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Execution.Level = "minute"
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldIsST, Op: "eq", Value: false},
+	}}
+	e := newBacktestEngine(1, ir, cfg, &backtestPlan{})
+	// Daily turnover is intentionally 100% to prove minute path ignores it.
+	bar := model.SelectionBar{
+		Code: "000001", Board: "main", PreClose: 10, Open: 10.1, High: 10.6, Low: 10, Close: 10.5,
+		FreeFloatShares: 1000, FreeFloatTurnover: ptrF(100),
+	}
+	minutes := []model.MinuteBar{
+		{TS: "09:30", Open: 10.1, High: 10.2, Low: 10.0, Close: 10.1, Volume: 100},  // 10%
+		{TS: "10:00", Open: 10.15, High: 10.3, Low: 10.1, Close: 10.2, Volume: 300}, // 40%
+		{TS: "14:00", Open: 10.25, High: 10.4, Low: 10.2, Close: 10.3, Volume: 600}, // 100%
+	}
+	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	entryRule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "free_float_turnover", Op: "gte", Value: 30.0},
+	}}}
+	price, idx, ok, degraded := e.minuteFill(nil, bar, 0, entryRule, 11, 9, true)
+	if degraded || !ok || price != 10.2 || idx != 1 {
+		t.Fatalf("entry minute turnover = %v/%d/%v/%v, want 10.2/1/true/false", price, idx, ok, degraded)
+	}
+
+	// At open only the first-minute cumulative volume is visible (10% < 20%).
+	openFail := entryRule
+	openFail.At = "open"
+	openFail.Trigger.Conditions[0].Value = 20.0
+	if _, _, ok, _ := e.minuteFill(nil, bar, 0, openFail, 11, 9, true); ok {
+		t.Fatal("at=open must not see future minute volume")
+	}
+	openPass := openFail
+	openPass.Trigger.Conditions[0].Value = 10.0
+	price, idx, ok, _ = e.minuteFill(nil, bar, 0, openPass, 11, 9, true)
+	if !ok || price != 10.1 || idx != 0 {
+		t.Fatalf("at=open cumulative turnover = %v/%d/%v, want 10.1/0/true", price, idx, ok)
+	}
+
+	// At close all minutes are accumulated (100% >= 99%).
+	closeRule := entryRule
+	closeRule.At = "close"
+	closeRule.Trigger.Conditions[0].Value = 99.0
+	price, idx, ok, _ = e.minuteFill(nil, bar, 0, closeRule, 11, 9, true)
+	if !ok || price != 10.3 || idx != 2 {
+		t.Fatalf("at=close cumulative turnover = %v/%d/%v, want 10.3/2/true", price, idx, ok)
+	}
+
+	// Add/reduce/clear path also uses cumulative turnover.
+	pos := &btPosition{Code: "000001", Shares: 100, Cost: 1000, EntryCost: 1000, Tranches: 1, EntryIndex: 0}
+	addRule := model.TradeActionRule{Action: "add", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+		{Field: "free_float_turnover", Op: "gte", Value: 35.0},
+	}}}
+	price, idx, ok, degraded = e.minuteFill(pos, bar, 1, addRule, 11, 9, false)
+	if degraded || !ok || price != 10.2 || idx != 1 {
+		t.Fatalf("add minute turnover = %v/%d/%v/%v, want 10.2/1/true/false", price, idx, ok, degraded)
+	}
+}

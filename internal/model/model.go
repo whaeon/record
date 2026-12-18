@@ -274,6 +274,7 @@ type SelectionBar struct {
 	Amount            float64
 	Turnover          *float64
 	FreeFloatMktcap   *float64
+	FreeFloatShares   int64
 	FreeFloatTurnover *float64
 	TotalMktcap       *float64
 	ConsecutiveCount  *int

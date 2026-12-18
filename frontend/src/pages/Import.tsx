@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock3,
+  Download,
   FileArchive,
   FileUp,
   FolderOpen,
@@ -14,16 +15,24 @@ import {
   XCircle,
 } from "lucide-react"
 import {
+  canonicalExportUrl,
   createUpload,
   getUpload,
+  importCanonicalDataset,
   listUploads,
+  type CanonicalDataset,
+  type CanonicalImportResult,
   type UploadFileDetail,
   type UploadJob,
   type UploadJobStatus,
 } from "@/api/datasource"
+import { DatePicker } from "@/components/date-picker"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Select } from "@/components/ui/select"
+import { ApiError, apiFetch, readError } from "@/lib/http"
+import { lastTradingDayOnOrBefore, todayISO } from "@/lib/date"
 import { toastApiError } from "@/lib/notify"
 import { cn } from "cn"
 import { toast } from "sonner"
@@ -268,6 +277,176 @@ function JobDetail({ job }: { job: UploadJob }) {
   )
 }
 
+function CanonicalTransferCard() {
+  const [dataset, setDataset] = useState<CanonicalDataset>("minute_bars")
+  const [from, setFrom] = useState(() => lastTradingDayOnOrBefore(todayISO()))
+  const [to, setTo] = useState(() => lastTradingDayOnOrBefore(todayISO()))
+  const [exporting, setExporting] = useState(false)
+  const [file, setFile] = useState<File | null>(null)
+  const [overwrite, setOverwrite] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [importPercent, setImportPercent] = useState<number | null>(null)
+  const [result, setResult] = useState<CanonicalImportResult | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  async function exportData() {
+    if (!from || !to || from > to) {
+      toast.error("请选择正确的导出日期范围")
+      return
+    }
+    setExporting(true)
+    try {
+      const res = await apiFetch(canonicalExportUrl(dataset, from, to))
+      if (!res.ok) throw new ApiError(res.status, await readError(res))
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      const header = res.headers.get("content-disposition")
+      const match = header?.match(/filename="?([^"]+)"?/)
+      a.href = url
+      a.download = match?.[1] ?? `${dataset}_${from}_${to}.csv.gz`
+      a.click()
+      URL.revokeObjectURL(url)
+      toast.success("导出文件已开始下载")
+    } catch (err) {
+      toastApiError(err, "导出失败")
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function importData() {
+    if (!file || importing) return
+    setImporting(true)
+    setImportPercent(0)
+    setResult(null)
+    try {
+      const res = await importCanonicalDataset(dataset, file, overwrite, (loaded, total) => {
+        setImportPercent(total > 0 ? Math.min(100, Math.floor((loaded / total) * 100)) : 0)
+      })
+      setResult(res)
+      toast.success(
+        `导入完成：读取 ${res.rows_read.toLocaleString()} 行，写入 ${res.rows_written.toLocaleString()} 行`
+      )
+    } catch (err) {
+      toastApiError(err, "导入失败")
+    } finally {
+      setImporting(false)
+      setImportPercent(null)
+    }
+  }
+
+  return (
+    <Card className="shrink-0">
+      <CardHeader>
+        <CardTitle>规范数据导出 / 导入（跨服务器补数）</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="grid min-w-36 gap-1">
+            <span className="text-[11px] text-muted-foreground">数据集</span>
+            <Select
+              size="sm"
+              value={dataset}
+              onChange={(v) => setDataset(v as CanonicalDataset)}
+              options={[
+                { value: "minute_bars", label: "分钟线 minute_bars" },
+                { value: "daily_bars", label: "日线 daily_bars" },
+              ]}
+              aria-label="规范数据数据集"
+            />
+          </div>
+          <div className="grid gap-1">
+            <span className="text-[11px] text-muted-foreground">开始日期</span>
+            <DatePicker value={from} onChange={setFrom} mode="entry" tradingOnly={false} compact />
+          </div>
+          <div className="grid gap-1">
+            <span className="text-[11px] text-muted-foreground">结束日期</span>
+            <DatePicker value={to} onChange={setTo} mode="entry" tradingOnly={false} compact />
+          </div>
+          <Button type="button" variant="outline" onClick={() => void exportData()} disabled={exporting}>
+            {exporting ? <Loader2 className="animate-spin" /> : <Download />}
+            导出当前服务器数据
+          </Button>
+        </div>
+
+        <div className="grid gap-3 rounded-lg border border-border/60 bg-muted/10 p-3 md:grid-cols-2">
+          <div className="space-y-1 text-[11px] text-muted-foreground">
+            <div className="text-xs font-medium text-foreground">导出说明</div>
+            <p>
+              导出所选数据集与日期范围的规范 gzip CSV，可在另一套服务器的本页面选择相同数据集后导入。
+            </p>
+            <p>分钟线单日约百万行，导出文件可能需要几十 MB 到上百 MB，请等待下载完成。</p>
+          </div>
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-foreground">导入到当前服务器</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".gz"
+                className="hidden"
+                onChange={(e) => {
+                  setFile(e.target.files?.[0] ?? null)
+                  setResult(null)
+                  e.target.value = ""
+                }}
+              />
+              <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={importing}>
+                <FileUp /> 选择 .csv.gz 文件
+              </Button>
+              <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" title={file?.name}>
+                {file ? `${file.name}（${formatBytes(file.size)}）` : "未选择文件"}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  aria-pressed={!overwrite}
+                  onClick={() => setOverwrite(false)}
+                  className={cn(
+                    "rounded-md border px-2 py-1 text-[11px] transition-colors",
+                    !overwrite
+                      ? "border-primary/40 bg-primary/10 text-foreground"
+                      : "border-border/60 text-muted-foreground hover:bg-muted/50"
+                  )}
+                >
+                  只补缺
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={overwrite}
+                  onClick={() => setOverwrite(true)}
+                  className={cn(
+                    "rounded-md border px-2 py-1 text-[11px] transition-colors",
+                    overwrite
+                      ? "border-primary/40 bg-primary/10 text-foreground"
+                      : "border-border/60 text-muted-foreground hover:bg-muted/50"
+                  )}
+                >
+                  覆盖已有
+                </button>
+              </div>
+              <Button type="button" size="sm" onClick={() => void importData()} disabled={!file || importing}>
+                {importing ? <Loader2 className="animate-spin" /> : <UploadCloud />}
+                {importing ? `导入中 ${importPercent ?? 0}%…` : "上传并导入"}
+              </Button>
+            </div>
+            {result ? (
+              <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-2 text-[11px] text-emerald-700 dark:text-emerald-400">
+                已导入 {result.dataset}：读取 {result.rows_read.toLocaleString()} 行，写入{" "}
+                {result.rows_written.toLocaleString()} 行，跳过 {result.rows_skipped.toLocaleString()} 行；
+                日期 {result.min_date} ~ {result.max_date}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
 export default function ImportPage() {
   const [files, setFiles] = useState<File[]>([])
   const [overwrite, setOverwrite] = useState(false)
@@ -435,6 +614,8 @@ export default function ImportPage() {
           </p>
         }
       />
+
+      <CanonicalTransferCard />
 
       <Card className="shrink-0">
         <CardHeader>

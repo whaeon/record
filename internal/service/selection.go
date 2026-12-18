@@ -440,6 +440,7 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 			// the date's close (same 亿元 result as the old snapshot).
 			mktcap := math.Round(float64(f.FreeFloatShares)*bar.Close*100) / 100
 			bar.FreeFloatMktcap = &mktcap
+			bar.FreeFloatShares = f.FreeFloatShares
 			updated = true
 		}
 		if turnover, ok := freeFloatTurnoverPct(bar.Volume, f.FreeFloatShares); ok {

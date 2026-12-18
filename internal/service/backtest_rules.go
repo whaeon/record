@@ -220,7 +220,9 @@ func (e *backtestEngine) minuteFill(
 		return 0, -1, false, true
 	}
 	buySide := entry || rule.Action == "add"
+	cumVolume := 0.0
 	for i, m := range minutes {
+		cumVolume += m.Volume
 		if rule.At == "open" && i != 0 {
 			break
 		}
@@ -245,17 +247,22 @@ func (e *backtestEngine) minuteFill(
 				continue
 			}
 		}
+		ctxBar := bar
+		if bar.FreeFloatShares > 0 {
+			turnover := cumVolume / float64(bar.FreeFloatShares) * 100
+			ctxBar.FreeFloatTurnover = &turnover
+		}
 		if entry {
 			tb := barAt(bar, price, up)
 			if ok, _ := EvaluateIR(e.ir, tb); !ok {
 				continue
 			}
-			ctx := e.entryTradeContext(bar, price, up, down)
+			ctx := e.entryTradeContext(ctxBar, price, up, down)
 			if !evalTradeRule(rule.Trigger, ctx) {
 				continue
 			}
 		} else {
-			ctx := e.contextFor(pos, bar, price, holding)
+			ctx := e.contextFor(pos, ctxBar, price, holding)
 			if !evalTradeRule(rule.Trigger, ctx) {
 				continue
 			}

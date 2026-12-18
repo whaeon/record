@@ -243,6 +243,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	}
 	engine := newBacktestEngine(runID, run.IR, run.Config, plan)
 	usesPrevSeal := tradeRulesUseField(run.Config.Rules, "prev_strategy_seal_rate")
+	usesActualTurnover := tradeRulesUseField(run.Config.Rules, "free_float_turnover")
 	sealCache := map[string]strategySealRateResult{}
 	loadSealRate := func(date string) strategySealRateResult {
 		if date == "" {
@@ -333,6 +334,13 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	}
 	if engine.degradedDays > 0 {
 		summary.Warnings = append(summary.Warnings, fmt.Sprintf("%d 个交易日缺少分钟数据，已回退日线近似", engine.degradedDays))
+	}
+	if usesActualTurnover {
+		if engine.minuteLevel == "daily" {
+			summary.Warnings = append(summary.Warnings, "实际换手率在日线模式下按当日全天成交量近似，非盘中累计值")
+		} else if engine.degradedDays > 0 {
+			summary.Warnings = append(summary.Warnings, "部分交易日缺少分钟数据，实际换手率在该日按全天成交量近似")
+		}
 	}
 	engine.persist(ctx, s.runs)
 	return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), engine.done, len(plan.eligible))

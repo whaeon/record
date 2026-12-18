@@ -191,7 +191,7 @@ function RuleEditor({
     onChange({ ...value, conditions: [...value.conditions, cond] })
   }
   return (
-    <div className="rounded-lg border border-border/60 bg-muted/10 p-2.5">
+    <div className="rounded-lg border border-border/60 bg-muted/10 p-2">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium">{title}</span>
         {actions ? <div className="ml-auto flex items-center gap-0.5">{actions}</div> : null}
@@ -220,13 +220,16 @@ function RuleEditor({
             const meta = metaOf(schema, cond.field)
             const fieldOptions = fields.some((f) => f.id === meta.id) ? fields : [meta, ...fields]
             const kind = fieldKind(meta)
-            const opOptions = meta.ops.map((op) => ({ value: op, label: TRADE_OP_LABELS[op] ?? op }))
+            const opOptions = meta.ops.map((op) => ({
+              value: op,
+              label: op === "between" ? "~" : op === "in" ? "∈" : (OPS_SHORT[op] ?? TRADE_OP_LABELS[op] ?? op),
+            }))
             const valueControl =
               kind === "bool" ? (
                 <Select
                   size="xs"
                   width="auto"
-                  className="w-14 shrink-0"
+                  className="w-10 shrink-0"
                   value={String(cond.value)}
                   onChange={(v) => update(index, { value: v === "true" })}
                   options={[
@@ -312,22 +315,21 @@ function RuleEditor({
               ) : (
                 <input
                   type="number"
-                  className="app-control h-6 w-14 shrink-0 px-1 text-[11px]"
+                  className="app-control h-6 w-9 shrink-0 px-1 text-[11px]"
                   value={typeof cond.value === "number" ? cond.value : 0}
                   onChange={(e) => update(index, { value: Number(e.target.value) })}
                   aria-label={`${title}值`}
                 />
               )
-            return (
-              <div key={index} className="flex flex-wrap items-center gap-1">
+            const fieldPicker = (
                 <div
-                  className="flex min-w-[9rem] flex-1 items-center gap-1"
-                  title={meta.help || meta.label}
+                  className={cn("flex shrink-0 items-center gap-0.5", meta.help ? "w-28" : "w-24")}
+                  title={meta.help || meta.explain || meta.label}
                 >
                   <Select
                     size="xs"
                     width="auto"
-                    className="min-w-0 flex-1"
+                    className="min-w-0 flex-1 px-1"
                     value={cond.field}
                     onChange={(v) => {
                       const next = metaOf(schema, v)
@@ -342,6 +344,7 @@ function RuleEditor({
                       update(index, patch)
                     }}
                     options={fieldOptions.map((f) => ({ value: f.id, label: f.label }))}
+                    valueLabel={fieldValueLabel(meta)}
                     aria-label={`${title}字段`}
                   />
                   {meta.help ? (
@@ -355,26 +358,22 @@ function RuleEditor({
                     </span>
                   ) : null}
                 </div>
-                <Select
-                  size="xs"
-                  width="auto"
-                  className="w-16 shrink-0"
-                  value={cond.op}
-                  onChange={(v) => update(index, { op: v, value: normalizeValueForOp(meta, v, cond.value, schema) })}
-                  options={opOptions}
-                  aria-label={`${title}操作符`}
-                />
+            )
+            const windowPicker = (
+              <>
                 {meta.window ? (
                   meta.windows && meta.windows.length > 0 ? (
-                    <Select
-                      size="xs"
-                      width="auto"
-                      className="shrink-0"
-                      value={String(cond.window ?? defaultWindowFor(meta, false))}
-                      onChange={(v) => update(index, { window: Number(v) })}
-                      options={meta.windows.map((w) => ({ value: String(w), label: compactWindowLabel(w) }))}
-                      aria-label={`${title}周期`}
-                    />
+                    <span className="shrink-0" title={meta.window2 ? "短周期（例如 5日线）" : "均线周期"}>
+                      <Select
+                        size="xs"
+                        width="auto"
+                        className="shrink-0 px-1"
+                        value={String(cond.window ?? defaultWindowFor(meta, false))}
+                        onChange={(v) => update(index, { window: Number(v) })}
+                        options={meta.windows.map((w) => ({ value: String(w), label: compactWindowLabel(w) }))}
+                        aria-label={`${title}周期`}
+                      />
+                    </span>
                   ) : (
                     <input
                       type="number"
@@ -386,17 +385,23 @@ function RuleEditor({
                     />
                   )
                 ) : null}
+              </>
+            )
+            const window2Picker = (
+              <>
                 {meta.window2 ? (
                   meta.windows && meta.windows.length > 0 ? (
-                    <Select
-                      size="xs"
-                      width="auto"
-                      className="shrink-0"
-                      value={String(cond.window2 ?? defaultWindowFor(meta, true))}
-                      onChange={(v) => update(index, { window2: Number(v) })}
-                      options={meta.windows.map((w) => ({ value: String(w), label: compactWindowLabel(w) }))}
-                      aria-label={`${title}第二周期`}
-                    />
+                    <span className="shrink-0" title="长周期（与短周期比较）">
+                      <Select
+                        size="xs"
+                        width="auto"
+                        className="shrink-0 px-1"
+                        value={String(cond.window2 ?? defaultWindowFor(meta, true))}
+                        onChange={(v) => update(index, { window2: Number(v) })}
+                        options={meta.windows.map((w) => ({ value: String(w), label: compactWindowLabel(w) }))}
+                        aria-label={`${title}第二周期`}
+                      />
+                    </span>
                   ) : (
                     <input
                       type="number"
@@ -408,12 +413,34 @@ function RuleEditor({
                     />
                   )
                 ) : null}
+              </>
+            )
+            const opPicker = (
+                <Select
+                  size="xs"
+                  width="auto"
+                  className="w-9 shrink-0 px-1"
+                  value={cond.op}
+                  onChange={(v) => update(index, { op: v, value: normalizeValueForOp(meta, v, cond.value, schema) })}
+                  options={opOptions}
+                  aria-label={`${title}操作符`}
+                />
+            )
+            return (
+              <div key={index} className="flex items-start gap-1">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
+                  {meta.window2 ? windowPicker : null}
+                  {fieldPicker}
+                  {!meta.window2 ? windowPicker : null}
+                  {window2Picker}
+                  {opPicker}
                 {valueControl}
+                </div>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="shrink-0 text-muted-foreground hover:text-destructive"
+                  className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
                   onClick={() => remove(index)}
                   aria-label={`删除${title}条件`}
                 >
@@ -689,11 +716,19 @@ const SKIP_LABEL: Record<string, string> = {
 }
 
 const SIDE_LABEL: Record<string, string> = {
-  buy: "买入",
+  buy: "建仓",
   add: "加仓",
   reduce: "减仓",
   clear: "清仓",
   sell: "卖出",
+}
+
+const SIDE_TONE: Record<string, string> = {
+  buy: "bg-red-500/10 text-red-600 dark:text-red-400",
+  add: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
+  reduce: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  clear: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
+  sell: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
 }
 
 function defaultDateRange() {
@@ -801,6 +836,22 @@ function fmtPct(v: number, digits = 2): string {
 
 function compactWindowLabel(v: number): string {
   return `${v}日`
+}
+
+function shortFieldLabel(label: string, max = 5): string {
+  const chars = Array.from(label)
+  return chars.length > max ? `${chars.slice(0, max).join("")}...` : label
+}
+
+function fieldValueLabel(meta: IRFieldMeta): string {
+  const plain = meta.label
+    .replace(/[（(]%[）)]/g, "")
+    .replace(/[（(]金叉[）)]/g, "")
+    .replace(/[（(]死叉[）)]/g, "")
+  // Dual-period MA fields put the period box first, so the middle field can
+  // show its plain semantic name (e.g. 5日 均线相对均线 10日). Every actual
+  // first condition box (including single-period fields) is capped at 5 chars.
+  return meta.window2 ? plain : shortFieldLabel(plain)
 }
 
 function toneClass(v: number): string {
@@ -1204,9 +1255,9 @@ export default function BacktestPage() {
         }
       />
 
-      <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[500px_minmax(0,1fr)] xl:overflow-hidden max-xl:block max-xl:space-y-4">
+      <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)] xl:overflow-hidden max-xl:block max-xl:space-y-4">
         <div className="min-h-0 min-w-0 space-y-4 xl:overflow-x-hidden xl:overflow-y-auto xl:pr-1">
-          <div className="rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
+          <div className="rounded-xl border border-border/60 bg-card p-3 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
             <div className="mb-3 flex items-center gap-2">
               <span className="grid size-7 place-items-center rounded-lg bg-muted text-muted-foreground">
                 <ChartNoAxesCombined className="size-3.5" />
@@ -1993,12 +2044,8 @@ export default function BacktestPage() {
                             <td className="whitespace-nowrap px-2 py-1.5">
                               <span
                                 className={cn(
-                                  "whitespace-nowrap rounded px-1.5 py-0.5 text-[11px]",
-                                  o.side === "sell"
-                                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                                    : o.side === "add"
-                                      ? "bg-sky-500/10 text-sky-600 dark:text-sky-400"
-                                      : "bg-red-500/10 text-red-600 dark:text-red-400"
+                                  "whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium",
+                                  SIDE_TONE[o.side] ?? "bg-muted text-muted-foreground"
                                 )}
                               >
                                 {SIDE_LABEL[o.side] ?? o.side}

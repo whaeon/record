@@ -183,6 +183,50 @@ func (s *DatasourceService) Uploads(ctx context.Context, limit string) (json.Raw
 	return s.getStatus(ctx, "/uploads?"+q.Encode())
 }
 
+// ExportDataset opens a streaming canonical dataset export from the datasource
+// service. The caller must close Body and pass through non-200 responses.
+func (s *DatasourceService) ExportDataset(ctx context.Context, dataset, start, end string) (*http.Response, error) {
+	if !s.Enabled() {
+		return nil, ErrDatasourceUnavailable
+	}
+	q := url.Values{}
+	q.Set("dataset", dataset)
+	q.Set("start", start)
+	q.Set("end", end)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+"/transfer/export?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrDatasourceUnavailable, err)
+	}
+	return resp, nil
+}
+
+// ImportCanonical forwards one canonical gzip CSV import to the datasource
+// service. The response body is bounded; import errors keep their status.
+func (s *DatasourceService) ImportCanonical(ctx context.Context, contentType string, body io.Reader) (json.RawMessage, int, error) {
+	if !s.Enabled() {
+		return nil, 0, ErrDatasourceUnavailable
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.baseURL+"/transfer/import", body)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := s.uploadClient.Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: %w", ErrDatasourceUnavailable, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, 0, err
+	}
+	return json.RawMessage(raw), resp.StatusCode, nil
+}
+
 // UploadJob returns one import job by id, with the datasource status code.
 func (s *DatasourceService) UploadJob(ctx context.Context, id string) (json.RawMessage, int, error) {
 	return s.getStatus(ctx, "/uploads/"+url.PathEscape(id))

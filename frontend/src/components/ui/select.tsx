@@ -26,6 +26,7 @@ export function Select({
   onChange,
   options,
   placeholder,
+  valueLabel,
   size = "default",
   width = "full",
   className,
@@ -37,6 +38,7 @@ export function Select({
   onChange: (value: string) => void
   options: SelectOption[]
   placeholder?: string
+  valueLabel?: React.ReactNode
   size?: keyof typeof SIZES
   width?: "full" | "auto"
   className?: string
@@ -66,7 +68,7 @@ export function Select({
         )}
       >
         <span className={cn("min-w-0 truncate text-left", !current && "text-muted-foreground")}>
-          {current ? current.label : (placeholder ?? "")}
+          {current ? (valueLabel ?? current.label) : (placeholder ?? "")}
         </span>
         <SelectPrimitive.Icon asChild>
           <ChevronDown className="shrink-0 text-muted-foreground" />

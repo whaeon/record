@@ -537,3 +537,62 @@ export async function listUploads(limit = 20): Promise<UploadJob[]> {
   const body = await parseJson<{ jobs: UploadJob[] }>(res)
   return body.jobs ?? []
 }
+
+// ---- canonical dataset transfer (minute_bars / daily_bars) -----------------
+
+export type CanonicalDataset = "minute_bars" | "daily_bars"
+
+export type CanonicalImportResult = {
+  dataset: CanonicalDataset
+  overwrite: boolean
+  rows_read: number
+  rows_written: number
+  rows_skipped: number
+  dates: string[]
+  min_date: string
+  max_date: string
+}
+
+export function canonicalExportUrl(dataset: CanonicalDataset, start: string, end: string): string {
+  const q = new URLSearchParams({ dataset, start, end })
+  return `/api/datasource/export?${q.toString()}`
+}
+
+export function importCanonicalDataset(
+  dataset: CanonicalDataset,
+  file: File,
+  overwrite: boolean,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<CanonicalImportResult> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData()
+    form.set("dataset", dataset)
+    form.set("overwrite", overwrite ? "true" : "false")
+    form.append("file", file, file.name)
+    const xhr = new XMLHttpRequest()
+    xhr.open("POST", "/api/datasource/import")
+    xhr.withCredentials = true
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(event.loaded, event.total)
+    }
+    xhr.onload = () => {
+      let body: unknown = null
+      try {
+        body = JSON.parse(xhr.responseText)
+      } catch {
+        // non-JSON response (e.g. nginx 413 page)
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body as CanonicalImportResult)
+        return
+      }
+      if (xhr.status === 401) notifyUnauthorized("/api/datasource/import")
+      const message =
+        (body as { error?: string } | null)?.error ?? `导入失败（HTTP ${xhr.status}）`
+      reject(new ApiError(xhr.status, message, body))
+    }
+    xhr.onerror = () => reject(new ConnectionError())
+    xhr.onabort = () => reject(new Error("导入已取消"))
+    xhr.send(form)
+  })
+}

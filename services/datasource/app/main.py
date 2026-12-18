@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from . import db
 from .api_datasets import router as datasets_router
+from .api_transfer import router as transfer_router
 from .api_uploads import router as uploads_router
 from .catalog import metadata_payload
 from .config import load_settings
@@ -36,6 +37,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Datasource Service", version="0.1.0", lifespan=lifespan)
 app.state.settings = settings
 app.include_router(datasets_router)
+app.include_router(transfer_router)
 app.include_router(uploads_router)
 
 
