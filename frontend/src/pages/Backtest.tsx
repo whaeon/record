@@ -70,7 +70,6 @@ import {
   fieldsForDomain,
   findFieldMeta,
   normalizeValueForOp,
-  windowOptionLabel,
   type IRFieldMeta,
   type IRSchema,
 } from "@/lib/condition-meta"
@@ -322,8 +321,8 @@ function RuleEditor({
             return (
               <div key={index} className="flex flex-wrap items-center gap-1">
                 <div
-                  className="flex min-w-[10rem] flex-1 items-center gap-1"
-                  title={meta.help || undefined}
+                  className="flex min-w-[9rem] flex-1 items-center gap-1"
+                  title={meta.help || meta.label}
                 >
                   <Select
                     size="xs"
@@ -373,7 +372,7 @@ function RuleEditor({
                       className="shrink-0"
                       value={String(cond.window ?? defaultWindowFor(meta, false))}
                       onChange={(v) => update(index, { window: Number(v) })}
-                      options={meta.windows.map((w) => ({ value: String(w), label: windowOptionLabel(w) }))}
+                      options={meta.windows.map((w) => ({ value: String(w), label: compactWindowLabel(w) }))}
                       aria-label={`${title}周期`}
                     />
                   ) : (
@@ -395,7 +394,7 @@ function RuleEditor({
                       className="shrink-0"
                       value={String(cond.window2 ?? defaultWindowFor(meta, true))}
                       onChange={(v) => update(index, { window2: Number(v) })}
-                      options={meta.windows.map((w) => ({ value: String(w), label: windowOptionLabel(w) }))}
+                      options={meta.windows.map((w) => ({ value: String(w), label: compactWindowLabel(w) }))}
                       aria-label={`${title}第二周期`}
                     />
                   ) : (
@@ -800,6 +799,10 @@ function fmtPct(v: number, digits = 2): string {
   return `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`
 }
 
+function compactWindowLabel(v: number): string {
+  return `${v}日`
+}
+
 function toneClass(v: number): string {
   if (v > 0) return "text-red-600 dark:text-red-400"
   if (v < 0) return "text-green-600 dark:text-green-400"
@@ -1201,7 +1204,7 @@ export default function BacktestPage() {
         }
       />
 
-      <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)] xl:overflow-hidden max-xl:block max-xl:space-y-4">
+      <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[500px_minmax(0,1fr)] xl:overflow-hidden max-xl:block max-xl:space-y-4">
         <div className="min-h-0 min-w-0 space-y-4 xl:overflow-x-hidden xl:overflow-y-auto xl:pr-1">
           <div className="rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
             <div className="mb-3 flex items-center gap-2">
@@ -1215,44 +1218,70 @@ export default function BacktestPage() {
             </div>
 
             <div className="grid gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="backtest-strategy">候选策略</Label>
-                <Select
-                  id="backtest-strategy"
-                  value={strategyID == null ? "" : String(strategyID)}
-                  onChange={(v) => setStrategyID(Number(v))}
-                  placeholder="选择策略"
-                  options={strategies.map((s) => ({
-                    value: String(s.id),
-                    label: `${s.name}${s.is_active ? "" : "（停用）"}`,
-                  }))}
-                />
-              </div>
-
-              <div className="grid gap-1.5">
-                <Label htmlFor="backtest-revision">策略版本</Label>
-                <Select
-                  id="backtest-revision"
-                  value={String(revisionID)}
-                  onChange={(v) => setRevisionID(Number(v))}
-                  options={[
-                    { value: "0", label: "当前最新 IR" },
-                    ...revisions.map((r) => ({
-                      value: String(r.id),
-                      label: `#${r.id} · ${r.changed_at.slice(0, 10)}`,
-                    })),
-                  ]}
-                />
-              </div>
-
               <div className="grid grid-cols-2 gap-2">
-                <div className="grid gap-1.5">
-                  <Label>开始日期</Label>
-                  <DatePicker value={from} onChange={setFrom} mode="entry" tradingOnly={false} compact />
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor="backtest-strategy" className="text-xs">候选策略</Label>
+                  <Select
+                    id="backtest-strategy"
+                    value={strategyID == null ? "" : String(strategyID)}
+                    onChange={(v) => setStrategyID(Number(v))}
+                    placeholder="选择策略"
+                    options={strategies.map((s) => ({
+                      value: String(s.id),
+                      label: `${s.name}${s.is_active ? "" : "（停用）"}`,
+                    }))}
+                  />
                 </div>
-                <div className="grid gap-1.5">
-                  <Label>结束日期</Label>
-                  <DatePicker value={to} onChange={setTo} mode="entry" tradingOnly={false} compact />
+
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor="backtest-revision" className="text-xs">策略版本</Label>
+                  <Select
+                    id="backtest-revision"
+                    value={String(revisionID)}
+                    onChange={(v) => setRevisionID(Number(v))}
+                    options={[
+                      { value: "0", label: "当前最新 IR" },
+                      ...revisions.map((r) => ({
+                        value: String(r.id),
+                        label: `#${r.id} · ${r.changed_at.slice(0, 10)}`,
+                      })),
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-1.5">
+                <Label className="text-xs">回测区间</Label>
+                <div
+                  className="flex h-8 max-md:h-11 w-full items-center rounded-lg border border-border bg-background px-0.5 dark:border-input dark:bg-input/30"
+                  role="group"
+                  aria-label="回测日期范围"
+                >
+                  <DatePicker
+                    id="backtest-from"
+                    value={from}
+                    onChange={setFrom}
+                    mode="entry"
+                    tradingOnly={false}
+                    compact
+                    bare
+                    displayValue={from}
+                    className="h-8 max-md:h-11 min-w-0 flex-1 px-2 tabular-nums"
+                  />
+                  <span className="px-0.5 text-xs text-muted-foreground" aria-hidden>
+                    –
+                  </span>
+                  <DatePicker
+                    id="backtest-to"
+                    value={to}
+                    onChange={setTo}
+                    mode="entry"
+                    tradingOnly={false}
+                    compact
+                    bare
+                    displayValue={to}
+                    className="h-8 max-md:h-11 min-w-0 flex-1 px-2 tabular-nums"
+                  />
                 </div>
               </div>
 
