@@ -358,7 +358,8 @@ class EngineTest(unittest.TestCase):
                     {"kind": "literal", "text": "个", "optional": True},
                     {"kind": "literal", "text": "交易", "optional": True},
                     {"kind": "literal", "text": "日"},
-                    {"kind": "literal", "text": "内", "optional": True},
+                    {"kind": "literal", "values": ["内", "中", "里"], "optional": True},
+                    {"kind": "literal", "text": "的", "optional": True},
                     {"kind": "literal", "values": ["曾", "曾经", "有过"], "optional": True},
                     {"kind": "literal", "text": "连板"},
                 ],
@@ -373,7 +374,8 @@ class EngineTest(unittest.TestCase):
                     {"kind": "literal", "text": "个", "optional": True},
                     {"kind": "literal", "text": "交易", "optional": True},
                     {"kind": "literal", "text": "日"},
-                    {"kind": "literal", "text": "内", "optional": True},
+                    {"kind": "literal", "values": ["内", "中", "里"], "optional": True},
+                    {"kind": "literal", "text": "的", "optional": True},
                     {"kind": "literal", "values": ["有", "出现", "曾", "曾出现", "有过"], "optional": True},
                     {"kind": "literal", "text": "跌停"},
                 ],
@@ -393,17 +395,28 @@ class EngineTest(unittest.TestCase):
         ])
 
         # Any positive N works for the consecutive-board window, including typo 连扳.
-        for n in (1, 2, 3, 5, 6, 10, 15, 20, 37, 60, 120, 250):
-            for text in (f"前{n}个交易日曾连板", f"前{n}个交易日曾连扳", f"近{n}个交易日曾连板"):
+        for n in (1, 2, 3, 5, 6, 8, 10, 15, 20, 37, 60, 120, 250):
+            for text in (
+                f"前{n}个交易日曾连板",
+                f"前{n}个交易日的曾连板",
+                f"前{n}个交易日内曾连板",
+                f"前{n}个交易日内的曾连板",
+                f"前{n}个交易日曾连扳",
+                f"前{n}个交易日的曾连扳",
+                f"最近{n}个交易日的曾连板",
+            ):
                 res = g.parse(text)
                 self.assertEqual(res["warnings"], [], text)
                 self.assertEqual(res["ir"]["conditions"], [
                     {"field": "had_consecutive_board", "op": "eq", "value": True, "window": n}
                 ], text)
         self.assertIn("近6日曾连板", g.parse("前6个交易日曾连扳")["explanation"])
+        self.assertIn("近8日曾连板", g.parse("前8个交易日的曾连板")["explanation"])
 
         cases = [
             ("近5个交易日有跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 5}]),
+            ("近5个交易日的跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 5}]),
+            ("前8个交易日内的跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 8}]),
             ("最近20个交易日出现跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 20}]),
             ("总市值低于300亿", [{"field": "total_mktcap", "op": "lte", "value": 300}]),
             ("总市值大于20亿小于150亿", [{"field": "total_mktcap", "op": "between", "value": [20, 150]}]),
