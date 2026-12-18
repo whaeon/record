@@ -530,6 +530,10 @@ func barAt(bar model.SelectionBar, price, up float64) model.SelectionBar {
 		v := *bar.FreeFloatMktcap * price / bar.Close
 		tb.FreeFloatMktcap = &v
 	}
+	if bar.TotalMktcap != nil && bar.Close > 0 {
+		v := *bar.TotalMktcap * price / bar.Close
+		tb.TotalMktcap = &v
+	}
 	return tb
 }
 
@@ -560,6 +564,10 @@ func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext 
 	if bar.FreeFloatMktcap != nil && bar.Close > 0 {
 		capYi = *bar.FreeFloatMktcap * price / bar.Close / yi
 	}
+	totalCapYi := 0.0
+	if bar.TotalMktcap != nil && bar.Close > 0 {
+		totalCapYi = *bar.TotalMktcap * price / bar.Close / yi
+	}
 	return tradeContext{
 		Price: price, MAWindows: bar.MAWindows, LimitPrice: up, LimitDown: down,
 		DistToUpPct: distUp, DistToDownPct: distDown,
@@ -568,8 +576,8 @@ func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext 
 		OpenPct: openPct, FromOpenPct: fromOpenPct, HighPct: highPct, LowPct: lowPct,
 		Amplitude: amplitude, HighRatio: highRatio,
 		Turnover: turnover, HasTurnover: hasTurnover, Amount: bar.Amount / yi,
-		FreeFloatMktcap: capYi,
-		Tranche:         1, ConsecutiveCount: derefInt(bar.ConsecutiveCount),
+		FreeFloatMktcap: capYi, TotalMktcap: totalCapYi,
+		Tranche: 1, ConsecutiveCount: derefInt(bar.ConsecutiveCount),
 		Board: bar.Board, OpenLimit: openAtLimit(bar, up),
 		OneWord: oneWordUp(bar, up), OneWordDown: oneWordDown(bar, down),
 		TouchedLimit: bar.High >= up-amountEpsilon,

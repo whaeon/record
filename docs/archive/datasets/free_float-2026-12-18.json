@@ -1,0 +1,32 @@
+{
+  "source": "eastmoney_ff",
+  "endpoints": {
+    "change_points": "RPT_F10_EH_EQUITY (columns=SECUCODE,SECURITY_CODE,END_DATE,FREELIQCI_SHARES,TOTAL_SHARES, IS_USE=1, END_DATE as effective_date)"
+  },
+  "notes": "Verified that TOTAL_SHARES is returned alongside FREELIQCI_SHARES on the same equity change-point records. total_shares is stored separately and used to derive total_mktcap = total_shares x close; free_float_shares remains a distinct free-float measure and is never substituted for total_shares.",
+  "upstream_sample": [
+    {
+      "SECUCODE": "688781.SH",
+      "SECURITY_CODE": "688781",
+      "END_DATE": "2026-12-25 00:00:00",
+      "TOTAL_SHARES": 1000000000,
+      "FREELIQCI_SHARES": 41629001
+    },
+    {
+      "SECUCODE": "688727.SH",
+      "SECURITY_CODE": "688727",
+      "END_DATE": "2026-12-25 00:00:00",
+      "TOTAL_SHARES": 452219600,
+      "FREELIQCI_SHARES": 282292811
+    }
+  ],
+  "normalized_sample": [
+    {
+      "code": "688781",
+      "effective_date": "2026-12-25",
+      "free_float_shares": 41629001,
+      "total_shares": 1000000000,
+      "schema_version": 5
+    }
+  ]
+}

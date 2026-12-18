@@ -162,10 +162,12 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.free_float (
 	effective_date TEXT NOT NULL,
 	code TEXT NOT NULL,
 	free_float_shares BIGINT NOT NULL,
+	total_shares BIGINT,
 	schema_version INTEGER NOT NULL,
 	fetched_at TEXT NOT NULL,
 	PRIMARY KEY (code, effective_date)
 );
+ALTER TABLE __SCHEMA__.free_float ADD COLUMN IF NOT EXISTS total_shares BIGINT;
 CREATE INDEX IF NOT EXISTS idx_free_float_effective_date ON __SCHEMA__.free_float (effective_date, code);
 
 CREATE TABLE IF NOT EXISTS __SCHEMA__.suspension (

@@ -119,6 +119,7 @@ READ_SPECS: dict[str, ReadSpec] = {
             "effective_date",
             "code",
             "free_float_shares",
+            "total_shares",
             "schema_version",
             "fetched_at",
         ),
@@ -171,7 +172,7 @@ DATASET_DISPLAY: dict[str, DatasetDisplay] = {
     "minute_bars": DatasetDisplay(label="分钟行情", purpose="用于分钟级回看与回测"),
     "limit_pool": DatasetDisplay(label="涨跌停名单", purpose="用于看当日涨停跌停"),
     "limit_reason": DatasetDisplay(label="涨跌停原因", purpose="涨跌停原因（来自同花顺）"),
-    "free_float": DatasetDisplay(label="自由流通", purpose="用于算真实换手和盘子大小"),
+    "free_float": DatasetDisplay(label="自由流通/总股本", purpose="用于算自由流通市值、总市值和真实换手"),
     "suspension": DatasetDisplay(label="停复牌", purpose="用于判断当日是否停牌"),
 }
 
@@ -199,6 +200,7 @@ FIELD_LABELS: dict[str, str] = {
     "consecutive_count": "连板数",
     "industry": "所属行业",
     "free_float_shares": "自由流通股本",
+    "total_shares": "总股本",
     "free_float_mktcap": "自由流通市值",
     "effective_date": "股本变更日",
     "suspend_start": "停牌开始日",
@@ -345,6 +347,7 @@ WRITE_SPECS: dict[str, WriteSpec] = {
             "code",
             "effective_date",
             "free_float_shares",
+            "total_shares",
             "schema_version",
         ),
         conflict_keys=("code", "effective_date"),

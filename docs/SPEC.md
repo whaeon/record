@@ -159,7 +159,7 @@ src/pages, src/components, src/api
 
 ### 策略 IR（条件树）［已实现·T-82］
 JSON：`{version, logic, conditions:[{field, op, value}]}`；`version=1`，`logic` 为 `and` / `or`，`conditions` 至少一条。
-- 字段（白名单）：`pct_chg`（当日涨幅%）、`amplitude`（振幅%）、`open_pct`（开盘涨幅%）、`high_ratio`（最高/昨收）、`close`（元）、`free_float_mktcap`（亿元）、`consecutive_count`、`list_days`（上市自然日）、`prev_limit_up`（上一交易日涨停）、`prev_consecutive_count`（上一交易日涨停时的连板数，取自上一交易日 `limit_pool` 的 `limit_up` 行；仅上一交易日涨停股有值，上游为空或昨日未涨停按缺失处理，条件不满足）、`is_st`、`board`（main/gem/star/bse）、`open_limit`（开盘价=涨停价）、`window_range_pct`（近 N 日区间高低差%，条件需带 `window`，1–250 个交易日，计算 `(区间最高-区间最低)/区间最低*100`；对应「最高价超过最低价 X%」的字面口径）、`window_amplitude_pct`（近 N 日区间振幅%，同花顺口径，计算 `(区间最高-区间最低)/区间前收*100`，区间前收 = 窗口前一交易日的收盘价）。两者都要求该股票在窗口内 N 个交易日都有日线；数据不齐时条件标记为缺失，不用不完整的窗口凑数。均线族（同时在选股与回测交易触发域，`known_at=intraday`，缺失按不满足处理）：`close_vs_ma_pct`（股价相对均线%，需 `window`，公式 `(P - MA_N(P)) / MA_N(P) * 100`）、`ma_compare_pct`（短周期均线相对长周期均线%，需 `window`+`window2`，公式 `(MA_window(P) - MA_window2(P)) / MA_window2(P) * 100`）、`price_cross_up_ma`/`price_cross_down_ma`（股价上穿/下穿 N 日均线，布尔，需 `window`）、`ma_cross_up`/`ma_cross_down`（短周期均线上穿/下穿长周期均线即金叉/死叉，布尔，需 `window`+`window2`）。均线固定周期预置为 5/10/20/60/120/250 个交易日（中文别名：5日线、10日线、月线=20日线、季线=60日线、半年线=120日线、年线=250日线，支持 `MA5` 等写法）；均线为简单均线 SMA 且包含当前价格：对交易日 T 的周期 N，`MA_N(P) = (T 之前最近 N-1 个交易日收盘价之和 + P) / N`，选股 `P=当日收盘价`，回测交易触发 `P=当前触发价`（不使用未来数据）；上穿/下穿对比今日动态均线与昨日 `PrevMA`（上一交易日完整 N 日简单均线）及前收，需要历史满足完整 N 日/N-1 日窗口，不足时视为缺失。
+- 字段（白名单）：`pct_chg`（当日涨幅%）、`amplitude`（振幅%）、`open_pct`（开盘涨幅%）、`high_ratio`（最高/昨收）、`close`（元）、`free_float_mktcap`（亿元）、`total_mktcap`（总市值亿元，总股本 × 当日收盘价，选股与回测触发域，股本缺失按缺失处理）、`consecutive_count`、`list_days`（上市自然日）、`prev_limit_up`（上一交易日涨停）、`prev_consecutive_count`（上一交易日涨停时的连板数，取自上一交易日 `limit_pool` 的 `limit_up` 行；仅上一交易日涨停股有值，上游为空或昨日未涨停按缺失处理，条件不满足）、`is_st`、`board`（main/gem/star/bse）、`open_limit`（开盘价=涨停价）、`window_range_pct`（近 N 日区间高低差%，条件需带 `window`，1–250 个交易日，计算 `(区间最高-区间最低)/区间最低*100`；对应「最高价超过最低价 X%」的字面口径）、`window_amplitude_pct`（近 N 日区间振幅%，同花顺口径，计算 `(区间最高-区间最低)/区间前收*100`，区间前收 = 窗口前一交易日的收盘价）。两者都要求该股票在窗口内 N 个交易日都有日线；数据不齐时条件标记为缺失，不用不完整的窗口凑数。窗口涨跌停事件（仅选股域，`known_at=close`，需 `window` 1–250 个交易日，缺失按不满足处理）：`had_consecutive_board`（近 N 个交易日内任一交易日 `limit_pool.status='limit_up'` 且连板数 ≥ 2，布尔）、`had_limit_down`（近 N 个交易日内任一交易日 `limit_pool.status='limit_down'`，布尔）；窗口内若有交易日缺少成功的 `limit_pool` 采集记录，未命中该事件的股票标记为缺失而不是按否处理。均线族（同时在选股与回测交易触发域，`known_at=intraday`，缺失按不满足处理）：`close_vs_ma_pct`（股价相对均线%，需 `window`，公式 `(P - MA_N(P)) / MA_N(P) * 100`）、`ma_compare_pct`（短周期均线相对长周期均线%，需 `window`+`window2`，公式 `(MA_window(P) - MA_window2(P)) / MA_window2(P) * 100`）、`price_cross_up_ma`/`price_cross_down_ma`（股价上穿/下穿 N 日均线，布尔，需 `window`）、`ma_cross_up`/`ma_cross_down`（短周期均线上穿/下穿长周期均线即金叉/死叉，布尔，需 `window`+`window2`）。均线固定周期预置为 5/10/20/60/120/250 个交易日（中文别名：5日线、10日线、月线=20日线、季线=60日线、半年线=120日线、年线=250日线，支持 `MA5` 等写法）；均线为简单均线 SMA 且包含当前价格：对交易日 T 的周期 N，`MA_N(P) = (T 之前最近 N-1 个交易日收盘价之和 + P) / N`，选股 `P=当日收盘价`，回测交易触发 `P=当前触发价`（不使用未来数据）；上穿/下穿对比今日动态均线与昨日 `PrevMA`（上一交易日完整 N 日简单均线）及前收，需要历史满足完整 N 日/N-1 日窗口，不足时视为缺失。
 - 操作符：数值字段 `gt/gte/lt/lte/eq/neq/between`（between 为 `[min,max]`）；布尔字段 `eq/neq`；`board` 为 `in`（数组）/`eq`/`neq`
 - 校验：未知字段/操作符/类型、非有限数值、`between` 区间倒置一律 400 `invalid_ir`；允许空条件（保存后不命中任何票，用于「全部未识别」的策略，页面会提示）；无法表达的条件不改写、不静默丢弃，由文本解析记录为未识别片段
 - 执行：引擎逐票计算上述字段并求值；需要但缺失的字段（如无自由流通市值）视为该条件不满足
@@ -493,14 +493,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 维护：`python -m app.sync_industry`（`--dry-run` 只看统计）拉申万《个股行业分类变动历史》与巨潮《申万行业分类标准》，按 code 覆盖更新。两份文件都成功才写库，重复执行幂等；行业是慢变量，按月刷新即可
 - 用途：个股详情、搜索结果、涨跌停清单的行业展示；`limit_pool.industry` 为空时回退读本表。本表是维度表，不参与行情数据集缺口判定
 
-#### free_float（自由流通股本变更点）
+#### free_float（自由流通股本与总股本变更点）
 - effective_date TEXT NOT NULL　—— 股本变更生效日（YYYY-MM-DD）
 - code TEXT NOT NULL
 - free_float_shares BIGINT NOT NULL　—— 自由流通股本（股）
+- total_shares BIGINT，可空　—— 总股本（股；与自由流通股本分列，缺失不用自由流通补）
 - schema_version INTEGER NOT NULL
 - fetched_at TEXT NOT NULL
 - PRIMARY KEY (code, effective_date)；索引：idx_free_float_effective_date (effective_date, code)
-- 只存股本变更点，不存 `free_float_mktcap`。读取时按 `effective_date <= 目标日` 取每 code 最新一条，自由流通市值 = shares × 当日 close；自由流通换手 = 当日 volume / shares × 100
+- 只存股本变更点，不存 `free_float_mktcap` / `total_mktcap`。读取时按 `effective_date <= 目标日` 取每 code 最新一条，自由流通市值 = free_float_shares × 当日 close；总市值 = total_shares × 当日 close；自由流通换手 = 当日 volume / free_float_shares × 100
 - 旧每日快照表不迁移（可重采）：服务启动检测到旧 `date` 列时整表重建
 - `dataset_days.rows` 记 `effective_date <= 采集日` 的累计变更点行数；无上游变更的成功采集记 `0` 行
 
@@ -603,8 +604,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 | ths_limit（同花顺） | — | — | — | 已实现（历史回退） | — | — | `data.10jqka.com.cn` 涨停池/跌停池分页取全；`limit_pool` 仅在东财 `out_of_range` 时回退（无炸板池/行业）；`limit_reason` 主源（含 `reason_type`/`limit_up_type`） |
 | sina_minute（新浪） | — | — | 已实现（抢救主源，仅窗口内历史） | — | — | — | `quotes.sina.cn` 1 分钟 K 线，最近 1023 点（约 4 个交易日），真实 OHLCV **且带逐分钟成交额**，**覆盖北交所**；不受东财 push2 限流影响 |
 | tencent_minute（腾讯） | — | — | 已实现（抢救备源，仅窗口内历史） | — | — | — | `ifzq.gtimg.cn` mkline m1，最近约 800 点（约 3 个交易日），真实 OHLCV、无逐分钟成交额、不覆盖北交所；不受东财 push2 限流影响 |
-| eastmoney_ff（HTTP） | — | — | — | — | 已实现 | — | 东财 F10 自由流通股本变更点；按变更生效日存储，不拉收盘价 |
-| csv_free_float（兜底） | — | — | — | — | 已实现 | — | 目录 CSV（`effective_date,code,free_float_shares`）变更点导入；只产股本，不产市值 |
+| eastmoney_ff（HTTP） | — | — | — | — | 已实现 | — | 东财 F10 自由流通股本与总股本变更点；按变更生效日存储，不拉收盘价 |
+| csv_free_float（兜底） | — | — | — | — | 已实现 | — | 目录 CSV（`effective_date,code,free_float_shares[,total_shares]`）变更点导入；只产股本，不产市值 |
 
 实时能力以服务 `GET /capabilities` 返回为准；调用方不应假设上表固定。
 
@@ -624,11 +625,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 限制：上游仅覆盖近期交易日；空结果按 `out_of_range` 处理，不当作有效空数据。实测 2026-12-11 涨停 57 + 炸板 15 + 跌停 6，样本：`docs/archive/datasets/limit_pool-2026-12-11.json`。
 
 **free_float 适配（T-48 / T-69）数据来源与限制**
-- HTTP（`eastmoney_ff`，优先）：东财 F10 `RPT_F10_EH_EQUITY` 取自由流通股本 `FREELIQCI_SHARES`（`IS_USE=1`）。每行是股本变更点：`effective_date = END_DATE`、`free_float_shares = FREELIQCI_SHARES`。
+- HTTP（`eastmoney_ff`，优先）：东财 F10 `RPT_F10_EH_EQUITY` 取自由流通股本 `FREELIQCI_SHARES` 与总股本 `TOTAL_SHARES`（`IS_USE=1`）。每行是股本变更点：`effective_date = END_DATE`、`free_float_shares = FREELIQCI_SHARES`、`total_shares = TOTAL_SHARES`（缺失或 ≤0 置空）。
 - 请求形态：`date` 为截至日，取每 code `END_DATE <= date` 的最新一条（每 code 一行，供每日采集）；`start` / `end` 为区间模式，返回窗口内全部变更点（供一次性历史补齐）；无参数返回全部历史。`date` 与 `start/end` 不可同时使用。
-- 市值与自由流通换手不落库：读取时按 `effective_date <= 目标日` 取最新股本，自由流通市值 = shares × 当日 close，自由流通换手 = 当日 volume / shares × 100。选股条件 7 结果口径与旧模型一致。
-- CSV（`csv_free_float`，兜底）：目录 `FREE_FLOAT_CSV_DIR`（默认 `data/free_float`）下 `*.csv`，列 `effective_date,code,free_float_shares`（兼容旧表头 `date` 作为变更日）；同样支持 `date` 截至快照与 `start/end` 区间。
-- 口径：`free_float_shares` 为自由流通口径（东财 `FREELIQCI_SHARES`），严格小于普通流通/总股本，禁止用普通流通市值冒充。实测 600000 自由流通 12.44B vs 总股本 33.3B。
+- 市值与自由流通换手不落库：读取时按 `effective_date <= 目标日` 取最新股本，自由流通市值 = free_float_shares × 当日 close，总市值 = total_shares × 当日 close，自由流通换手 = 当日 volume / free_float_shares × 100。选股条件 7 结果口径与旧模型一致。
+- CSV（`csv_free_float`，兜底）：目录 `FREE_FLOAT_CSV_DIR`（默认 `data/free_float`）下 `*.csv`，列 `effective_date,code,free_float_shares`（兼容旧表头 `date` 作为变更日；可选 `total_shares` 列）；同样支持 `date` 截至快照与 `start/end` 区间。
+- 口径：`free_float_shares` 为自由流通口径（东财 `FREELIQCI_SHARES`），严格小于普通流通/总股本，禁止用普通流通市值冒充；`total_shares` 为总股本（东财 `TOTAL_SHARES`），两者分列存储。实测 600000 自由流通 12.44B vs 总股本 33.3B。
 - 限制：结果行数低于健全下限（500）判 `out_of_range`；CSV 无文件/无区间数据同样 `out_of_range`。上游异常统一结构化错误。样本：`docs/archive/datasets/free_float-2026-12-12.json`。
 - 旧数据：T-69 之前按日存储的快照不迁移，可重采；启动时若检测到旧 `date` 列会重建 `free_float` 表。
 
@@ -677,7 +678,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 ### 自动选股（selection）［已实现］
 主应用只读 `datasource` schema，按策略 IR（条件树）对指定交易日做全市场筛选，把结果写为 `strategy_metrics` 的 `source='auto'` 行并保存命中票快照。旧策略启动时按 params 编译为等价 IR；引擎不再读取 params。数据源服务不可用时不计算、不写库，返回 503 `datasource_unavailable`。
-- 输入装配：以 `daily_bars(date)` 为主表（缺失或为空返回 422 `no_data`，不写脏数据），按 code 左连 `securities`（name/board/list_date/is_st）、`limit_pool(date)`（status、consecutive_count）、`free_float`（按 `effective_date <= date` 取每 code 最新变更点的 `free_float_shares`，再乘当日 close 得自由流通市值）。另读取上一交易日 `limit_pool` 的 `limit_up` 行，装配 `prev_limit_up`（是否在昨日涨停池）与 `prev_consecutive_count`（该行 `consecutive_count`，为空则按缺失处理），供昨日涨停/昨日首板条件在选股与回测中共用。
+- 输入装配：以 `daily_bars(date)` 为主表（缺失或为空返回 422 `no_data`，不写脏数据），按 code 左连 `securities`（name/board/list_date/is_st）、`limit_pool(date)`（status、consecutive_count）、`free_float`（按 `effective_date <= date` 取每 code 最新变更点的 `free_float_shares` 与 `total_shares`，分别乘当日 close 得自由流通市值与总市值）。另读取上一交易日 `limit_pool` 的 `limit_up` 行，装配 `prev_limit_up`（是否在昨日涨停池）与 `prev_consecutive_count`（该行 `consecutive_count`，为空则按缺失处理），供昨日涨停/昨日首板条件在选股与回测中共用；带 `had_consecutive_board` / `had_limit_down` 条件时按请求窗口读取 `limit_pool` 历史区间并装配窗口事件（窗口覆盖不完整时未命中按缺失处理）。
 - 旧版十项条件（仅作为 params→IR 的编译映射；IR 执行器按「策略 IR」章节的字段与操作符求值）：
   1. 振幅：`(high-low)/pre_close*100`，落入 `[amplitude_min, amplitude_max]`（含端点，边界为 null 不限）
   2. 排除 ST：`exclude_st` 且 securities.is_st 为真则剔除
@@ -795,7 +796,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 成交假设（T-103）：`config.fill.mode` 目前仅 `touch`（盘中触及涨停价即成交，要求 `high >= 涨停价`、`low < 涨停价`、`open < 涨停价`）；一字涨停、开盘即涨停不成交，建仓与加仓均适用（缺分钟数据回退日线时，加仓同样跳过并记 `open_limit`）。卖出：开盘价高于跌停价按开盘价成交；收盘价等于跌停价但当日开过板（`high > 跌停价`）按跌停价成交；一字跌停不成交。T+1 按批次：可卖份额 = 买入日早于当日的股数；存在当日买入份额时本期整仓卖出跳过并记 `t1_locked`（部分卖出在 T-105）。停牌不成交。
 - 条件字段（T-103）：新增 `limit_up`、`limit_down`、`dist_to_up_pct`、`dist_to_down_pct`、`at_limit_up`、`at_limit_down`、`one_word_up`、`one_word_down`、`opened_after_seal`；`one_word` 等价于 `one_word_up`。买入/加仓仍只允许触发时点已知字段，`sealed`、`one_word`/`one_word_up`/`one_word_down`、`opened_after_seal` 属收盘后才确定的事实，只允许出现在清仓/减仓规则；退出规则可用 `sealed`，按日线开盘/收盘近似。
 - 回测输入（T-103）：`SelectionBar` 增加 `amount`、`turnover`（来自 `daily_bars`；自由流通换手仍由 `free_float` 派生），供成交额/换手类条件使用。
-- 执行字段（T-106/T-122/本次）：交易条件新增 `open_pct`、`high_pct`、`low_pct`、`amplitude`、`high_ratio`、`turnover`、`amount`、`free_float_mktcap`、`from_open_pct`（距开盘涨幅%，计算 `(触达价 - 当日开盘价) / 当日开盘价 × 100`，有符号，开盘价为 0 视为缺失，仅 `trade_trigger` 域且 `known_at=intraday`），以及均线族 `close_vs_ma_pct`、`ma_compare_pct`、`price_cross_up_ma`、`price_cross_down_ma`、`ma_cross_up`、`ma_cross_down`（同时属于 `screening` 与 `trade_trigger`，`known_at=intraday`，均按当前触发价 `P` 动态计算，周期预设与缺失语义同选股，支持 `window`/`window2`；回测窗口规划同时收集策略 IR 与交易规则触发条件的窗口，提前加载前 N 日收盘数据）；单位统一为「涨幅/振幅/换手率 = %，成交额与自由流通市值 = 亿元，最高/昨收 = 倍数」，`dist_to_up_pct`/`dist_to_down_pct` 也按 % 展示，不再使用「点」。`amount`/`turnover` 缺失时条件不成立。
+- 执行字段（T-106/T-122/本次）：交易条件新增 `open_pct`、`high_pct`、`low_pct`、`amplitude`、`high_ratio`、`turnover`、`amount`、`free_float_mktcap`、`from_open_pct`（距开盘涨幅%，计算 `(触达价 - 当日开盘价) / 当日开盘价 × 100`，有符号，开盘价为 0 视为缺失，仅 `trade_trigger` 域且 `known_at=intraday`），以及 `total_mktcap`（总市值亿元，随触发价按总股本重算，选股/回测双域）、均线族 `close_vs_ma_pct`、`ma_compare_pct`、`price_cross_up_ma`、`price_cross_down_ma`、`ma_cross_up`、`ma_cross_down`（同时属于 `screening` 与 `trade_trigger`，`known_at=intraday`，均按当前触发价 `P` 动态计算，周期预设与缺失语义同选股，支持 `window`/`window2`；回测窗口规划同时收集策略 IR 与交易规则触发条件的窗口，提前加载前 N 日收盘数据/`limit_pool` 历史事件窗口）；单位统一为「涨幅/振幅/换手率 = %，成交额与自由流通市值 = 亿元，最高/昨收 = 倍数」，`dist_to_up_pct`/`dist_to_down_pct` 也按 % 展示，不再使用「点」。`amount`/`turnover` 缺失时条件不成立。
 - 前一日策略封板率（本次）：交易条件新增 `prev_strategy_seal_rate`（中文名「前一日策略封板率(%)」，`number`，操作符同数值字段，仅 `trade_trigger` 域、`known_at=open`、缺失按不满足处理）：按回测所选策略 IR 用与自动选股/自动指标相同口径计算前一交易日策略 picks 的 `涨停 / (涨停 + 炸板) × 100`（历史炸板含无 `failed` 行日期的日线补算），不读手动修正值、不受当前自动指标表是否已补齐影响；前一交易日无数据或无涨停/炸板样本视为缺失，条件不触发；回测首日预热加载 T-1 输入，后续复用前一日统计。
 - 条件引擎：`{logic: and|or, conditions:[{field, op, value, window?, window2?}]}`，操作符 `eq/neq/gt/gte/lt/lte/in/between`。规则结构 `{id, action, at?, trigger, fraction?}`；`action` 为 `open|add|reduce|clear`，`at` 为 `open|close` 或省略（盘中），`fraction` 仅减仓使用。
 - 撮合级别（T-106）：`config.execution.level` 为 `daily|minute|auto`，缺省 `daily`（旧配置不变；界面默认 `auto`）。`minute`/`auto` 按当日 `minute_bars` 逐分钟撮合：按时间顺序评估规则，`at=open` 只取第一分钟、`at=close` 只取最后一分钟；涨停封板（该分钟 `low >= 涨停价`）期间买单不成交，跌停封板（该分钟 `high <= 跌停价`）期间卖单不成交；某只票当日无分钟数据时回退日线近似，并在 `summary.warnings` 标注降级的交易日数；订单 `reason` 为 `rule:<id>@daily` 或 `rule:<id>@minute`，可追溯该笔成交走的哪条路径；前端按运行配置把规则还原成可读文字（如「建仓：触及涨停价 = 是（分钟）」）。回测运行记录保存完整 `config`（规则、仓位、费用、撮合级别），详情页可展开「本次配置（可回溯）」查看；成交明细行可点击打开该股当日 K 线。

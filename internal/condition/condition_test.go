@@ -51,6 +51,7 @@ func TestRegistryCoversSelectionAndTradeFields(t *testing.T) {
 		"from_open_pct", "prev_strategy_seal_rate",
 		"close_vs_ma_pct", "ma_compare_pct", "price_cross_up_ma", "price_cross_down_ma",
 		"ma_cross_up", "ma_cross_down",
+		"total_mktcap", "had_consecutive_board", "had_limit_down",
 	} {
 		meta, ok := Lookup(id)
 		if !ok {
@@ -117,6 +118,26 @@ func TestValidationDomainsAndTiming(t *testing.T) {
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "ma_cross_up", Op: "eq", Window: 5, Window2: 10, Value: true}}, trade); err != nil {
 		t.Fatalf("ma_cross_up: %v", err)
+	}
+	// Total market cap follows free-float market cap across both domains.
+	if err := ValidateGroup("and", []Condition{{Field: "total_mktcap", Op: "lt", Value: 300.0}}, screen); err != nil {
+		t.Fatalf("total_mktcap screening: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "total_mktcap", Op: "lt", Window: 5, Value: 300.0}}, screen); err == nil {
+		t.Fatal("total_mktcap accepted window")
+	}
+	// Windowed limit-pool events are screening-only and require a window.
+	if err := ValidateGroup("and", []Condition{{Field: "had_consecutive_board", Op: "eq", Window: 6, Value: true}}, screen); err != nil {
+		t.Fatalf("had_consecutive_board: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "had_consecutive_board", Op: "eq", Value: true}}, screen); err == nil {
+		t.Fatal("had_consecutive_board accepted without window")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "had_consecutive_board", Op: "eq", Window: 6, Value: true}}, trade); err == nil {
+		t.Fatal("had_consecutive_board accepted in trade rules")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "had_limit_down", Op: "eq", Window: 5, Value: true}}, screen); err != nil {
+		t.Fatalf("had_limit_down: %v", err)
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "holding_days", Op: "gte", Value: 1.0}}, screen); err == nil {
 		t.Fatal("trade-only field accepted in screening")
@@ -214,6 +235,11 @@ func TestExplainCondition(t *testing.T) {
 		{Condition{Field: "ma_cross_down", Op: "eq", Window: 5, Window2: 20, Value: true}, "5日线下穿20日线"},
 		{Condition{Field: "window_amplitude_pct", Op: "gt", Window: 10, Value: 15.0}, "近10日区间振幅(%) > 15"},
 		{Condition{Field: "free_float_mktcap", Op: "between", Value: []any{20.0, 150.0}}, "自由流通市值(亿) 20 ~ 150"},
+		{Condition{Field: "total_mktcap", Op: "lte", Value: 300.0}, "总市值(亿) ≤ 300"},
+		{Condition{Field: "had_consecutive_board", Op: "eq", Window: 6, Value: true}, "近6日曾连板"},
+		{Condition{Field: "had_consecutive_board", Op: "eq", Window: 6, Value: false}, "近6日未连板"},
+		{Condition{Field: "had_limit_down", Op: "eq", Window: 5, Value: true}, "近5日有跌停"},
+		{Condition{Field: "had_limit_down", Op: "eq", Window: 5, Value: false}, "近5日无跌停"},
 		{Condition{Field: "board", Op: "in", Value: []any{"main", "gem"}}, "板块 ∈ 主板/创业板"},
 	}
 	for _, tc := range cases {

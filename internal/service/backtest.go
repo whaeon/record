@@ -251,7 +251,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		if cached, ok := sealCache[date]; ok {
 			return cached
 		}
-		prevInput, perr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows)
+		prevInput, perr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows, plan.eventWindows)
 		if perr != nil {
 			sealCache[date] = strategySealRateResult{}
 			return strategySealRateResult{}
@@ -289,7 +289,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 				return bars, len(bars) > 0
 			}
 		}
-		input, ierr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows)
+		input, ierr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows, plan.eventWindows)
 		if ierr != nil {
 			if errors.Is(ierr, ErrNoSelectionData) {
 				if usesPrevSeal {
@@ -386,12 +386,13 @@ func computeStrategySealRate(ir model.StrategyIR, input *SelectionInput) strateg
 // ---- planning ----
 
 type backtestPlan struct {
-	dates     []string
-	eligible  map[string]bool
-	windows   []int
-	maWindows []int
-	warning   string
-	warnings  []string
+	dates        []string
+	eligible     map[string]bool
+	windows      []int
+	maWindows    []int
+	eventWindows []int
+	warning      string
+	warnings     []string
 }
 
 // backtestMinDailyBars is the minimum daily_bars coverage for a trading day to
@@ -409,12 +410,14 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 	}
 	windows := map[int]bool{}
 	maWindows := map[int]bool{}
-	addWindowSets(windows, maWindows, run.IR.Conditions)
+	eventWindows := map[int]bool{}
+	addWindowSets(windows, maWindows, eventWindows, run.IR.Conditions)
 	for _, rule := range run.Config.Rules {
-		addWindowSets(windows, maWindows, rule.Trigger.Conditions)
+		addWindowSets(windows, maWindows, eventWindows, rule.Trigger.Conditions)
 	}
 	plan.windows = windowListFrom(windows)
 	plan.maWindows = windowListFrom(maWindows)
+	plan.eventWindows = windowListFrom(eventWindows)
 	active, err := s.ds.ActiveSecurityCount(ctx)
 	if err != nil {
 		return nil, err

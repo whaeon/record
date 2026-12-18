@@ -25,7 +25,7 @@ from typing import Any
 
 from .base import FetchResult, OutOfRange, ParamSpec, ProviderError
 
-FREE_FLOAT_SCHEMA_VERSION = 4
+FREE_FLOAT_SCHEMA_VERSION = 5
 DEFAULT_CSV_DIR = "data/free_float"
 
 
@@ -99,11 +99,15 @@ class CsvFreeFloatProvider:
                         shares = _to_int(record.get("free_float_shares"))
                         if not effective_date or not code or shares is None or shares <= 0:
                             continue
+                        total_shares = _to_int(record.get("total_shares"))
+                        if total_shares is not None and total_shares <= 0:
+                            total_shares = None
                         rows.append(
                             {
                                 "code": code,
                                 "effective_date": effective_date,
                                 "free_float_shares": shares,
+                                "total_shares": total_shares,
                                 "schema_version": FREE_FLOAT_SCHEMA_VERSION,
                             }
                         )

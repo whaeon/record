@@ -615,6 +615,7 @@ _FIELD_LABELS = {
     "high_ratio": "最高/昨收",
     "close": "股价(元)",
     "free_float_mktcap": "自由流通市值(亿)",
+    "total_mktcap": "总市值(亿)",
     "consecutive_count": "连板数",
     "list_days": "上市天数",
     "prev_limit_up": "昨日涨停",
@@ -630,6 +631,8 @@ _FIELD_LABELS = {
     "price_cross_down_ma": "股价下穿均线",
     "ma_cross_up": "均线上穿（金叉）",
     "ma_cross_down": "均线下穿（死叉）",
+    "had_consecutive_board": "曾连板",
+    "had_limit_down": "有跌停",
 }
 _BOARD_LABELS = {"main": "主板", "gem": "创业板", "star": "科创板", "bse": "北交所"}
 _OP_TEXT = {"gt": ">", "gte": "≥", "lt": "<", "lte": "≤", "eq": "=", "neq": "≠"}
@@ -664,6 +667,10 @@ def explain_condition(cond: dict[str, Any]) -> str:
         name = f"{window}日线上穿{window2}日线"
     elif field == "ma_cross_down" and isinstance(window, int) and isinstance(window2, int) and window > 0 and window2 > 0:
         name = f"{window}日线下穿{window2}日线"
+    elif field == "had_consecutive_board" and isinstance(window, int) and window > 0:
+        name = f"近{window}日曾连板"
+    elif field == "had_limit_down" and isinstance(window, int) and window > 0:
+        name = f"近{window}日有跌停"
     op = str(cond.get("op") or "")
     value = cond.get("value")
     if op == "between" and isinstance(value, list) and len(value) == 2:
@@ -687,6 +694,13 @@ def explain_condition(cond: dict[str, Any]) -> str:
                 if want:
                     return name
                 return name.replace("上穿", "未上穿", 1) if "上穿" in name else name.replace("下穿", "未下穿", 1)
+            if field in ("had_consecutive_board", "had_limit_down"):
+                want = value if op == "eq" else (not value)
+                if want:
+                    return name
+                if field == "had_consecutive_board":
+                    return name.replace("曾连板", "未连板", 1)
+                return name.replace("有跌停", "无跌停", 1)
             return name if value else "非" + name
         if isinstance(value, str):
             return f"{name} {_OP_TEXT.get(op, op)} {_BOARD_LABELS.get(value, value)}"

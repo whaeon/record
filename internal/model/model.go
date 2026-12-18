@@ -245,6 +245,16 @@ type MASnapshot struct {
 	HasPrev bool
 }
 
+// LimitEventSnapshot is the windowed limit-pool fact set for one stock over N
+// trading days. Complete reports whether every trading day in the window had a
+// successful limit_pool collection; when false and no event matched, the
+// condition is missing rather than false.
+type LimitEventSnapshot struct {
+	Complete            bool
+	HadConsecutiveBoard bool
+	HadLimitDown        bool
+}
+
 // SelectionBar is one code's joined market row for a date, assembled from the
 // read-only datasource datasets. Pointers are nil when the source row is
 // absent (e.g. no free-float snapshot or not in the limit pool).
@@ -263,6 +273,7 @@ type SelectionBar struct {
 	Amount           float64
 	Turnover         *float64
 	FreeFloatMktcap  *float64
+	TotalMktcap      *float64
 	ConsecutiveCount *int
 	IsLimitUp        bool
 	IsFailedLimit    bool
@@ -279,6 +290,9 @@ type SelectionBar struct {
 	WindowAmplitude map[int]float64
 	// MAWindows maps moving-average period -> prior-close sums for dynamic MA checks.
 	MAWindows map[int]MASnapshot
+	// LimitEvents maps window length -> limit-up consecutive-board / limit-down
+	// facts over that window for the screening date.
+	LimitEvents map[int]LimitEventSnapshot
 }
 
 // MinuteBar is one intraday minute used by minute-level backtest execution.

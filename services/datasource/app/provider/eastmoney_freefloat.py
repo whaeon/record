@@ -8,6 +8,9 @@ Canonical semantics (see ``docs/DATASETS.md``):
 - ``free_float_shares`` is the *free-float* share count (``FREELIQCI_SHARES``),
   which is strictly smaller than ordinary circulating / total shares and must
   never be substituted with them.
+- ``total_shares`` is the separate total share capital (``TOTAL_SHARES``) from
+  the same equity record, used to derive total market cap without conflating it
+  with free-float shares.
 - Rows are change points keyed by ``(code, effective_date)`` where
   ``effective_date`` is the upstream equity record's ``END_DATE``. Market cap
   and free-float turnover are derived on read from the trade-date close/volume
@@ -32,7 +35,7 @@ from typing import Any
 
 from .base import FetchResult, OutOfRange, ParamSpec, ProviderError
 
-FREE_FLOAT_SCHEMA_VERSION = 4
+FREE_FLOAT_SCHEMA_VERSION = 5
 DATACENTER_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 HTTP_TIMEOUT = 30.0
 PAGE_SIZE = 50000
@@ -193,7 +196,7 @@ class EastmoneyFreeFloatProvider:
 
         equity = _fetch_pages(
             report="RPT_F10_EH_EQUITY",
-            columns="SECUCODE,SECURITY_CODE,END_DATE,FREELIQCI_SHARES",
+            columns="SECUCODE,SECURITY_CODE,END_DATE,FREELIQCI_SHARES,TOTAL_SHARES",
             filter_expr="".join(filters),
             sort_col="END_DATE",
             sort_type=-1,
@@ -209,10 +212,14 @@ class EastmoneyFreeFloatProvider:
             shares = _to_int(row.get("FREELIQCI_SHARES"))
             if not code or not effective_date or shares is None or shares <= 0:
                 continue
+            total_shares = _to_int(row.get("TOTAL_SHARES"))
+            if total_shares is not None and total_shares <= 0:
+                total_shares = None
             record = {
                 "code": code,
                 "effective_date": effective_date,
                 "free_float_shares": shares,
+                "total_shares": total_shares,
                 "schema_version": FREE_FLOAT_SCHEMA_VERSION,
             }
             if range_mode:

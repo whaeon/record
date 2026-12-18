@@ -162,12 +162,12 @@ type SelectionInput struct {
 // to be present (the primary dataset); missing optional datasets yield absent
 // fields so corresponding conditions simply exclude those codes.
 func (s *SelectionService) LoadInput(ctx context.Context, date string) (*SelectionInput, error) {
-	return s.loadInput(ctx, date, []int{10}, nil)
+	return s.loadInput(ctx, date, []int{10}, nil, nil)
 }
 
 // loadInput assembles one date's screening input, precomputing range/amplitude
 // windows and moving-average prior-close snapshots for the requested lookbacks.
-func (s *SelectionService) loadInput(ctx context.Context, date string, windows, maWindows []int) (*SelectionInput, error) {
+func (s *SelectionService) loadInput(ctx context.Context, date string, windows, maWindows, eventWindows []int) (*SelectionInput, error) {
 	bars, err := s.repo.DailyBars(ctx, date)
 	if err != nil {
 		return nil, err
@@ -346,20 +346,99 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 		}
 	}
 
+	if len(eventWindows) > 0 {
+		starts := make(map[int]string, len(eventWindows))
+		earliest := ""
+		for _, w := range eventWindows {
+			if w < 1 {
+				continue
+			}
+			start := nthTradingDayBack(date, w-1)
+			if start == "" {
+				continue
+			}
+			starts[w] = start
+			if earliest == "" || start < earliest {
+				earliest = start
+			}
+		}
+		if earliest != "" {
+			events, eerr := s.repo.LimitPoolEvents(ctx, earliest, date)
+			if eerr != nil {
+				return nil, eerr
+			}
+			statuses, serr := s.repo.DatasetStatuses(ctx, "limit_pool", earliest, date)
+			if serr != nil {
+				return nil, serr
+			}
+			for _, w := range eventWindows {
+				start, ok := starts[w]
+				if !ok {
+					continue
+				}
+				complete := true
+				for i := 0; i < w; i++ {
+					d := nthTradingDayBack(date, i)
+					if d == "" || statuses[d] != "success" {
+						complete = false
+						break
+					}
+				}
+				consecutive := make(map[string]bool)
+				limitDown := make(map[string]bool)
+				for _, ev := range events {
+					if ev.Date < start || ev.Date > date {
+						continue
+					}
+					switch ev.Status {
+					case "limit_up":
+						if ev.ConsecutiveCount != nil && *ev.ConsecutiveCount >= 2 {
+							consecutive[ev.Code] = true
+						}
+					case "limit_down":
+						limitDown[ev.Code] = true
+					}
+				}
+				for code, bar := range input.Bars {
+					if bar.LimitEvents == nil {
+						bar.LimitEvents = map[int]model.LimitEventSnapshot{}
+					}
+					bar.LimitEvents[w] = model.LimitEventSnapshot{
+						Complete:            complete,
+						HadConsecutiveBoard: consecutive[code],
+						HadLimitDown:        limitDown[code],
+					}
+					input.Bars[code] = bar
+				}
+			}
+		}
+	}
+
 	floats, err := s.repo.FreeFloats(ctx, date)
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range floats {
 		bar, ok := input.Bars[f.Code]
-		if !ok || f.FreeFloatShares <= 0 {
+		if !ok {
 			continue
 		}
-		// Change-point model: free-float shares are stored, market cap is
-		// derived from the date's close (same 亿元 result as the old snapshot).
-		mktcap := math.Round(float64(f.FreeFloatShares)*bar.Close*100) / 100
-		bar.FreeFloatMktcap = &mktcap
-		input.Bars[f.Code] = bar
+		updated := false
+		if f.FreeFloatShares > 0 {
+			// Change-point model: shares are stored, market cap is derived from
+			// the date's close (same 亿元 result as the old snapshot).
+			mktcap := math.Round(float64(f.FreeFloatShares)*bar.Close*100) / 100
+			bar.FreeFloatMktcap = &mktcap
+			updated = true
+		}
+		if f.TotalShares != nil && *f.TotalShares > 0 && bar.Close > 0 {
+			totalCap := math.Round(float64(*f.TotalShares)*bar.Close*100) / 100
+			bar.TotalMktcap = &totalCap
+			updated = true
+		}
+		if updated {
+			input.Bars[f.Code] = bar
+		}
 	}
 
 	for _, ds := range []string{"securities", "daily_bars", "limit_pool", "free_float"} {
@@ -549,6 +628,11 @@ func (c selectionConditionContext) Number(field string, window, window2 int) (fl
 			return 0, false
 		}
 		return *b.FreeFloatMktcap / yi, true
+	case model.FieldTotalMktcap:
+		if b.TotalMktcap == nil {
+			return 0, false
+		}
+		return *b.TotalMktcap / yi, true
 	case model.FieldConsecutive:
 		return float64(derefInt(b.ConsecutiveCount)), true
 	case model.FieldPrevConsecutive:
@@ -578,8 +662,30 @@ func (c selectionConditionContext) Bool(field string, window, window2 int) (bool
 		return maCrossFrom(c.bar.MAWindows, window, window2, c.bar.Close, true)
 	case model.FieldMACrossDown:
 		return maCrossFrom(c.bar.MAWindows, window, window2, c.bar.Close, false)
+	case model.FieldHadConsecutive:
+		return limitEventValue(c.bar, window, true)
+	case model.FieldHadLimitDown:
+		return limitEventValue(c.bar, window, false)
 	}
 	return false, false
+}
+
+func limitEventValue(b model.SelectionBar, window int, consecutive bool) (bool, bool) {
+	snap, ok := b.LimitEvents[window]
+	if !ok {
+		return false, false
+	}
+	matched := snap.HadLimitDown
+	if consecutive {
+		matched = snap.HadConsecutiveBoard
+	}
+	if matched {
+		return true, true
+	}
+	if !snap.Complete {
+		return false, false
+	}
+	return false, true
 }
 
 func (c selectionConditionContext) Board() string {
@@ -644,7 +750,7 @@ func maCrossFrom(windows map[int]model.MASnapshot, short, long int, price float6
 
 // addWindowSets splits requested lookbacks into legacy range/amplitude windows
 // and moving-average windows.
-func addWindowSets(legacy, ma map[int]bool, conds []condition.Condition) {
+func addWindowSets(legacy, ma, events map[int]bool, conds []condition.Condition) {
 	for _, c := range conds {
 		switch c.Field {
 		case model.FieldCloseVsMA, model.FieldMACompare, model.FieldPriceCrossUpMA,
@@ -654,6 +760,10 @@ func addWindowSets(legacy, ma map[int]bool, conds []condition.Condition) {
 			}
 			if c.Window2 > 0 {
 				ma[c.Window2] = true
+			}
+		case model.FieldHadConsecutive, model.FieldHadLimitDown:
+			if c.Window > 0 {
+				events[c.Window] = true
 			}
 		default:
 			if c.Window > 0 {
@@ -795,10 +905,11 @@ func (s *SelectionService) RunAutoMetrics(ctx context.Context, req AutoMetricsRe
 
 	windows := map[int]bool{}
 	maWindows := map[int]bool{}
+	eventWindows := map[int]bool{}
 	for _, st := range targets {
-		addWindowSets(windows, maWindows, irOf(st).Conditions)
+		addWindowSets(windows, maWindows, eventWindows, irOf(st).Conditions)
 	}
-	input, err := s.loadInput(ctx, req.Date, windowListFrom(windows), windowListFrom(maWindows))
+	input, err := s.loadInput(ctx, req.Date, windowListFrom(windows), windowListFrom(maWindows), windowListFrom(eventWindows))
 	if err != nil {
 		return nil, err
 	}
@@ -967,8 +1078,9 @@ func (s *SelectionService) Preview(ctx context.Context, date string, ir model.St
 	}
 	windows := map[int]bool{}
 	maWindows := map[int]bool{}
-	addWindowSets(windows, maWindows, ir.Conditions)
-	input, err := s.loadInput(ctx, d, windowListFrom(windows), windowListFrom(maWindows))
+	eventWindows := map[int]bool{}
+	addWindowSets(windows, maWindows, eventWindows, ir.Conditions)
+	input, err := s.loadInput(ctx, d, windowListFrom(windows), windowListFrom(maWindows), windowListFrom(eventWindows))
 	if err != nil {
 		return model.SelectionResult{}, err
 	}

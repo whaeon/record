@@ -30,6 +30,18 @@ export function explainCondition(c: StrategyCondition, schema?: IRSchema | null)
   if (typeof c.value === "boolean") {
     if (c.field === "open_limit") return c.value ? "开盘价 = 涨停价" : "开盘价 ≠ 涨停价"
     if (c.field === "prev_limit_up") return c.value ? "昨日涨停" : "昨日未涨停"
+    if (c.field === "had_consecutive_board" || c.field === "had_limit_down") {
+      const want = c.op === "neq" ? !c.value : c.value
+      const base = c.window
+        ? c.field === "had_consecutive_board"
+          ? `近${c.window}日曾连板`
+          : `近${c.window}日有跌停`
+        : field
+      if (want) return base
+      return c.field === "had_consecutive_board"
+        ? base.replace("曾连板", "未连板")
+        : base.replace("有跌停", "无跌停")
+    }
     const crossNames: Record<string, string> = {
       price_cross_up_ma: c.window ? `股价上穿${c.window}日均线` : "",
       price_cross_down_ma: c.window ? `股价下穿${c.window}日均线` : "",

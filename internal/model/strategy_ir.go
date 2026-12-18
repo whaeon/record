@@ -20,6 +20,7 @@ const (
 	FieldHighRatio       = "high_ratio"             // 最高价 / 昨收
 	FieldClose           = "close"                  // 收盘价（元）
 	FieldFreeFloatCap    = "free_float_mktcap"      // 自由流通市值（亿元）
+	FieldTotalMktcap     = "total_mktcap"           // 总市值（亿元）
 	FieldConsecutive     = "consecutive_count"      // 连板数（当日涨停/跌停时）
 	FieldListDays        = "list_days"              // 上市天数（自然日）
 	FieldPrevLimitUp     = "prev_limit_up"          // 上一交易日是否涨停
@@ -33,6 +34,8 @@ const (
 	FieldPriceCrossDnMA  = "price_cross_down_ma"    // 股价下穿 N 日均线
 	FieldMACrossUp       = "ma_cross_up"            // 短期均线上穿长期均线（金叉）
 	FieldMACrossDown     = "ma_cross_down"          // 短期均线下穿长期均线（死叉）
+	FieldHadConsecutive  = "had_consecutive_board"  // 近 N 个交易日曾连板
+	FieldHadLimitDown    = "had_limit_down"         // 近 N 个交易日有跌停
 	// Windowed: (max high - min low)/min low *100 over `window` trading days.
 	FieldWindowRangePct = "window_range_pct"
 	// Windowed: (max high - min low)/close before the window *100 (同花顺 区间振幅).

@@ -142,6 +142,15 @@ type FloatRow struct {
 	Code            string
 	EffectiveDate   string
 	FreeFloatShares int64
+	TotalShares     *int64
+}
+
+// LimitEventRow is a limit-up/limit-down pool row used by windowed history checks.
+type LimitEventRow struct {
+	Date             string
+	Code             string
+	Status           string
+	ConsecutiveCount *int
 }
 
 // Securities returns the active universe (retired codes are kept for history
@@ -516,7 +525,7 @@ func (r *DatasourceRepository) LimitReasons(ctx context.Context, date string) (m
 // turnover are derived from the date's close/volume by the caller.
 func (r *DatasourceRepository) FreeFloats(ctx context.Context, date string) ([]FloatRow, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT DISTINCT ON (code) code, effective_date, free_float_shares
+		`SELECT DISTINCT ON (code) code, effective_date, free_float_shares, total_shares
 		 FROM datasource.free_float
 		 WHERE effective_date <= $1
 		 ORDER BY code, effective_date DESC`, date)
@@ -527,8 +536,13 @@ func (r *DatasourceRepository) FreeFloats(ctx context.Context, date string) ([]F
 	list := make([]FloatRow, 0, 6000)
 	for rows.Next() {
 		var f FloatRow
-		if err := rows.Scan(&f.Code, &f.EffectiveDate, &f.FreeFloatShares); err != nil {
+		var total sql.NullInt64
+		if err := rows.Scan(&f.Code, &f.EffectiveDate, &f.FreeFloatShares, &total); err != nil {
 			return nil, err
+		}
+		if total.Valid {
+			v := total.Int64
+			f.TotalShares = &v
 		}
 		list = append(list, f)
 	}
@@ -991,6 +1005,34 @@ func (r *DatasourceRepository) LimitUpStreaks(ctx context.Context, date string) 
 		}
 	}
 	return streaks, rows.Err()
+}
+
+// LimitPoolEvents returns limit-up/limit-down pool rows across a date range
+// for windowed screening facts (consecutive-board history and limit-down days).
+func (r *DatasourceRepository) LimitPoolEvents(ctx context.Context, from, to string) ([]LimitEventRow, error) {
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT date, code, status, consecutive_count
+		 FROM datasource.limit_pool
+		 WHERE date >= $1 AND date <= $2 AND status IN ('limit_up', 'limit_down')
+		 ORDER BY date, code`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]LimitEventRow, 0, 512)
+	for rows.Next() {
+		var row LimitEventRow
+		var count sql.NullInt64
+		if err := rows.Scan(&row.Date, &row.Code, &row.Status, &count); err != nil {
+			return nil, err
+		}
+		if count.Valid {
+			v := int(count.Int64)
+			row.ConsecutiveCount = &v
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
 }
 
 // MarketBar is one daily_bars row joined with its security's board/is_st, used

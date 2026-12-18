@@ -118,6 +118,7 @@ var (
 		{ID: "open_pct", Label: "开盘涨幅(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "开盘涨幅（%）"},
 		{ID: "high_ratio", Label: "最高/昨收", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "最高价/昨收"},
 		{ID: "free_float_mktcap", Label: "自由流通市值(亿)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "自由流通市值（亿元）"},
+		{ID: "total_mktcap", Label: "总市值(亿)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "总市值（亿元）= 总股本 × 收盘价"},
 		{ID: "consecutive_count", Label: "连板数", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "连板数"},
 		{ID: "is_st", Label: "ST", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "是否 ST"},
 		{ID: "board", Label: "板块", ValueType: TypeBoard, Ops: boardOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "所属板块"},
@@ -135,6 +136,8 @@ var (
 		{ID: "price_cross_down_ma", Label: "股价下穿均线", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "今日价格下穿 N 日均线（昨日收盘不低于昨日 N 日均线）"},
 		{ID: "ma_cross_up", Label: "均线上穿（金叉）", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线上穿长周期均线（昨日短周期不高于长周期）"},
 		{ID: "ma_cross_down", Label: "均线下穿（死叉）", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线下穿长周期均线（昨日短周期不低于长周期）"},
+		{ID: "had_consecutive_board", Label: "曾连板", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现连板（涨停且连板数≥2）"},
+		{ID: "had_limit_down", Label: "有跌停", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现跌停（收盘跌停池）"},
 		// ---- trade-trigger-only fields ----
 		{ID: "prev_strategy_seal_rate", Label: "前一日策略封板率(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "前一交易日该策略自动指标封板率（%）= 涨停/(涨停+炸板)×100"},
 		{ID: "holding_days", Label: "持有交易日", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "持有交易日"},
@@ -657,6 +660,14 @@ func ExplainCondition(c Condition) string {
 		if c.Window > 0 && c.Window2 > 0 {
 			name = fmt.Sprintf("%d日线下穿%d日线", c.Window, c.Window2)
 		}
+	case "had_consecutive_board":
+		if c.Window > 0 {
+			name = fmt.Sprintf("近%d日曾连板", c.Window)
+		}
+	case "had_limit_down":
+		if c.Window > 0 {
+			name = fmt.Sprintf("近%d日有跌停", c.Window)
+		}
 	}
 	opText := map[string]string{
 		"gt": ">", "gte": "≥", "lt": "<", "lte": "≤", "eq": "=", "neq": "≠",
@@ -695,6 +706,22 @@ func ExplainCondition(c Condition) string {
 					return strings.Replace(name, "上穿", "未上穿", 1)
 				}
 				return strings.Replace(name, "下穿", "未下穿", 1)
+			}
+			if c.Field == "had_consecutive_board" || c.Field == "had_limit_down" {
+				want := v
+				if c.Op == "neq" {
+					want = !want
+				}
+				if c.Field == "had_consecutive_board" {
+					if want {
+						return name
+					}
+					return strings.Replace(name, "曾连板", "未连板", 1)
+				}
+				if want {
+					return name
+				}
+				return strings.Replace(name, "有跌停", "无跌停", 1)
 			}
 			if c.Field == "open_limit" {
 				if v {

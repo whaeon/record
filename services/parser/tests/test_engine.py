@@ -41,6 +41,9 @@ FIELD_CONTRACT = {
         {"id": "price_cross_down_ma", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "windows": [5, 10, 20, 60, 120, 250]},
         {"id": "ma_cross_up", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "window2": True, "windows": [5, 10, 20, 60, 120, 250]},
         {"id": "ma_cross_down", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "window2": True, "windows": [5, 10, 20, 60, 120, 250]},
+        {"id": "total_mktcap", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening", "trade_trigger"], "window": False},
+        {"id": "had_consecutive_board", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": True},
+        {"id": "had_limit_down", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": True},
     ],
 }
 
@@ -298,6 +301,124 @@ class EngineTest(unittest.TestCase):
             self.assertEqual(res["ir"]["conditions"], want, text)
         self.assertIn("5日线相对10日线(%) > 0", g.parse("5日线高于10日线")["explanation"])
         self.assertIn("5日线上穿10日线", g.parse("5日线上穿10日线")["explanation"])
+
+    def test_window_events_total_mktcap_and_price_range(self) -> None:
+        definition = json.loads(json.dumps(GRAMMAR_V1))
+        definition["aliases"].append({"phrase": "总市值", "target": "total_mktcap"})
+        definition["synonyms"].append({"from": "连扳", "to": "连板"})
+        definition["templates"].extend([
+            {
+                "id": "total_mktcap_range", "category": "市值", "priority": 110, "enabled": True,
+                "pattern": [
+                    {"kind": "field", "field": "total_mktcap"},
+                    {"kind": "gap", "max": 8, "non_digits": True},
+                    {"kind": "capture", "name": "lo", "type": "number"},
+                    {"kind": "literal", "text": "亿", "optional": True},
+                    {"kind": "gap", "max": 8, "non_digits": True, "min": 1},
+                    {"kind": "capture", "name": "hi", "type": "number"},
+                    {"kind": "literal", "text": "亿", "optional": True},
+                ],
+                "emit": [{"field": "total_mktcap", "op": "between", "value": ["lo", "hi"], "sort": True}],
+                "examples": ["总市值大于20亿小于150亿"],
+            },
+            {
+                "id": "total_mktcap_single", "category": "市值", "priority": 100, "enabled": True,
+                "pattern": [
+                    {"kind": "field", "field": "total_mktcap"},
+                    {"kind": "gap", "max": 8, "non_digits": True},
+                    {"kind": "capture", "name": "value", "type": "number"},
+                    {"kind": "literal", "text": "亿", "optional": True},
+                ],
+                "emit": [{
+                    "field": "total_mktcap",
+                    "op": {"default": "gte", "text_contains": [{"words": ["小于", "低于", "不超过", "不高于", "少于", "以下", "以内"], "op": "lte"}]},
+                    "value": "value",
+                }],
+                "examples": ["总市值低于300亿"],
+            },
+            {
+                "id": "close_price_range", "category": "价格", "priority": 120, "enabled": True,
+                "pattern": [
+                    {"kind": "field", "field": "close"},
+                    {"kind": "gap", "max": 8, "non_digits": True},
+                    {"kind": "capture", "name": "v1", "type": "number"},
+                    {"kind": "literal", "text": "元", "optional": True},
+                    {"kind": "literal", "values": ["以下", "以内", "以上", "不低于", "不超过"], "optional": True},
+                    {"kind": "gap", "max": 8, "non_digits": True},
+                    {"kind": "capture", "name": "v2", "type": "number"},
+                    {"kind": "literal", "text": "元", "optional": True},
+                    {"kind": "literal", "values": ["以上", "以下", "以内"], "optional": True},
+                ],
+                "emit": [{"field": "close", "op": "between", "value": ["v1", "v2"], "sort": True}],
+                "examples": ["股价在25元以下2元以上", "股价在2元以上25元以下"],
+            },
+            {
+                "id": "window_had_consecutive_board", "category": "涨跌停", "priority": 120, "enabled": True,
+                "pattern": [
+                    {"kind": "literal", "values": ["最近", "近", "前"], "optional": True},
+                    {"kind": "capture", "name": "n", "type": "int"},
+                    {"kind": "literal", "text": "个", "optional": True},
+                    {"kind": "literal", "text": "交易", "optional": True},
+                    {"kind": "literal", "text": "日"},
+                    {"kind": "literal", "text": "内", "optional": True},
+                    {"kind": "literal", "values": ["曾", "曾经", "有过"], "optional": True},
+                    {"kind": "literal", "text": "连板"},
+                ],
+                "emit": [{"field": "had_consecutive_board", "op": "eq", "value": True, "window": "n"}],
+                "examples": ["前6个交易日曾连板", "近15个交易日曾连板"],
+            },
+            {
+                "id": "window_had_limit_down", "category": "涨跌停", "priority": 120, "enabled": True,
+                "pattern": [
+                    {"kind": "literal", "values": ["最近", "近", "前"], "optional": True},
+                    {"kind": "capture", "name": "n", "type": "int"},
+                    {"kind": "literal", "text": "个", "optional": True},
+                    {"kind": "literal", "text": "交易", "optional": True},
+                    {"kind": "literal", "text": "日"},
+                    {"kind": "literal", "text": "内", "optional": True},
+                    {"kind": "literal", "values": ["有", "出现", "曾", "曾出现", "有过"], "optional": True},
+                    {"kind": "literal", "text": "跌停"},
+                ],
+                "emit": [{"field": "had_limit_down", "op": "eq", "value": True, "window": "n"}],
+                "examples": ["近5个交易日有跌停"],
+            },
+        ])
+        report = validate_definition(definition, FIELD_CONTRACT)
+        self.assertTrue(report["valid"], report)
+        g = Grammar(definition)
+
+        # Existing free-float wording keeps working unchanged.
+        res = g.parse("自由流通市值大于20亿小于150亿")
+        self.assertEqual(res["warnings"], [])
+        self.assertEqual(res["ir"]["conditions"], [
+            {"field": "free_float_mktcap", "op": "between", "value": [20, 150]}
+        ])
+
+        # Any positive N works for the consecutive-board window, including typo 连扳.
+        for n in (1, 2, 3, 5, 6, 10, 15, 20, 37, 60, 120, 250):
+            for text in (f"前{n}个交易日曾连板", f"前{n}个交易日曾连扳", f"近{n}个交易日曾连板"):
+                res = g.parse(text)
+                self.assertEqual(res["warnings"], [], text)
+                self.assertEqual(res["ir"]["conditions"], [
+                    {"field": "had_consecutive_board", "op": "eq", "value": True, "window": n}
+                ], text)
+        self.assertIn("近6日曾连板", g.parse("前6个交易日曾连扳")["explanation"])
+
+        cases = [
+            ("近5个交易日有跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 5}]),
+            ("最近20个交易日出现跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 20}]),
+            ("总市值低于300亿", [{"field": "total_mktcap", "op": "lte", "value": 300}]),
+            ("总市值大于20亿小于150亿", [{"field": "total_mktcap", "op": "between", "value": [20, 150]}]),
+            ("股价在25元以下2元以上", [{"field": "close", "op": "between", "value": [2, 25]}]),
+            ("股价在2元以上25元以下", [{"field": "close", "op": "between", "value": [2, 25]}]),
+        ]
+        for text, want in cases:
+            res = g.parse(text)
+            self.assertEqual(res["warnings"], [], text)
+            self.assertEqual(res["ir"]["conditions"], want, text)
+        self.assertIn("近5日有跌停", g.parse("近5个交易日有跌停")["explanation"])
+        self.assertIn("总市值(亿) ≤ 300", g.parse("总市值低于300亿")["explanation"])
+        self.assertIn("股价(元) 2 ~ 25", g.parse("股价在25元以下2元以上")["explanation"])
 
     def test_unknown_is_not_fatal(self) -> None:
         res = self.g.parse("非ST,近期有资金流入")
