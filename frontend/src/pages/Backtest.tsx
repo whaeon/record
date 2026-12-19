@@ -1309,7 +1309,7 @@ export default function BacktestPage() {
           <div
             className={cn(
               mobilePanel === "config"
-                ? "max-md:fixed max-md:inset-0 max-md:z-[70] max-md:block max-md:h-dvh max-md:overflow-y-auto max-md:bg-background max-md:p-3 max-md:pb-[calc(env(safe-area-inset-bottom)+1rem)]"
+                ? "max-md:fixed max-md:inset-0 max-md:z-30 max-md:block max-md:h-dvh max-md:overflow-y-auto max-md:bg-background max-md:p-3 max-md:pb-[calc(env(safe-area-inset-bottom)+1rem)]"
                 : "max-md:hidden"
             )}
           >
@@ -1748,7 +1748,7 @@ export default function BacktestPage() {
           <div
             className={cn(
               mobilePanel === "history"
-                ? "max-md:fixed max-md:inset-0 max-md:z-[70] max-md:block max-md:h-dvh max-md:overflow-y-auto max-md:bg-background max-md:p-3 max-md:pb-[calc(env(safe-area-inset-bottom)+1rem)]"
+                ? "max-md:fixed max-md:inset-0 max-md:z-30 max-md:block max-md:h-dvh max-md:overflow-y-auto max-md:bg-background max-md:p-3 max-md:pb-[calc(env(safe-area-inset-bottom)+1rem)]"
                 : "max-md:hidden"
             )}
           >
