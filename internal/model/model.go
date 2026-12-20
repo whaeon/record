@@ -164,29 +164,40 @@ type SelectionPick struct {
 
 // SelectionPickList is one strategy/date's snapshot of screened stocks.
 type SelectionPickList struct {
-	Date              string          `json:"date"`
-	StrategyID        int64           `json:"strategy_id"`
-	StrategyName      string          `json:"strategy_name"`
-	Total             int             `json:"total"`
-	LimitUp           int             `json:"limit_up"`
-	FailedLimit       int             `json:"failed_limit"`
-	MetricTotal       int             `json:"metric_total"`  // 同日指标里的命中数（可能来自手动覆盖）
-	MetricSource      string          `json:"metric_source"` // auto / manual / ""
-	MetricLimitUp     int             `json:"metric_limit_up"`
-	MetricFailedLimit int             `json:"metric_failed_limit"`
-	Funnel            []FunnelStep    `json:"funnel"` // 条件漏斗计数
-	Detail            string          `json:"detail"` // 快照时点的策略说明（来自修订）
-	Params            StrategyParams  `json:"params"` // 旧版结构化参数（兼容）
-	IR                StrategyIR      `json:"ir"`     // 快照时点的执行条件树
-	ForwardDates      []string        `json:"forward_dates,omitempty"`
-	Picks             []SelectionPick `json:"picks"`
+	Date               string          `json:"date"`
+	StrategyID         int64           `json:"strategy_id"`
+	StrategyName       string          `json:"strategy_name"`
+	StrategyRevisionID int64           `json:"strategy_revision_id"`
+	IRHash             string          `json:"ir_hash"`
+	SnapshotAt         string          `json:"snapshot_at"`
+	HasSnapshot        bool            `json:"has_snapshot"`
+	LatestRevisionID   int64           `json:"latest_revision_id"`
+	Stale              bool            `json:"stale"`
+	Total              int             `json:"total"`
+	LimitUp            int             `json:"limit_up"`
+	FailedLimit        int             `json:"failed_limit"`
+	MetricTotal        int             `json:"metric_total"`  // 同日指标里的命中数（可能来自手动覆盖）
+	MetricSource       string          `json:"metric_source"` // auto / manual / ""
+	MetricLimitUp      int             `json:"metric_limit_up"`
+	MetricFailedLimit  int             `json:"metric_failed_limit"`
+	Funnel             []FunnelStep    `json:"funnel"` // 条件漏斗计数
+	Detail             string          `json:"detail"` // 快照时点的策略说明（来自修订）
+	Params             StrategyParams  `json:"params"` // 旧版结构化参数（兼容）
+	IR                 StrategyIR      `json:"ir"`     // 快照时点的执行条件树
+	ForwardDates       []string        `json:"forward_dates,omitempty"`
+	Picks              []SelectionPick `json:"picks"`
 }
 
 // SelectionPickDay summarizes how many stocks a strategy picked on one day.
 type SelectionPickDay struct {
-	Date    string `json:"date"`
-	Total   int    `json:"total"`
-	LimitUp int    `json:"limit_up"`
+	Date               string `json:"date"`
+	Total              int    `json:"total"`
+	LimitUp            int    `json:"limit_up"`
+	StrategyRevisionID int64  `json:"strategy_revision_id"`
+	IRHash             string `json:"ir_hash"`
+	SnapshotAt         string `json:"snapshot_at"`
+	Stale              bool   `json:"stale"`
+	LatestRevisionID   int64  `json:"latest_revision_id"`
 }
 
 // AutoBackfillStatus describes the automatic historical backfill planner.

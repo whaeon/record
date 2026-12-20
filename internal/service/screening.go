@@ -199,6 +199,18 @@ func (s *SchedulerService) executeScreeningJob(ctx context.Context, job *model.S
 		} else if !ready {
 			skipped++
 			skippedDetail = append(skippedDetail, fmt.Sprintf("%s: no daily bars", day))
+		} else if current, hasTargets, scerr := s.screeningSnapshotsCurrent(ctx, day, job.StrategyIDs); scerr != nil {
+			failed++
+			lastError = truncateError(scerr.Error())
+			skippedDetail = append(skippedDetail, fmt.Sprintf("%s: snapshot check failed", day))
+		} else if !hasTargets {
+			skipped++
+			skippedDetail = append(skippedDetail, fmt.Sprintf("%s: no active strategies", day))
+		} else if current {
+			// Backfill only fills missing or stale-version days; an already
+			// current snapshot (including a zero-hit day) is not recomputed.
+			skipped++
+			skippedDetail = append(skippedDetail, fmt.Sprintf("%s: 快照已是最新版本", day))
 		} else if serr := s.screenOneDay(ctx, day, job.StrategyIDs); serr != nil {
 			if errors.Is(serr, ErrNoActiveStrategies) {
 				skipped++
@@ -244,6 +256,56 @@ func (s *SchedulerService) screenOneDay(ctx context.Context, date string, strate
 	})
 }
 
+// screeningSnapshotsCurrent reports whether every target strategy already has
+// a snapshot for date matching its latest revision and IR fingerprint.
+func (s *SchedulerService) screeningSnapshotsCurrent(
+	ctx context.Context, date string, strategyIDs []int64,
+) (current bool, hasTargets bool, err error) {
+	strategies, err := s.strategies.List(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	var targets []model.Strategy
+	if len(strategyIDs) > 0 {
+		ids := make(map[int64]bool, len(strategyIDs))
+		for _, id := range strategyIDs {
+			ids[id] = true
+		}
+		for _, st := range strategies {
+			if ids[st.ID] {
+				targets = append(targets, st)
+			}
+		}
+	} else {
+		for _, st := range strategies {
+			if st.IsActive {
+				targets = append(targets, st)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return false, false, nil
+	}
+	for _, st := range targets {
+		revisionID, rerr := s.strategies.LatestRevisionID(ctx, st.ID)
+		if rerr != nil {
+			return false, true, rerr
+		}
+		list, perr := s.selection.metrics.Picks(ctx, st.ID, date)
+		if errors.Is(perr, sql.ErrNoRows) {
+			return false, true, nil
+		}
+		if perr != nil {
+			return false, true, perr
+		}
+		irHash := model.IRFingerprint(irOf(st))
+		if !snapshotMatchesRevision(list, revisionID, irHash) {
+			return false, true, nil
+		}
+	}
+	return true, true, nil
+}
+
 // EnsureRecentScreening fills snapshots for the most recent trading days that
 // have complete data but no picks yet. It runs at startup and after a session,
 // so a missed evening heals itself instead of leaving a hole in the history.
@@ -257,13 +319,13 @@ func (s *SchedulerService) EnsureRecentScreening(ctx context.Context, days int) 
 	now := time.Now().In(marketLocation)
 	recent := lastTradingDays(now, days)
 	for _, day := range recent {
-		var exists bool
+		var current bool
 		err := s.withUserSchema(ctx, func(ctx context.Context) error {
-			ok, herr := s.selection.metrics.HasPicksForDate(ctx, day)
-			exists = ok
+			ok, _, herr := s.screeningSnapshotsCurrent(ctx, day, nil)
+			current = ok
 			return herr
 		})
-		if err != nil || exists {
+		if err != nil || current {
 			continue
 		}
 		ready, cerr := s.hasScreeningInput(ctx, day)

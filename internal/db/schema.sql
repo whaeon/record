@@ -152,6 +152,10 @@ ALTER TABLE __SCHEMA__.selection_picks ADD COLUMN IF NOT EXISTS ir TEXT NOT NULL
 ALTER TABLE __SCHEMA__.selection_picks ADD COLUMN IF NOT EXISTS ir_version INTEGER NOT NULL DEFAULT 0;
 -- T-84: per-condition evidence for each pick snapshot.
 ALTER TABLE __SCHEMA__.selection_picks ADD COLUMN IF NOT EXISTS evidence TEXT NOT NULL DEFAULT '[]';
+-- Snapshot version metadata: every pick/funnel snapshot records the strategy
+-- revision and normalized IR fingerprint that produced it, including 0-hit
+-- days. Tracking and backtests use it to reject stale strategy snapshots.
+ALTER TABLE __SCHEMA__.selection_picks ADD COLUMN IF NOT EXISTS ir_hash TEXT NOT NULL DEFAULT '';
 -- T-84: cumulative per-condition match counts for each strategy/date.
 CREATE TABLE IF NOT EXISTS __SCHEMA__.selection_funnels (
 	date TEXT NOT NULL,
@@ -162,6 +166,8 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.selection_funnels (
 	PRIMARY KEY (date, strategy_id),
 	FOREIGN KEY (strategy_id) REFERENCES __SCHEMA__.strategies(id) ON DELETE CASCADE
 );
+ALTER TABLE __SCHEMA__.selection_funnels ADD COLUMN IF NOT EXISTS strategy_revision_id INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE __SCHEMA__.selection_funnels ADD COLUMN IF NOT EXISTS ir_hash TEXT NOT NULL DEFAULT '';
 -- T-88: optional strategy backtests. Runs are isolated from manual/auto
 -- metrics; even a cancelled run keeps its orders and daily marks.
 CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_runs (

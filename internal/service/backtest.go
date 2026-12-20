@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"sort"
 	"time"
 
 	"github.com/whaeon/record/internal/calendar"
@@ -217,10 +218,15 @@ func (s *BacktestService) execute(strategyID, runID, userID int64) {
 		return s.runBacktest(ctx, strategyID, runID)
 	})
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("回测执行超时（30 分钟）: %w", err)
+		}
 		log.Printf("backtest #%d: %v", runID, err)
 		_ = s.withUserSchema(context.Background(), userID, func(ctx context.Context) error {
-			return s.runs.Finalize(ctx, runID, "failed", model.BacktestSummary{Skipped: map[string]int{}},
-				err.Error(), nowISO(), 0, 0)
+			// Keep the last reported progress/current_step visible: a failed
+			// run is much easier to diagnose than a reset 0/0 placeholder.
+			return s.runs.FinalizePreserveProgress(ctx, runID, "failed", model.BacktestSummary{Skipped: map[string]int{}},
+				err.Error(), nowISO())
 		})
 	}
 }
@@ -251,6 +257,10 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		summary.Warnings = append(summary.Warnings, plan.warnings...)
 		_ = s.runs.UpdateDataVersions(ctx, runID, run.DataVersions)
 		return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), 0, 0)
+	}
+	hitPools, snapshotWarnings, err := s.resolveHitPools(ctx, run, plan, runID)
+	if err != nil {
+		return err
 	}
 	engine := newBacktestEngine(runID, run.IR, run.Config, plan)
 	usesPrevSeal := tradeRulesUseField(run.Config.Rules, "prev_strategy_seal_rate")
@@ -287,19 +297,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			return s.runs.Finalize(ctx, runID, "cancelled", summary, "", nowISO(), engine.done, len(plan.eligible))
 		}
 		if engine.minuteLevel != "daily" {
-			cache := map[string][]model.MinuteBar{}
-			engine.minuteLoader = func(code string) ([]model.MinuteBar, bool) {
-				if bars, ok := cache[code]; ok {
-					return bars, len(bars) > 0
-				}
-				bars, merr := s.ds.MinuteBars(ctx, date, code)
-				if merr != nil {
-					cache[code] = nil
-					return nil, false
-				}
-				cache[code] = bars
-				return bars, len(bars) > 0
-			}
+			s.installMinuteLoader(ctx, date, engine, hitPools[date])
 		}
 		input, ierr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows, plan.eventWindows)
 		if ierr != nil {
@@ -325,12 +323,13 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			engine.hasPrevStrategySeal = prevRate.Known
 		}
 		eligible := plan.eligible[date]
+		pool := hitPools[date]
 		if eligible {
-			engine.processDay(date, i, input, true)
+			engine.processDay(date, i, input, true, pool)
 			engine.done++
 			_ = s.runs.UpdateProgress(ctx, runID, engine.done, len(plan.eligible), date)
 		} else {
-			engine.processDay(date, i, input, false)
+			engine.processDay(date, i, input, false, nil)
 		}
 	}
 	engine.forceCloseLast(plan)
@@ -339,6 +338,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	if summary.Warnings == nil {
 		summary.Warnings = []string{}
 	}
+	summary.Warnings = append(summary.Warnings, snapshotWarnings...)
 	summary.Warnings = append(summary.Warnings, plan.warnings...)
 	if plan.warning != "" {
 		summary.Warnings = append(summary.Warnings, plan.warning)
@@ -355,6 +355,244 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	}
 	engine.persist(ctx, s.runs)
 	return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), engine.done, len(plan.eligible))
+}
+
+// resolveHitPools resolves the strategy's daily hit pool for every eligible
+// entry day before the trading loop. The pool is the sole source of entry
+// candidates: missing/stale snapshots are filled for the current revision, and
+// older revisions are screened independently so the tracking snapshot is never
+// overwritten.
+func (s *BacktestService) resolveHitPools(
+	ctx context.Context, run *model.BacktestRun, plan *backtestPlan, runID int64,
+) (map[string]map[string]bool, []string, error) {
+	pools := make(map[string]map[string]bool)
+	warnings := []string{}
+	eligibleDates := make([]string, 0, len(plan.eligible))
+	for _, date := range plan.dates {
+		if plan.eligible[date] {
+			eligibleDates = append(eligibleDates, date)
+		}
+	}
+	if len(eligibleDates) == 0 {
+		return pools, warnings, nil
+	}
+	st, err := s.strategies.GetByID(ctx, run.StrategyID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var latestRevID int64
+	if st != nil {
+		latestRevID, err = s.strategies.LatestRevisionID(ctx, run.StrategyID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	selectedHash := model.IRFingerprint(run.IR)
+	latestHash := ""
+	if st != nil {
+		latestHash = model.IRFingerprint(irOf(*st))
+	}
+	currentRevision := st != nil && run.RevisionID == latestRevID &&
+		selectedHash != "" && selectedHash == latestHash
+
+	if currentRevision {
+		need := make([]string, 0)
+		for _, date := range eligibleDates {
+			list, perr := s.selection.metrics.Picks(ctx, run.StrategyID, date)
+			if perr != nil {
+				return nil, nil, perr
+			}
+			if snapshotMatchesRevision(list, run.RevisionID, selectedHash) {
+				pools[date] = pickListCodes(list)
+			} else {
+				need = append(need, date)
+			}
+		}
+		filled := 0
+		for i, date := range need {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+			step := fmt.Sprintf("补齐历史筛选 %s (%d/%d)", date, i+1, len(need))
+			_ = s.runs.UpdateProgress(ctx, runID, 0, len(plan.eligible), step)
+			codes, serr := s.screenCurrentDate(ctx, date, run.StrategyID)
+			if serr != nil {
+				if isSelectionDataUnavailable(serr) {
+					warnings = append(warnings, fmt.Sprintf("%s 缺少筛选所需日线行情，已跳过当日建仓：%v", date, serr))
+					pools[date] = map[string]bool{}
+					continue
+				}
+				return nil, nil, serr
+			}
+			pools[date] = codes
+			filled++
+		}
+		if filled > 0 {
+			warnings = append(warnings, fmt.Sprintf("自动补齐了 %d 个缺失/过期交易日的策略筛选快照", filled))
+		}
+		return pools, warnings, nil
+	}
+
+	// Selected revision is not the strategy's current revision (or its IR no
+	// longer matches the latest strategy IR): screen on demand with that IR and
+	// never write into the tracking-page snapshot tables.
+	for i, date := range eligibleDates {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		step := fmt.Sprintf("按修订 #%d 重新筛选命中池 %s (%d/%d)", run.RevisionID, date, i+1, len(eligibleDates))
+		_ = s.runs.UpdateProgress(ctx, runID, 0, len(plan.eligible), step)
+		codes, serr := s.screenRevisionDate(ctx, run, st, date)
+		if serr != nil {
+			if isSelectionDataUnavailable(serr) {
+				warnings = append(warnings, fmt.Sprintf("%s 缺少筛选所需日线行情，已跳过当日建仓：%v", date, serr))
+				pools[date] = map[string]bool{}
+				continue
+			}
+			return nil, nil, serr
+		}
+		pools[date] = codes
+	}
+	warnings = append(warnings, fmt.Sprintf(
+		"所选策略修订 #%d 与当前最新修订不一致：已按该修订 IR 独立筛选命中池，未覆盖策略追踪页快照",
+		run.RevisionID,
+	))
+	return pools, warnings, nil
+}
+
+func pickCodes(picks []model.Pick) map[string]bool {
+	out := make(map[string]bool, len(picks))
+	for _, p := range picks {
+		if p.Code != "" {
+			out[p.Code] = true
+		}
+	}
+	return out
+}
+
+func pickListCodes(list model.SelectionPickList) map[string]bool {
+	out := make(map[string]bool, len(list.Picks))
+	for _, p := range list.Picks {
+		if p.Code != "" {
+			out[p.Code] = true
+		}
+	}
+	return out
+}
+
+func isSelectionDataUnavailable(err error) bool {
+	return errors.Is(err, ErrNoSelectionData) || errors.Is(err, ErrDatasourceUnavailable)
+}
+
+func (s *BacktestService) collectDailyBars(ctx context.Context, date string) error {
+	if s.dsSvc == nil || !s.dsSvc.Enabled() {
+		return ErrDatasourceUnavailable
+	}
+	_, err := s.dsSvc.Collect(ctx, "daily_bars", date)
+	return err
+}
+
+// screenCurrentDate fills one missing/stale current-revision snapshot through
+// the same screening chain as the tracking-page history backfill (auto metrics
+// + picks/funnel snapshot metadata).
+func (s *BacktestService) screenCurrentDate(ctx context.Context, date string, strategyID int64) (map[string]bool, error) {
+	runScreen := func() ([]model.SelectionResult, error) {
+		return s.selection.RunAutoMetrics(ctx, AutoMetricsRequest{
+			Date:        date,
+			StrategyIDs: []int64{strategyID},
+		}, s.strategies.List)
+	}
+	results, err := runScreen()
+	if errors.Is(err, ErrNoSelectionData) {
+		if cerr := s.collectDailyBars(ctx, date); cerr != nil {
+			return nil, fmt.Errorf("%w: 自动补齐日线失败: %v", err, cerr)
+		}
+		results, err = runScreen()
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, res := range results {
+		if res.StrategyID == strategyID {
+			return pickCodes(res.Picks), nil
+		}
+	}
+	return map[string]bool{}, nil
+}
+
+// screenRevisionDate screens one date with the run's selected revision IR
+// without persisting to selection_picks/selection_funnels.
+func (s *BacktestService) screenRevisionDate(
+	ctx context.Context, run *model.BacktestRun, st *model.Strategy, date string,
+) (map[string]bool, error) {
+	screen := func() (model.SelectionResult, error) {
+		if st != nil {
+			return s.selection.ScreenForRevision(ctx, date, *st, run.IR)
+		}
+		return s.selection.ScreenForRevision(ctx, date, model.Strategy{
+			ID: run.StrategyID, Name: run.StrategyName, IR: run.IR,
+		}, run.IR)
+	}
+	res, err := screen()
+	if errors.Is(err, ErrNoSelectionData) {
+		if cerr := s.collectDailyBars(ctx, date); cerr != nil {
+			return nil, fmt.Errorf("%w: 自动补齐日线失败: %v", err, cerr)
+		}
+		res, err = screen()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pickCodes(res.Picks), nil
+}
+
+// installMinuteLoader prefetches the day's hit pool plus held-position codes in
+// one chunk-pruned query. If the batch query fails it falls back to lazy
+// per-code loading so a transient error still degrades to daily bars safely.
+func (s *BacktestService) installMinuteLoader(
+	ctx context.Context, date string, engine *backtestEngine, pool map[string]bool,
+) {
+	codeSet := make(map[string]bool, len(pool)+len(engine.positions))
+	for code := range pool {
+		codeSet[code] = true
+	}
+	for code := range engine.positions {
+		codeSet[code] = true
+	}
+	codes := make([]string, 0, len(codeSet))
+	for code := range codeSet {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	if len(codes) > 0 {
+		if batch, err := s.ds.MinuteBarsForCodes(ctx, date, codes); err == nil {
+			cache := make(map[string][]model.MinuteBar, len(codes))
+			for _, code := range codes {
+				cache[code] = batch[code]
+			}
+			engine.minuteLoader = func(code string) ([]model.MinuteBar, bool) {
+				bars, ok := cache[code]
+				if !ok {
+					return nil, false
+				}
+				return bars, len(bars) > 0
+			}
+			return
+		}
+	}
+	cache := map[string][]model.MinuteBar{}
+	engine.minuteLoader = func(code string) ([]model.MinuteBar, bool) {
+		if bars, ok := cache[code]; ok {
+			return bars, len(bars) > 0
+		}
+		bars, merr := s.ds.MinuteBars(ctx, date, code)
+		if merr != nil {
+			cache[code] = nil
+			return nil, false
+		}
+		cache[code] = bars
+		return bars, len(bars) > 0
+	}
 }
 
 type strategySealRateResult struct {

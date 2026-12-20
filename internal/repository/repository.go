@@ -590,6 +590,29 @@ func (r *MetricRepository) LatestRevisionID(ctx context.Context, strategyID int6
 	return id, err
 }
 
+// irHashFromRaw fingerprints a stored IR JSON blob. Empty/zero IR values
+// return "" so legacy rows without a real IR are treated as unknown versions.
+func irHashFromRaw(raw string) string {
+	if raw == "" || raw == "{}" {
+		return ""
+	}
+	ir := decodeIR(raw)
+	if ir.Version == 0 && ir.Logic == "" && len(ir.Conditions) == 0 {
+		return ""
+	}
+	return model.IRFingerprint(ir)
+}
+
+// snapshotVersionStale reports whether a stored snapshot version differs from
+// the strategy's latest revision/IR. Unknown metadata is always stale: it is
+// safer to recompute a day than to silently reuse an unverified hit pool.
+func snapshotVersionStale(snapshotRevisionID int64, snapshotHash string, latestRevisionID int64, latestHash string) bool {
+	if snapshotHash == "" || latestHash == "" {
+		return true
+	}
+	return snapshotRevisionID != latestRevisionID || snapshotHash != latestHash
+}
+
 // ReplacePicks rewrites one strategy/date snapshot. Picks from other dates are
 // never touched; rerunning a date is idempotent and clears stale codes.
 func (r *MetricRepository) ReplacePicks(
@@ -597,6 +620,7 @@ func (r *MetricRepository) ReplacePicks(
 	date string,
 	strategyID int64,
 	revisionID int64,
+	irHash string,
 	paramsJSON string,
 	irJSON string,
 	irVersion int,
@@ -623,28 +647,62 @@ func (r *MetricRepository) ReplacePicks(
 			`INSERT INTO selection_picks
 			 (date, strategy_id, code, name, board, close, pct_chg, amplitude,
 			  free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit,
-			  strategy_revision_id, params, ir, ir_version, evidence, created_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+			  strategy_revision_id, params, ir, ir_version, ir_hash, evidence, created_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
 			date, strategyID, p.Code, p.Name, p.Board, p.Close, p.PctChg, p.Amplitude,
 			p.FreeFloatMktcap, p.ConsecutiveCount, p.IsLimitUp, p.IsFailedLimit,
-			revisionID, paramsJSON, irJSON, irVersion, string(evidence), now); err != nil {
+			revisionID, paramsJSON, irJSON, irVersion, irHash, string(evidence), now); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-// ReplaceFunnel stores one strategy/date's cumulative condition counts.
-func (r *MetricRepository) ReplaceFunnel(ctx context.Context, date string, strategyID int64, funnelJSON string, irVersion int, now string) error {
+// ReplaceFunnel stores one strategy/date's cumulative condition counts. It is
+// written for every screened day (including zero-hit days) and carries the same
+// revision/hash metadata as the day's picks.
+func (r *MetricRepository) ReplaceFunnel(
+	ctx context.Context,
+	date string,
+	strategyID int64,
+	revisionID int64,
+	irHash string,
+	funnelJSON string,
+	irVersion int,
+	now string,
+) error {
 	_, err := q(ctx, r.db).ExecContext(ctx,
-		`INSERT INTO selection_funnels (date, strategy_id, funnel, ir_version, created_at)
-		 VALUES ($1, $2, $3, $4, $5)
+		`INSERT INTO selection_funnels
+		   (date, strategy_id, strategy_revision_id, ir_hash, funnel, ir_version, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 ON CONFLICT (date, strategy_id) DO UPDATE SET
+		   strategy_revision_id = EXCLUDED.strategy_revision_id,
+		   ir_hash = EXCLUDED.ir_hash,
 		   funnel = EXCLUDED.funnel,
 		   ir_version = EXCLUDED.ir_version,
 		   created_at = EXCLUDED.created_at`,
-		date, strategyID, funnelJSON, irVersion, now)
+		date, strategyID, revisionID, irHash, funnelJSON, irVersion, now)
 	return err
+}
+
+// latestSnapshotVersion returns the strategy's latest revision id and the
+// normalized fingerprint of its current IR.
+func (r *MetricRepository) latestSnapshotVersion(ctx context.Context, strategyID int64) (int64, string, error) {
+	var latestRev int64
+	var currentIRRaw string
+	if err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(id), 0) FROM strategy_revisions WHERE strategy_id = $1`,
+		strategyID).Scan(&latestRev); err != nil {
+		return 0, "", err
+	}
+	if err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT COALESCE(ir, '') FROM strategies WHERE id = $1`, strategyID).Scan(&currentIRRaw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return latestRev, "", nil
+		}
+		return 0, "", err
+	}
+	return latestRev, irHashFromRaw(currentIRRaw), nil
 }
 
 // Picks returns one strategy/date snapshot plus its aggregate counts. The
@@ -659,6 +717,11 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 		`SELECT name FROM strategies WHERE id = $1`, strategyID).Scan(&out.StrategyName); err != nil {
 		return out, err
 	}
+	latestRev, latestHash, err := r.latestSnapshotVersion(ctx, strategyID)
+	if err != nil {
+		return out, err
+	}
+	out.LatestRevisionID = latestRev
 	// Attach the same day's metric so the UI can flag manual overrides whose
 	// total intentionally differs from the engine snapshot.
 	var metricTotal int
@@ -675,7 +738,7 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT date, strategy_id, code, name, board, close, pct_chg, amplitude,
 		        free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit,
-		        strategy_revision_id, created_at, params, ir, evidence
+		        strategy_revision_id, ir_hash, created_at, params, ir, evidence
 		 FROM selection_picks
 		 WHERE strategy_id = $1 AND date = $2
 		 ORDER BY pct_chg DESC, code ASC`, strategyID, date)
@@ -685,20 +748,24 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 	defer rows.Close()
 	paramsRaw := ""
 	irRaw := ""
+	pickHash := ""
 	revisionID := int64(0)
+	pickCreatedAt := ""
 	for rows.Next() {
 		var p model.SelectionPick
-		var params, ir, evidence string
+		var params, ir, evidence, pickIRHash string
 		if err := rows.Scan(&p.Date, &p.StrategyID, &p.Code, &p.Name, &p.Board,
 			&p.Close, &p.PctChg, &p.Amplitude, &p.FreeFloatMktcap,
 			&p.ConsecutiveCount, &p.IsLimitUp, &p.IsFailedLimit,
-			&p.StrategyRevisionID, &p.CreatedAt, &params, &ir, &evidence); err != nil {
+			&p.StrategyRevisionID, &pickIRHash, &p.CreatedAt, &params, &ir, &evidence); err != nil {
 			return out, err
 		}
 		if paramsRaw == "" {
 			paramsRaw = params
 			irRaw = ir
+			pickHash = pickIRHash
 			revisionID = p.StrategyRevisionID
+			pickCreatedAt = p.CreatedAt
 		}
 		p.Evidence = []model.ConditionResult{}
 		if evidence != "" {
@@ -718,21 +785,71 @@ func (r *MetricRepository) Picks(ctx context.Context, strategyID int64, date str
 	out.Total = len(out.Picks)
 	out.Params = decodeParams(paramsRaw)
 	out.IR = decodeIR(irRaw)
+
+	// The funnel row establishes that a day was screened even when it had zero
+	// picks, and carries the authoritative snapshot version metadata.
 	out.Funnel = []model.FunnelStep{}
 	var funnelRaw string
+	var funnelRev int64
+	var funnelHash, funnelCreated string
+	hasFunnel := true
 	if err := q(ctx, r.db).QueryRowContext(ctx,
-		`SELECT funnel FROM selection_funnels WHERE strategy_id = $1 AND date = $2`,
-		strategyID, date).Scan(&funnelRaw); err == nil && funnelRaw != "" {
+		`SELECT COALESCE(funnel, ''), strategy_revision_id, COALESCE(ir_hash, ''), created_at
+		 FROM selection_funnels WHERE strategy_id = $1 AND date = $2`,
+		strategyID, date).Scan(&funnelRaw, &funnelRev, &funnelHash, &funnelCreated); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			hasFunnel = false
+		} else {
+			return out, err
+		}
+	}
+	if funnelRaw != "" {
 		_ = json.Unmarshal([]byte(funnelRaw), &out.Funnel)
 	}
-	// Snapshot-time detail: the revision that produced these picks, not the
-	// strategy's current text (which may have changed since).
-	if revisionID > 0 {
-		var detail string
+	snapshotRev := funnelRev
+	snapshotHash := funnelHash
+	snapshotAt := funnelCreated
+	if !hasFunnel || snapshotRev == 0 {
+		if len(out.Picks) > 0 && (snapshotRev == 0 || !hasFunnel) {
+			snapshotRev = revisionID
+		}
+	}
+	if !hasFunnel {
+		snapshotAt = pickCreatedAt
+	}
+	if snapshotHash == "" {
+		if pickHash != "" {
+			snapshotHash = pickHash
+		} else if len(out.Picks) > 0 {
+			snapshotHash = irHashFromRaw(irRaw)
+		}
+	}
+	if snapshotAt == "" {
+		snapshotAt = pickCreatedAt
+	}
+	out.StrategyRevisionID = snapshotRev
+	out.IRHash = snapshotHash
+	out.SnapshotAt = snapshotAt
+	out.HasSnapshot = hasFunnel || len(out.Picks) > 0
+	out.Stale = out.HasSnapshot && snapshotVersionStale(snapshotRev, snapshotHash, latestRev, latestHash)
+
+	// Snapshot-time detail/params/IR: for zero-hit snapshots there are no pick
+	// rows, so resolve them from the snapshot revision metadata.
+	if snapshotRev > 0 {
+		var detail, revParams, revIR string
 		if err := q(ctx, r.db).QueryRowContext(ctx,
-			`SELECT detail FROM strategy_revisions WHERE id = $1 AND strategy_id = $2`,
-			revisionID, strategyID).Scan(&detail); err == nil {
-			out.Detail = detail
+			`SELECT detail, params, COALESCE(ir, '')
+			 FROM strategy_revisions WHERE id = $1 AND strategy_id = $2`,
+			snapshotRev, strategyID).Scan(&detail, &revParams, &revIR); err == nil {
+			if out.Detail == "" {
+				out.Detail = detail
+			}
+			if len(out.Picks) == 0 {
+				out.Params = decodeParams(revParams)
+				if len(out.IR.Conditions) == 0 {
+					out.IR = decodeIR(revIR)
+				}
+			}
 		}
 	}
 	return out, nil
@@ -751,6 +868,10 @@ func (r *MetricRepository) HasPicksForDate(ctx context.Context, date string) (bo
 }
 
 func (r *MetricRepository) PickDays(ctx context.Context, strategyID int64, from, to string) ([]model.SelectionPickDay, error) {
+	latestRev, latestHash, err := r.latestSnapshotVersion(ctx, strategyID)
+	if err != nil {
+		return nil, err
+	}
 	// A snapshot exists for a strategy/date when either its funnel row (written
 	// for every screened day, including zero-pick days) or pick rows exist.
 	// Starting from the union keeps zero-hit snapshots visible as 0 instead of
@@ -771,9 +892,22 @@ func (r *MetricRepository) PickDays(ctx context.Context, strategyID int64, from,
 		   FROM selection_picks
 		   WHERE strategy_id = $1
 		   GROUP BY date
+		 ), funnels AS (
+		   SELECT date, strategy_revision_id, ir_hash, created_at
+		   FROM selection_funnels WHERE strategy_id = $1
+		 ), pickmeta AS (
+		   SELECT date, MAX(strategy_revision_id) AS rev, MAX(ir_hash) AS hash,
+		          MAX(created_at) AS created
+		   FROM selection_picks WHERE strategy_id = $1 GROUP BY date
 		 )
-		 SELECT d.date, COALESCE(c.total, 0)::int, COALESCE(c.limit_up, 0)::int
-		 FROM days d LEFT JOIN counts c ON c.date = d.date
+		 SELECT d.date, COALESCE(c.total, 0)::int, COALESCE(c.limit_up, 0)::int,
+		        COALESCE(NULLIF(f.strategy_revision_id, 0), pm.rev, 0)::bigint,
+		        COALESCE(NULLIF(f.ir_hash, ''), NULLIF(pm.hash, ''), ''),
+		        COALESCE(NULLIF(f.created_at, ''), NULLIF(pm.created, ''), '')
+		 FROM days d
+		 LEFT JOIN counts c ON c.date = d.date
+		 LEFT JOIN funnels f ON f.date = d.date
+		 LEFT JOIN pickmeta pm ON pm.date = d.date
 		 ORDER BY d.date DESC
 		 LIMIT 200`, strategyID, from, to)
 	if err != nil {
@@ -783,9 +917,12 @@ func (r *MetricRepository) PickDays(ctx context.Context, strategyID int64, from,
 	list := []model.SelectionPickDay{}
 	for rows.Next() {
 		var d model.SelectionPickDay
-		if err := rows.Scan(&d.Date, &d.Total, &d.LimitUp); err != nil {
+		if err := rows.Scan(&d.Date, &d.Total, &d.LimitUp,
+			&d.StrategyRevisionID, &d.IRHash, &d.SnapshotAt); err != nil {
 			return nil, err
 		}
+		d.LatestRevisionID = latestRev
+		d.Stale = snapshotVersionStale(d.StrategyRevisionID, d.IRHash, latestRev, latestHash)
 		list = append(list, d)
 	}
 	return list, rows.Err()

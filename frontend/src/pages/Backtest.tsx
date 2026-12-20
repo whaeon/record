@@ -1907,9 +1907,14 @@ export default function BacktestPage() {
                 ) : null}
 
                 {run.error ? (
-                  <p className="mt-3 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                    {run.error}
-                  </p>
+                  <div className="mt-3 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                    <p>{run.error}</p>
+                    {run.status === "failed" && run.current_step ? (
+                      <p className="mt-1 tabular-nums opacity-80">
+                        执行到 {run.current_step} · 进度 {run.progress_done}/{run.progress_total || "—"}
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
                 {summary?.warnings?.length ? (
                   <>

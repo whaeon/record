@@ -215,6 +215,12 @@ export type SelectionPickList = {
   date: string
   strategy_id: number
   strategy_name: string
+  strategy_revision_id: number
+  ir_hash: string
+  snapshot_at: string
+  has_snapshot: boolean
+  latest_revision_id: number
+  stale: boolean
   total: number
   limit_up: number
   failed_limit: number
@@ -232,6 +238,11 @@ export type SelectionPickDay = {
   date: string
   total: number
   limit_up: number
+  strategy_revision_id: number
+  ir_hash: string
+  snapshot_at: string
+  stale: boolean
+  latest_revision_id: number
 }
 
 export async function getStrategyPicks(

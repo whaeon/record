@@ -187,7 +187,7 @@ func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfi
 	}
 }
 
-func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput, eligible bool) {
+func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput, eligible bool, pool map[string]bool) {
 	e.lastInput = input
 	e.lastDate = date
 	e.dayBoardFills = 0
@@ -246,7 +246,7 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 	// comes from run id + date so one run stays reproducible while separate runs
 	// draw different candidates.
 	if eligible {
-		cands := e.collectEntries(input, date, daySkips)
+		cands := e.collectEntries(input, date, daySkips, pool)
 		e.signals += len(cands)
 		daySignals = len(cands)
 		e.shuffleCandidates(cands, date)

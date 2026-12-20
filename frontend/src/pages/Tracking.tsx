@@ -227,26 +227,32 @@ export default function TrackingPage() {
     [strategies, strategyID]
   )
 
-  // The snapshot keeps the conditions it was computed with; after editing the
-  // strategy the page would otherwise silently show the old criteria.
-  const snapshotStale = useMemo(() => {
-    const snapshot = data?.ir?.conditions ?? []
-    const current = strategy?.ir?.conditions ?? []
-    if (snapshot.length === 0 || current.length === 0) return false
-    const key = (list: typeof snapshot) =>
-      JSON.stringify(list.map((c) => [c.field, c.op, c.value]))
-    return key(snapshot) !== key(current)
-  }, [data, strategy])
+  // Snapshot version state comes from the backend metadata: it covers zero-hit
+  // days too (funnel row) and compares revision + IR fingerprint, not just the
+  // rendered condition list.
+  const snapshotStale = Boolean(data?.has_snapshot && data?.stale)
 
   const historyDays = useMemo(
     () => (historyFrom && historyTo ? tradingDaysIn(historyFrom, historyTo) : []),
     [historyFrom, historyTo]
   )
-  const dayTotals = useMemo(() => {
-    const map = new Map<string, { total: number; limitUp: number }>()
-    for (const d of days) map.set(d.date, { total: d.total, limitUp: d.limit_up })
+  const dayStats = useMemo(() => {
+    const map = new Map<string, SelectionPickDay>()
+    for (const d of days) map.set(d.date, d)
     return map
   }, [days])
+  const historySummary = useMemo(() => {
+    let current = 0
+    let stale = 0
+    let missing = 0
+    for (const day of historyDays) {
+      const stat = dayStats.get(day)
+      if (!stat) missing += 1
+      else if (stat.stale) stale += 1
+      else current += 1
+    }
+    return { current, stale, missing }
+  }, [historyDays, dayStats])
 
   function openHistory() {
     const to = lastTradingDayOnOrBefore(todayISO())
@@ -361,16 +367,24 @@ export default function TrackingPage() {
         ) : null}
       </p>
 
-      {data && data.total > 0 ? (
+      {data && (data.has_snapshot || data.total > 0) ? (
         <div className="shrink-0 rounded-lg border bg-card px-3 py-2.5 max-md:px-2.5 max-md:py-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium">筛选依据</span>
             <span className="text-[11px] text-muted-foreground">
-              快照时点参数 · 策略修订 #{data.picks[0]?.strategy_revision_id || 0}
+              快照时点参数 · 策略修订 #{data.strategy_revision_id || 0}
+              {data.snapshot_at
+                ? ` · 快照于 ${data.snapshot_at.replace("T", " ").slice(0, 16)}`
+                : ""}
             </span>
             {snapshotStale ? (
               <span className="text-[11px] text-amber-600 dark:text-amber-400">
-                策略条件已更新，这里仍是旧快照；点「重算当日」按新条件重算
+                当前策略已更新到修订 #{data.latest_revision_id || 0}，该日仍是旧版本快照（修订 #
+                {data.strategy_revision_id || 0}）；点「重算当日」或「补齐历史」重算
+              </span>
+            ) : data.has_snapshot ? (
+              <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                当前版本快照
               </span>
             ) : null}
             <button
@@ -446,7 +460,11 @@ export default function TrackingPage() {
             炸板 <span className="font-semibold tabular-nums">{data?.failed_limit ?? 0}</span>
           </span>
           <span className="ml-auto text-[11px] text-muted-foreground">
-            {data ? `快照 ${data.date}` : "该日期没有快照"}
+            {data
+              ? `快照 ${data.date}${
+                  data.has_snapshot ? (data.stale ? " · 旧版本" : " · 当前版本") : ""
+                }`
+              : "该日期没有快照"}
           </span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -550,9 +568,10 @@ export default function TrackingPage() {
                     手动指标 {data.metric_total} 只（引擎快照 {data.total} 只）
                   </span>
                 ) : null}
-                快照 {data.date}
-                {data.picks[0]?.created_at
-                  ? ` · 记录于 ${data.picks[0].created_at.replace("T", " ").slice(0, 16)}`
+                快照 {data.date} · 修订 #{data.strategy_revision_id || 0}
+                {data.has_snapshot ? (data.stale ? " · 旧版本" : " · 当前版本") : ""}
+                {data.snapshot_at || data.picks[0]?.created_at
+                  ? ` · 记录于 ${(data.snapshot_at || data.picks[0]?.created_at || "").replace("T", " ").slice(0, 16)}`
                   : ""}
               </>
             ) : (
@@ -810,8 +829,10 @@ export default function TrackingPage() {
           </>
         ) : (
           <div className="flex min-h-0 flex-1 items-center justify-center px-3 py-8 text-center text-sm text-muted-foreground">
-            {data && data.total === 0
-              ? `${data.date} 该策略没有命中任何票（快照为空）。`
+            {data && data.has_snapshot && data.total === 0
+              ? `${data.date} 该策略没有命中任何票（快照为空${
+                  data.stale ? `，旧版本修订 #${data.strategy_revision_id || 0}` : ""
+                }）。`
               : "该日期没有快照记录。"}
           </div>
         )}
@@ -822,7 +843,7 @@ export default function TrackingPage() {
           <DialogHeader>
             <DialogTitle>历史命中</DialogTitle>
             <DialogDescription>
-              选区间看每天命中多少票；没有快照的日子可以一次补齐（只补数据齐全的交易日）。
+              选区间看每天命中多少票和快照版本；缺失或旧版本的日子可以一次补齐（已有当前版本快照会跳过，只补数据齐全的交易日）。
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-wrap items-center gap-2">
@@ -859,6 +880,15 @@ export default function TrackingPage() {
               </span>
             ) : null}
           </div>
+          {historyDays.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <span>当前版本 {historySummary.current} 天</span>
+              <span className="text-amber-600 dark:text-amber-400">
+                旧版本/待重算 {historySummary.stale} 天
+              </span>
+              <span>未计算 {historySummary.missing} 天</span>
+            </div>
+          ) : null}
           <div className="max-h-80 overflow-auto rounded-lg border border-border/60">
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-muted text-[11px] text-muted-foreground">
@@ -866,19 +896,19 @@ export default function TrackingPage() {
                   <th className="px-3 py-1.5 text-left font-medium">日期</th>
                   <th className="px-3 py-1.5 text-right font-medium">命中</th>
                   <th className="px-3 py-1.5 text-right font-medium">涨停</th>
-                  <th className="px-3 py-1.5 text-right font-medium" />
+                  <th className="px-3 py-1.5 text-right font-medium">快照版本</th>
                 </tr>
               </thead>
               <tbody>
                 {historyDays.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-3 py-6 text-center text-xs text-muted-foreground">
+                    <td colSpan={5} className="px-3 py-6 text-center text-xs text-muted-foreground">
                       选择区间后显示交易日
                     </td>
                   </tr>
                 ) : (
                   historyDays.map((day) => {
-                    const stat = dayTotals.get(day)
+                    const stat = dayStats.get(day)
                     return (
                       <tr
                         key={day}
@@ -893,10 +923,22 @@ export default function TrackingPage() {
                           {stat ? stat.total : "—"}
                         </td>
                         <td className="px-3 py-1.5 text-right tabular-nums text-red-600 dark:text-red-400">
-                          {stat ? stat.limitUp : "—"}
+                          {stat ? stat.limit_up : "—"}
                         </td>
-                        <td className="px-3 py-1.5 text-right text-[11px] text-muted-foreground">
-                          {stat ? "已有快照" : "未计算"}
+                        <td className="px-3 py-1.5 text-right text-[11px]">
+                          {stat ? (
+                            stat.stale ? (
+                              <span className="text-amber-600 dark:text-amber-400">
+                                旧版本 #{stat.strategy_revision_id || 0}（当前 #{stat.latest_revision_id || 0}）
+                              </span>
+                            ) : (
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                当前版本 #{stat.strategy_revision_id || 0}
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-muted-foreground">未计算</span>
+                          )}
                         </td>
                       </tr>
                     )

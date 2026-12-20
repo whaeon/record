@@ -39,7 +39,7 @@ func TestBacktestEngineEntryAddExit(t *testing.T) {
 		"000001": testBar("000001", 10.4, 11, 10.3, 11, 10),
 		"000002": testBar("000002", 11, 11, 11, 11, 10), // one-word, must not fill
 	}}
-	engine.processDay("2026-12-01", 0, day1, true)
+	engine.processDay("2026-12-01", 0, day1, true, nil)
 	if engine.buys != 1 {
 		t.Fatalf("buys=%d, want 1", engine.buys)
 	}
@@ -56,7 +56,7 @@ func TestBacktestEngineEntryAddExit(t *testing.T) {
 	day2 := &SelectionInput{Bars: map[string]model.SelectionBar{
 		"000001": testBar("000001", 11.5, 12.1, 11.4, 12.1, 11),
 	}}
-	engine.processDay("2026-12-02", 1, day2, false)
+	engine.processDay("2026-12-02", 1, day2, false, nil)
 	if engine.adds != 1 || engine.positions["000001"].Tranches != 2 {
 		t.Fatalf("adds=%d tranches=%d", engine.adds, engine.positions["000001"].Tranches)
 	}
@@ -67,7 +67,7 @@ func TestBacktestEngineEntryAddExit(t *testing.T) {
 	day3 := &SelectionInput{Bars: map[string]model.SelectionBar{
 		"000001": testBar("000001", 12.0, 12.2, 11.9, 12.0, 12.1),
 	}}
-	engine.processDay("2026-12-03", 2, day3, false)
+	engine.processDay("2026-12-03", 2, day3, false, nil)
 	if engine.sells != 1 {
 		t.Fatalf("sells=%d, want 1", engine.sells)
 	}
@@ -221,17 +221,17 @@ func TestPrevStrategySealRateRule(t *testing.T) {
 	}}
 	e := newBacktestEngine(1, ir, cfg, plan)
 	e.prevStrategySealRate, e.hasPrevStrategySeal = 50, true
-	e.processDay("2026-12-01", 0, input, true)
+	e.processDay("2026-12-01", 0, input, true, nil)
 	if e.buys != 0 {
 		t.Fatalf("below threshold buys = %d, want 0", e.buys)
 	}
 	e.hasPrevStrategySeal = false
-	e.processDay("2026-12-01", 0, input, true)
+	e.processDay("2026-12-01", 0, input, true, nil)
 	if e.buys != 0 {
 		t.Fatalf("missing previous seal rate buys = %d, want 0", e.buys)
 	}
 	e.prevStrategySealRate, e.hasPrevStrategySeal = 60, true
-	e.processDay("2026-12-01", 0, input, true)
+	e.processDay("2026-12-01", 0, input, true, nil)
 	if e.buys != 1 {
 		t.Fatalf("at threshold buys = %d, want 1", e.buys)
 	}
@@ -257,7 +257,7 @@ func TestPrevStrategySealRateGateCanReduce(t *testing.T) {
 		"000001": {Code: "000001", Board: "main", PreClose: 10, Open: 10, High: 10.2, Low: 9.9, Close: 10},
 	}}
 	e.prevStrategySealRate, e.hasPrevStrategySeal = 30, true
-	e.processDay("2026-12-02", 1, input, false)
+	e.processDay("2026-12-02", 1, input, false, nil)
 	if e.positions["000001"].Shares != 500 {
 		t.Fatalf("reduce with prev seal rate gate shares = %d, want 500", e.positions["000001"].Shares)
 	}
@@ -281,7 +281,7 @@ func TestIntradayFailedBoardGuard(t *testing.T) {
 			"000002": broken("000002"),
 			"000003": broken("000003"),
 		}}
-		e.processDay("2026-12-01", 0, input, true)
+		e.processDay("2026-12-01", 0, input, true, nil)
 		return e
 	}
 
@@ -325,7 +325,7 @@ func TestIntradayFailedBoardGuardCountsAddsAndAllowsReduce(t *testing.T) {
 		"000001": testBar("000001", 10.4, 11, 10.0, 10.2, 10),
 		"000002": testBar("000002", 10.4, 11, 10.0, 10.2, 10),
 	}}
-	e.processDay("2026-12-02", 1, input, false)
+	e.processDay("2026-12-02", 1, input, false, nil)
 	if e.adds != 1 || e.skipped["day_broken_board"] != 1 {
 		t.Fatalf("adds=%d broken_skips=%d, want 1/1", e.adds, e.skipped["day_broken_board"])
 	}

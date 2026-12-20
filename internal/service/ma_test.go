@@ -171,7 +171,7 @@ func TestPriceCandidatesIncludeMAThresholds(t *testing.T) {
 		{Field: "close_vs_ma_pct", Op: "lt", Window: 5, Value: 0.0},
 		{Field: "ma_compare_pct", Op: "gt", Window: 5, Window2: 10, Value: 0.0},
 	}}
-	got := priceCandidates(rule, model.StrategyIR{}, bar, 11, 9)
+	got := priceCandidates(rule, bar, 11, 9)
 	foundPrice, foundCompare := false, false
 	for _, p := range got {
 		if math.Abs(p-10) < 1e-9 {
@@ -190,7 +190,7 @@ func TestPriceCandidatesIncludeMAThresholds(t *testing.T) {
 		{Field: "close_vs_ma_pct", Op: "gte", Window: 5, Value: 2.0},
 		{Field: "ma_compare_pct", Op: "gte", Window: 5, Window2: 10, Value: 1.0},
 	}}
-	got2 := priceCandidates(thr, model.StrategyIR{}, bar, 11, 9)
+	got2 := priceCandidates(thr, bar, 11, 9)
 	// F(p)=((4p-40)/(40+p))*100=2 -> p=40*1.02/(4-0.02)
 	wantClose := roundPrice(40 * 1.02 / (4 - 0.02))
 	// Ms/Ml=((40+p)/5) / ((100+p)/10)=1.01 -> p=(1.01*5*100-10*40)/(10-1.01*5)

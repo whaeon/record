@@ -431,13 +431,18 @@ func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]Ba
 	return list, rows.Err()
 }
 
-// MinuteBars returns one code's minute bars for a date, ordered by ts.
+// MinuteBars returns one code's minute bars for a date, ordered by ts. The
+// Asia/Shanghai timestamp range is deliberate: minute_bars is a TimescaleDB
+// hypertable partitioned on ts, and adding the local-day bounds lets the planner
+// prune chunks instead of scanning the whole table for a date/code pair.
 func (r *DatasourceRepository) MinuteBars(ctx context.Context, date, code string) ([]model.MinuteBar, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
 		`SELECT to_char(ts AT TIME ZONE 'Asia/Shanghai', 'HH24:MI'),
 		        open, high, low, close, volume, amount
 		 FROM datasource.minute_bars
 		 WHERE date = $1 AND code = $2
+		   AND ts >= ($1::date::timestamp AT TIME ZONE 'Asia/Shanghai')
+		   AND ts < (($1::date + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')
 		 ORDER BY ts`, date, code)
 	if err != nil {
 		return nil, err
@@ -455,6 +460,46 @@ func (r *DatasourceRepository) MinuteBars(ctx context.Context, date, code string
 			b.Amount = &v
 		}
 		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// MinuteBarsForCodes returns minute bars for the requested codes on one date,
+// grouped by code. Backtests call it once per day for the day's hit pool and
+// held positions so the cohort costs one chunk-pruned query instead of one
+// round trip per code.
+func (r *DatasourceRepository) MinuteBarsForCodes(ctx context.Context, date string, codes []string) (map[string][]model.MinuteBar, error) {
+	out := make(map[string][]model.MinuteBar, len(codes))
+	for _, code := range codes {
+		out[code] = []model.MinuteBar{}
+	}
+	if len(codes) == 0 {
+		return out, nil
+	}
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT code, to_char(ts AT TIME ZONE 'Asia/Shanghai', 'HH24:MI'),
+		        open, high, low, close, volume, amount
+		 FROM datasource.minute_bars
+		 WHERE date = $1 AND code = ANY($2)
+		   AND ts >= ($1::date::timestamp AT TIME ZONE 'Asia/Shanghai')
+		   AND ts < (($1::date + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')
+		 ORDER BY code, ts`, date, codes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		var b model.MinuteBar
+		var amount sql.NullFloat64
+		if err := rows.Scan(&code, &b.TS, &b.Open, &b.High, &b.Low, &b.Close, &b.Volume, &amount); err != nil {
+			return nil, err
+		}
+		if amount.Valid {
+			v := amount.Float64
+			b.Amount = &v
+		}
+		out[code] = append(out[code], b)
 	}
 	return out, rows.Err()
 }

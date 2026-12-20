@@ -972,19 +972,56 @@ func (s *SelectionService) RunAutoMetrics(ctx context.Context, req AutoMetricsRe
 		if ferr != nil {
 			return results, ferr
 		}
+		irHash := model.IRFingerprint(ir)
 		now := time.Now().UTC().Format(time.RFC3339)
 		if werr := s.metrics.ReplacePicks(
-			ctx, req.Date, st.ID, revisionID, string(paramsJSON), string(irJSON), ir.Version,
+			ctx, req.Date, st.ID, revisionID, irHash, string(paramsJSON), string(irJSON), ir.Version,
 			res.Picks, now,
 		); werr != nil {
 			return results, werr
 		}
-		if werr := s.metrics.ReplaceFunnel(ctx, req.Date, st.ID, string(funnelJSON), ir.Version, now); werr != nil {
+		if werr := s.metrics.ReplaceFunnel(
+			ctx, req.Date, st.ID, revisionID, irHash, string(funnelJSON), ir.Version, now,
+		); werr != nil {
 			return results, werr
 		}
 		results = append(results, res)
 	}
 	return results, nil
+}
+
+// snapshotMatchesRevision reports whether a stored snapshot was produced by the
+// exact strategy revision/IR fingerprint. A zero-hit snapshot is valid too; its
+// funnel row supplies the metadata even when no picks exist.
+func snapshotMatchesRevision(list model.SelectionPickList, revisionID int64, irHash string) bool {
+	if !list.HasSnapshot || irHash == "" || list.IRHash != irHash {
+		return false
+	}
+	return list.StrategyRevisionID == revisionID
+}
+
+// ScreenForRevision screens one date with an explicit strategy revision IR
+// without writing the tracking snapshot. Backtests targeting an older revision
+// use it so they neither reuse the current-version snapshot nor overwrite it.
+func (s *SelectionService) ScreenForRevision(
+	ctx context.Context,
+	date string,
+	st model.Strategy,
+	ir model.StrategyIR,
+) (model.SelectionResult, error) {
+	if _, err := parseSelectionDate(date); err != nil {
+		return model.SelectionResult{}, err
+	}
+	windows := map[int]bool{}
+	maWindows := map[int]bool{}
+	eventWindows := map[int]bool{}
+	addWindowSets(windows, maWindows, eventWindows, ir.Conditions)
+	input, err := s.loadInput(ctx, date, windowListFrom(windows), windowListFrom(maWindows), windowListFrom(eventWindows))
+	if err != nil {
+		return model.SelectionResult{}, err
+	}
+	st.IR = ir
+	return ScreenStrategy(date, st, input), nil
 }
 
 // Picks returns one strategy/date pick snapshot.

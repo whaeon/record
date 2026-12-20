@@ -1,6 +1,9 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 
 	"github.com/whaeon/record/internal/condition"
@@ -112,6 +115,24 @@ func CompileIR(p StrategyParams) StrategyIR {
 		addNum(FieldClose, "lte", *p.MaxPrice)
 	}
 	return ir
+}
+
+// IRFingerprint returns a stable SHA-256 hex fingerprint of a strategy IR.
+// Screening snapshots store it together with the revision id so a backtest can
+// tell a current hit pool from a stale one after the strategy changes.
+func IRFingerprint(ir StrategyIR) string {
+	if ir.Version == 0 {
+		ir.Version = IRVersion
+	}
+	if ir.Logic == "" {
+		ir.Logic = "and"
+	}
+	raw, err := json.Marshal(ir)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // ValidateIR enforces the canonical field/op/domain contract so an unsupported

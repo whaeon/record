@@ -2,6 +2,7 @@ package service
 
 import (
 	"math"
+	"sort"
 	"time"
 
 	"github.com/whaeon/record/internal/model"
@@ -183,7 +184,7 @@ func (e *backtestEngine) solvePrice(
 	rule model.TradeActionRule,
 	up, down float64,
 ) (float64, bool) {
-	cands := priceCandidates(rule.Trigger, e.ir, bar, up, down)
+	cands := priceCandidates(rule.Trigger, bar, up, down)
 	best, bestDist, found := 0.0, math.Inf(1), false
 	for _, p := range cands {
 		if p < bar.Low-amountEpsilon || p > bar.High+amountEpsilon {
@@ -328,16 +329,8 @@ func (e *backtestEngine) minuteFill(
 			ctxBar.FreeFloatTurnover = ffTurnover
 			var ctx tradeContext
 			if entry {
-				tb := barAt(bar, price, up)
-				tb.High = runHigh
-				tb.Low = runLow
-				tb.Volume = cumVolume
-				tb.Amount = cumAmount
-				tb.Turnover = ctxBar.Turnover
-				tb.FreeFloatTurnover = ffTurnover
-				if ok, _ := EvaluateIR(e.ir, tb); !ok {
-					continue
-				}
+				// Candidate membership was already decided by the day's strategy
+				// hit-pool snapshot; entry fills only evaluate trade rules.
 				ctx = e.entryTradeContext(ctxBar, price, up, down)
 			} else {
 				ctx = e.contextFor(pos, ctxBar, price, holding)
@@ -372,11 +365,27 @@ func (e *backtestEngine) minuteFill(
 	return minuteFillResult{Index: -1}
 }
 
-// collectEntries returns one candidate per unheld stock, using the first
-// matching open rule in config order.
-func (e *backtestEngine) collectEntries(input *SelectionInput, date string, skips map[string]int) []btCandidate {
+// collectEntries returns one candidate per unheld stock in the day's strategy
+// hit pool, using the first matching open rule in config order. A nil pool is
+// only used by unit tests that exercise the engine without snapshots; the
+// production backtest always passes the resolved snapshot pool (possibly empty).
+func (e *backtestEngine) collectEntries(input *SelectionInput, date string, skips map[string]int, pool map[string]bool) []btCandidate {
 	out := make([]btCandidate, 0, 64)
-	for code, bar := range input.Bars {
+	codes := make([]string, 0, len(input.Bars))
+	if pool == nil {
+		for code := range input.Bars {
+			codes = append(codes, code)
+		}
+	} else {
+		for code := range pool {
+			if _, ok := input.Bars[code]; ok {
+				codes = append(codes, code)
+			}
+		}
+	}
+	sort.Strings(codes)
+	for _, code := range codes {
+		bar := input.Bars[code]
 		if _, held := e.positions[code]; held {
 			continue
 		}
@@ -427,14 +436,16 @@ func (e *backtestEngine) collectEntries(input *SelectionInput, date string, skip
 	return out
 }
 
-// solveEntry applies the strategy IR and the entry rule at each reachable
-// price. A limit-up price only fills when the board is not one-word/locked.
+// solveEntry applies the entry rule at each reachable price. Candidate
+// membership already comes from the strategy snapshot, so only the trade rule
+// is evaluated here. A limit-up price only fills when the board is not
+// one-word/locked.
 func (e *backtestEngine) solveEntry(
 	bar model.SelectionBar,
 	rule model.TradeActionRule,
 	up, down float64,
 ) (float64, bool, string) {
-	cands := priceCandidates(rule.Trigger, e.ir, bar, up, down)
+	cands := priceCandidates(rule.Trigger, bar, up, down)
 	best, bestDist, found := 0.0, math.Inf(1), false
 	blocked := false
 	for _, p := range cands {
@@ -442,10 +453,6 @@ func (e *backtestEngine) solveEntry(
 			continue
 		}
 		if p < down-amountEpsilon || p > up+amountEpsilon {
-			continue
-		}
-		tb := barAt(bar, p, up)
-		if ok, _ := EvaluateIR(e.ir, tb); !ok {
 			continue
 		}
 		ctx := e.entryTradeContext(bar, p, up, down)
@@ -475,12 +482,11 @@ func (e *backtestEngine) solveEntry(
 	return 0, false, ""
 }
 
-// priceCandidates lists the prices worth testing for a rule: the session's own
-// prices plus every threshold the rule or the strategy IR mentions on a
+// priceCandidates lists the prices worth testing for a trade rule: the
+// session's own prices plus every threshold the rule mentions on a
 // price-monotonic field.
 func priceCandidates(
 	trigger model.TradeRule,
-	ir model.StrategyIR,
 	bar model.SelectionBar,
 	up, down float64,
 ) []float64 {
@@ -584,10 +590,6 @@ func priceCandidates(
 		addCond(c.Field, c.Value)
 		addMA(c.Field, c.Window, c.Window2, c.Value)
 	}
-	for _, c := range ir.Conditions {
-		addCond(c.Field, c.Value)
-		addMA(c.Field, c.Window, c.Window2, c.Value)
-	}
 	seen := make(map[float64]bool, len(out))
 	dedup := out[:0]
 	for _, p := range out {
@@ -637,26 +639,6 @@ func toFloat(v any) (float64, bool) {
 		return float64(n), true
 	}
 	return 0, false
-}
-
-// barAt views the session as if the fill happened at the given price: close and
-// pct_chg move to that price, while high/low stay the session's real range.
-func barAt(bar model.SelectionBar, price, up float64) model.SelectionBar {
-	tb := bar
-	if bar.PreClose > 0 {
-		tb.PctChg = (price - bar.PreClose) / bar.PreClose * 100
-	}
-	tb.Close = price
-	tb.IsLimitUp = price >= up-amountEpsilon
-	if bar.FreeFloatMktcap != nil && bar.Close > 0 {
-		v := *bar.FreeFloatMktcap * price / bar.Close
-		tb.FreeFloatMktcap = &v
-	}
-	if bar.TotalMktcap != nil && bar.Close > 0 {
-		v := *bar.TotalMktcap * price / bar.Close
-		tb.TotalMktcap = &v
-	}
-	return tb
 }
 
 // entryContext is the trade context for a stock we do not hold yet.

@@ -53,6 +53,9 @@ func main() {
 	if err := db.MigrateStrategyIR(context.Background(), database, defaultUserID); err != nil {
 		log.Printf("strategy IR migration: %v", err)
 	}
+	if err := db.MigrateSelectionSnapshots(context.Background(), database, defaultUserID); err != nil {
+		log.Printf("selection snapshot migration: %v", err)
+	}
 
 	dsRepo := repository.NewDatasourceRepository(database)
 	strategyRepo := repository.NewStrategyRepository(database)

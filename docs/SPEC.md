@@ -83,7 +83,7 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 2. 复盘记录：按日期的 Markdown 编辑与预览，左侧记录列表
 3. 全局：三主题切换（跟随系统/黑夜/白天，默认跟随系统）；导航两项：策略回顾 / 复盘记录；未登录进入登录页，业务页不可用；导航提供退出
 4. 数据源服务：独立进程，负责全市场行情数据的采集、规范化与写库（`datasource` schema）；对外按数据集提供通用 API，源差异封装在 Provider 适配层
-5. 策略回测：独立页面 `/backtest`，可选运行交易剧本；结果存在独立 `backtest_*` 表，不写 `strategy_metrics` / `selection_picks`，不加入定时调度
+5. 策略回测：独立页面 `/backtest`，可选运行交易剧本；结果存在独立 `backtest_*` 表，不加入定时调度。回测只读取策略每日命中池快照作为建仓候选；当前修订快照缺失/过期时复用筛选补齐链路自动补算对应日期（与追踪页「补齐历史」同语义，会写当前修订的 `selection_picks` / `selection_funnels` 与自动指标），历史旧修订回测按选定 IR 独立筛选且不覆盖追踪页快照
 6. 数据导入：独立页面 `/import`（数据分组），上传通达信日线（`.day`）与分钟线（`.lc1`/`.lc5`）文件、ZIP 或选择文件夹（`webkitdirectory`，递归收集通达信文件），创建后台导入作业并轮询进度；结果按文件展示新增/更新/跳过与失败原因，可查看最近导入记录。日线默认只补缺、可切覆盖；分钟线始终按 `(code, ts)` 覆盖；上传阶段用 `XMLHttpRequest.upload.onprogress` 显示整体百分比与逐文件状态（等待/上传中/已上传，按提交顺序与累计字节估算），上传完成后切换为服务端解析进度
 7. 解析服务（已实现·T-115/T-116）：独立进程 `services/parser`，负责策略正文 → 统一条件 AST、版本化语法/词条、未识别片段与截断样本收集、管理 API；不访问行情、不执行选股/回测；发布语法版本热加载，不重编主应用。主应用策略新增/修订与解析预览经 `PARSER_URL` 调用 `POST /parse`，保存时 `record=true`、预览时 `record=false`；普通用户只输入策略内容，不维护词条；未识别内容由维护者在 `/parse-admin`（已实现·T-117）管理界面查看并维护平台级语法版本。
 8. 统一条件核心（已实现·T-113/T-114）：主应用维护字段注册表与共享条件 AST 校验/解释/求值；选股执行器与回测交易规则执行器分域复用；前端选股 IR 编辑器与回测交易规则编辑器的字段、操作符、值控件、板块与清算时点限制统一从 `GET /api/ir/schema` 动态渲染，不再手写字段/操作符清单。详见 `docs/PARSER.md`。
@@ -240,6 +240,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - strategy_revision_id INTEGER NOT NULL DEFAULT 0　—— 生成该快照时的最新策略修订 id（0 表示从未修订）
 - ir TEXT NOT NULL DEFAULT '{}'　—— 该次筛选使用的条件树快照（T-82）
 - ir_version INTEGER NOT NULL DEFAULT 0
+- ir_hash TEXT NOT NULL DEFAULT ''　—— 该次筛选 IR 的规范化 SHA-256 指纹（规范化 version/logic 后计算），与 `strategy_revision_id` 一起识别新旧版本快照
 - evidence TEXT NOT NULL DEFAULT '[]'　—— 该票每个条件的判定明细（字段/操作符/阈值/实际值/是否通过/是否缺数据），T-84 起随快照保存（当前用于诊断，页面默认展示条件漏斗而不是逐票明细）
 - params TEXT NOT NULL DEFAULT '{}'　—— 旧版参数快照（仅兼容）
 - created_at TEXT NOT NULL（ISO8601）
@@ -248,14 +249,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 规则：无选股数据（`no_data`）时不写空快照；历史读取只读快照，不用当前数据重算
 - 规则：`total_picks` 由快照行数派生；与同日 `strategy_metrics` 的手动值可能不同，读取接口同时返回 `metric_total` / `metric_source` 供前端提示
 - 规则（T-84）：`evidence` 在选股时由 IR 求值产生并随快照冻结；历史读取不重算，策略修改不影响历史依据；缺少输入（如无自由流通市值）标记为缺数据且判定不通过
-- 条件漏斗（T-84）：每次选股另存 `selection_funnels(date, strategy_id, funnel, ir_version, created_at)`，`funnel` 为按 IR 顺序的累计计数 `[{field, op, window?, window2?, value, explain, count}]`（`explain` 为服务端生成的中文条件说明，供前端直接展示）——每一项表示「通过该条件及之前所有条件」的票数，最后一项等于 `total_picks`；页面在筛选依据区展示为「非ST 5386 只」形式
+- 条件漏斗（T-84）：每次选股另存 `selection_funnels(date, strategy_id, strategy_revision_id, ir_hash, funnel, ir_version, created_at)`，`funnel` 为按 IR 顺序的累计计数 `[{field, op, window?, window2?, value, explain, count}]`（`explain` 为服务端生成的中文条件说明，供前端直接展示）——每一项表示「通过该条件及之前所有条件」的票数，最后一项等于 `total_picks`；页面在筛选依据区展示为「非ST 5386 只」形式
+- 版本化快照规则：每个策略/交易日快照携带 `strategy_revision_id` + `ir_hash`；0 命中日也通过 `selection_funnels` 行保留版本元数据并视为有效快照。读取 `picks` / `pick-days` 时与策略最新修订及当前 IR 指纹比对，返回 `strategy_revision_id / ir_hash / snapshot_at / has_snapshot / latest_revision_id / stale`（未知或版本不一致即 `stale=true`）。启动迁移 `MigrateSelectionSnapshots` 为旧行回填可从 picks/修订确认的元数据，无法确认的旧 0 命中行保持空版本并视为过期；追踪页展示当前版本/旧版本状态，历史弹窗汇总当前/旧版本/未计算天数并允许补齐历史（只重算缺失或旧版本日期）。
 
 ### backtest_runs / backtest_orders / backtest_daily（策略回测）［已实现·T-88］
 - 回测是可选功能，只由用户显式创建；**不写 strategy_metrics / selection_picks**，不参与定时调度、自动选股和导出指标聚合。
 - `backtest_runs`：id、strategy_id、strategy_name（快照）、revision_id、from_date / to_date、status（pending/running/success/failed/cancelled）、config（交易剧本 JSON）、ir（策略条件树快照）、summary（汇总 JSON）、data_versions（数据完整性快照）、progress_done / progress_total / current_step、error、starred（收藏星标，默认 false）、created_at / started_at / finished_at。
 - `backtest_orders`：run_id、date、code、name、side（buy/add/reduce/clear）、tranche、price、shares、amount、fee、pnl、minute（分钟撮合成交分钟，日线路径为空）、free_float_turnover（成交时点累计实际换手率%，旧记录/无自由流通股本为空）、reason、created_at；只记录实际成交，跳过原因按日汇总在 daily.skips 与 summary.skipped。
 - `backtest_daily`：run_id + date 主键，equity / cash / market_value / positions / signals / buys / adds / sells / drawdown / skips（JSON）。
-- 规则：run 创建后异步执行，逐日更新进度；取消后保留已完成的 orders/daily，并写取消说明；同一用户同时只允许一个 pending/running run。
+- 规则：run 创建后异步执行，逐日更新进度；取消后保留已完成的 orders/daily，并写取消说明；同一用户同时只允许一个 pending/running run。执行超时（30 分钟）或其他失败时保留失败前最后一次 `progress_done / progress_total / current_step`，不重置为 `0/0`；超时错误文本明确标注执行超时。
 
 ### schedule_runs（定时调度执行记录）［已实现］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -455,6 +457,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 幂等：按 `(code, ts)` upsert；重复采集/聚合不产生重复行
 - 抢救入口：`python -m app.rescue_minute --days 3 --batch-size 30 --interval 0.2 [--bse]`（容器内运行；按 `daily_bars` 当日实际交易代码找缺口，可重跑，已齐代码自动跳过；北交所默认跳过，`--bse` 时与新三板一起走正常选源链——新浪覆盖 `bj`，不再依赖东财）
 - 读取：`GET /datasets/minute_bars` 固定排序 `date, code, ts`；`date` / `start` / `end` / `code` / `codes` 过滤；`limit` 上限沿用 5000
+- 回测读取：`DatasourceRepository.MinuteBars` / `MinuteBarsForCodes` 在 `date` + `code` 条件外增加本地交易日 `ts >= 当日 00:00 Asia/Shanghai AND ts < 次日 00:00 Asia/Shanghai` 范围条件，让 TimescaleDB 按 `ts` 裁剪 chunk（避免全表/多 chunk 扫描）；批量接口一次返回当日命中池与持仓股代码的分钟线。
 
 #### 分钟线采集（T-91）
 - 线程：`services/datasource/app/minute_collector.py` 的后台线程随服务启动，`DATASOURCE_INTRADAY_ENABLED`（缺省 true）可关闭；服务关闭时先落盘当前分钟再退出。
@@ -678,8 +681,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PUT    /api/strategies/:id/active ［已实现］　body `{ "is_active": true|false }`；停用不删历史数据、不生成 revision
 - DELETE /api/strategies/:id?confirm=true ［已实现］　未带 confirm 且存在关联数据 409；带 confirm 级联删除
 - GET    /api/strategies/:id/revisions ［已实现］　changed_at 倒序，每条含 detail、ir 与 params 快照
-- GET    /api/strategies/:id/picks ［已实现·T-80/T-101］　查询参数 `date`（必填）、`forward_days`（可选，0–5，缺省 3）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照，`funnel` 为条件漏斗 `[{field, op, window?, window2?, value, explain, count}]`（累计通过票数与服务端中文条件说明），`picks[].evidence` 为逐条件判定明细 `[{field, op, window?, window2?, value, actual, pass, missing?}]`；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404。T-101：`forward_days` 指定「后续表现」列数（命中日之后的交易日数，缺省 3、最多 5）；返回 `forward_dates`（仅包含确有行情的日期）与每只票的 `forward:[{date, close, pct_chg}]`（逐日自身涨跌幅，不计算累计值/相邻差值）；某日无行情的票该日 `close=0`；越界 400。另返回同日指标的手动值 `metric_total / metric_limit_up / metric_failed_limit`，供「显示手动录入」使用
-- GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up}]`，按日期倒序，最多 200 条；快照包含 `selection_funnels` 中已计算但 0 命中的日期（`total=0`），只有未计算的日子不出现在列表中；策略不存在 404
+- GET    /api/strategies/:id/picks ［已实现·T-80/T-101］　查询参数 `date`（必填）、`forward_days`（可选，0–5，缺省 3）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, strategy_revision_id, ir_hash, snapshot_at, has_snapshot, latest_revision_id, stale, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`strategy_revision_id / ir_hash / snapshot_at` 为快照版本元数据（0 命中日来自 funnel 行），`has_snapshot` 表示该日是否已筛选（含 0 命中），`latest_revision_id` 为策略最新修订，`stale` 为快照版本与最新修订/当前 IR 指纹不一致或元数据未知；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照，`funnel` 为条件漏斗 `[{field, op, window?, window2?, value, explain, count}]`（累计通过票数与服务端中文条件说明），`picks[].evidence` 为逐条件判定明细 `[{field, op, window?, window2?, value, actual, pass, missing?}]`；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404。T-101：`forward_days` 指定「后续表现」列数（命中日之后的交易日数，缺省 3、最多 5）；返回 `forward_dates`（仅包含确有行情的日期）与每只票的 `forward:[{date, close, pct_chg}]`（逐日自身涨跌幅，不计算累计值/相邻差值）；某日无行情的票该日 `close=0`；越界 400。另返回同日指标的手动值 `metric_total / metric_limit_up / metric_failed_limit`，供「显示手动录入」使用
+- GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up, strategy_revision_id, ir_hash, snapshot_at, stale, latest_revision_id}]`，按日期倒序，最多 200 条；快照包含 `selection_funnels` 中已计算但 0 命中的日期（`total=0`），只有未计算的日子不出现在列表中；`stale` 规则同 `picks`；策略不存在 404
 
 ### 指标
 - GET  /api/metrics?from=&to=&strategy_id=&source= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate，数字为单策略、省略为未筛选明细；`source=manual|auto` 只看对应来源（回顾页通过「手动 / 自动」切换传入，默认 `auto`）：`auto` 返回自动计算结果——auto 行用当前值，manual 行若有 auto_* 留痕则投影为 source=auto 并使用 auto_* 三列（不返回 corrected_at 与 auto_* 审计字段），从未自动计算的 manual 行不出现；`manual` 返回 manual 行的手动值并保留 auto_*/corrected_at 审计字段；未传 source 返回原始行（当日聚合任一条 auto 则 source=auto）；strategy_id=all 的过滤/投影语义同上；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source
@@ -798,10 +801,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 发布新语法版本不重编主应用、不重启业务服务；不自动改写历史 `strategy_revisions.ir`；回测使用已保存 IR 与交易规则，不受解析服务下线或语法版本变化影响。
 
 ### 策略回测（backtest）［已实现·T-88］
-回测使用独立交易剧本，不复用手动/自动指标表。候选股票仍由选股 IR 产生，但买入/加仓/卖出由交易引擎按配置执行；主应用只读 `datasource` schema。
+回测使用独立交易剧本，不复用手动/自动指标表。每日建仓候选直接取该日策略命中池快照（`selection_picks` / `selection_funnels` 版本元数据），回测路径不再对全市场逐日/逐分钟重新求值策略 IR；买入/加仓/卖出由交易引擎按配置执行；主应用只读 `datasource` schema。
 - 请求 body：`{strategy_id, revision_id?, from, to, config?}`。`revision_id` 省略取最新修订；`config` 省略使用默认打板模板。
+- 命中池解析（本次）：回测开始前对每个纳入回测的建仓交易日解析选定修订的命中池。若所选修订=策略最新修订且 IR 指纹与当前策略一致：读取该日快照，版本元数据一致的直接使用（含 0 命中空池），缺失或 `stale`（旧修订/旧 IR/未知版本）的日期自动走与追踪页「补齐历史」相同的 `RunAutoMetrics` 筛选链路补算并写回当前修订快照与漏斗；补齐进度写入 `current_step`（如「补齐历史筛选 YYYY-MM-DD (k/n)」），已有当前版本快照不重复计算；若筛选所需日线缺失则尝试通过数据源 `daily_bars` 采集补齐，仍失败时该日记明确告警并跳过当日建仓，不伪造命中池。若所选修订不是最新修订（或 IR 与策略当前 IR 不一致）：不覆盖追踪页当前快照，而是按回测选定修订的 IR 通过 `ScreenForRevision` 逐日独立生成该次回测使用的命中池（仅内存缓存，不写 `selection_picks` / `selection_funnels`），并在摘要告警提示。行情缺失与快照缺失分开处理：快照缺失自动补筛选；日线行情缺失先尝试补齐或告警，不把缺失日当有效 0 命中静默忽略。
 - 默认剧本（配置 v2）：`rules` 为有序规则列表，按动作分四组——建仓（`open`）、加仓（`add`）、减仓（`reduce`）、清仓（`clear`）。组内按列表顺序首条命中即执行并停止该组；组间顺序为建仓 → 加仓 → 减仓 → 清仓；建仓只作用于未持仓票，清仓后跳过该票的减仓与加仓。默认模板：建仓 `at_limit_up=true`（打板），加仓 `holding_days=1 且 prev_sealed 且 at_limit_up`，清仓 `holding_days>=2 且 open_limit=false`（开盘）与 `holding_days>=2 且 sealed=false`（收盘）；按当前权益 33%、100 股整手；最多 3 个持仓 / 2 笔同票买入 / 持有 5 个交易日强制卖出。
-- 价格求解（T-104/T-122/本次）：规则未指定 `at` 时按「盘中」求解——从规则与策略 IR 的价格类条件反解候选价（`price`/`pct_chg`/`dist_to_up_pct`/`dist_to_down_pct`/`from_open_pct`/`limit_up`/`limit_down`，以及均线族 `close_vs_ma_pct`/`ma_compare_pct` 的零值与显式阈值反解价、股价穿越均线的 `MA=价格` 边界、均线交叉的 `MA_短=MA_长` 边界），与当日 `[low,high]`、`[跌停价,涨停价]` 求交；`from_open_pct` 的反解价为 `开盘价 × (1 + 阈值/100)`；开盘价在候选内按开盘价成交，否则按距开盘最近的候选价（最先触碰的边界）。`at=open|close` 时只在该时点判断，成交价取开盘/收盘价（跌停规则见下）。分钟数据缺失回退日线时，建仓/加仓/减仓/清仓同样使用该求解价格成交（仍受当日高低价、涨跌停与一字板约束）。
+- 价格求解（T-104/T-122/本次）：规则未指定 `at` 时按「盘中」求解——从规则触发条件的价格类条件反解候选价（`price`/`pct_chg`/`dist_to_up_pct`/`dist_to_down_pct`/`from_open_pct`/`limit_up`/`limit_down`，以及均线族 `close_vs_ma_pct`/`ma_compare_pct` 的零值与显式阈值反解价、股价穿越均线的 `MA=价格` 边界、均线交叉的 `MA_短=MA_长` 边界），与当日 `[low,high]`、`[跌停价,涨停价]` 求交；建仓/加仓/减仓/清仓求解不再重复求值策略 IR（命中池已在筛选阶段决定）；`from_open_pct` 的反解价为 `开盘价 × (1 + 阈值/100)`；开盘价在候选内按开盘价成交，否则按距开盘最近的候选价（最先触碰的边界）。`at=open|close` 时只在该时点判断，成交价取开盘/收盘价（跌停规则见下）。分钟数据缺失回退日线时，建仓/加仓/减仓/清仓同样使用该求解价格成交（仍受当日高低价、涨跌停与一字板约束）。
 - 减仓（T-104）：`fraction` 为可卖份额的比例（0,1]，按 lot FIFO 扣减成本；可卖份额受 T+1 限制；不足一手记 `reduce_too_small`。清仓卖出全部可卖份额，剩余当日买入份额保留并记 `t1_locked`。
 - 涨跌停价（T-103）：`limitRatio(board, is_st, date)` —— 北交所 30%、创业板/科创板 20%、主板 ST 在 2026-07-06 前 5%、之后 10%、主板非 ST 10%；涨跌停价 = 前收 × (1 ± 比例) 四舍五入到分；前收 ≤ 0 不参与判定。成交与条件字段统一使用这组价格，不再用固定百分比近似。
 - 成交假设（T-103）：`config.fill.mode` 目前仅 `touch`（盘中触及涨停价即成交，要求 `high >= 涨停价`、`low < 涨停价`、`open < 涨停价`）；一字涨停、开盘即涨停不成交，建仓与加仓均适用（缺分钟数据回退日线时，加仓同样跳过并记 `open_limit`）。卖出：开盘价高于跌停价按开盘价成交；收盘价等于跌停价但当日开过板（`high > 跌停价`）按跌停价成交；一字跌停不成交。T+1 按批次：可卖份额 = 买入日早于当日的股数；存在当日买入份额时本期整仓卖出跳过并记 `t1_locked`（部分卖出在 T-105）。停牌不成交。
@@ -810,13 +814,13 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 执行字段（T-106/T-122/本次）：交易条件新增 `open_pct`、`high_pct`、`low_pct`、`amplitude`、`high_ratio`、`turnover`、`free_float_turnover`（实际换手率%，自由流通口径 `成交量 ÷ 自由流通股本 × 100`，不使用总股本/总市值口径；仅 `trade_trigger` 域、`known_at=intraday`、缺失按不满足处理；分钟撮合按截至触发时点的累计分钟成交量计算，`at=open` 取首分钟累计、`at=close` 取全部分钟累计，日线模式或缺少分钟数据回退日线时按当日全天成交量近似并在摘要告警；schema `help` 说明口径）、`amount`、`free_float_mktcap`、`from_open_pct`（距开盘涨幅%，计算 `(触达价 - 当日开盘价) / 当日开盘价 × 100`，有符号，开盘价为 0 视为缺失，仅 `trade_trigger` 域且 `known_at=intraday`），以及 `total_mktcap`（总市值亿元，随触发价按总股本重算，选股/回测双域）、均线族 `close_vs_ma_pct`、`ma_compare_pct`、`price_cross_up_ma`、`price_cross_down_ma`、`ma_cross_up`、`ma_cross_down`（同时属于 `screening` 与 `trade_trigger`，`known_at=intraday`，均按当前触发价 `P` 动态计算，周期预设与缺失语义同选股，支持 `window`/`window2`；回测窗口规划同时收集策略 IR 与交易规则触发条件的窗口，提前加载前 N 日收盘数据/`limit_pool` 历史事件窗口）；单位统一为「涨幅/振幅/换手率 = %，成交额与自由流通市值 = 亿元，最高/昨收 = 倍数」，`dist_to_up_pct`/`dist_to_down_pct` 也按 % 展示，不再使用「点」。`amount`/`turnover` 缺失时条件不成立。
 - 前一日策略封板率（本次）：交易条件新增 `prev_strategy_seal_rate`（中文名「前一日策略封板率(%)」，`number`，操作符同数值字段，仅 `trade_trigger` 域、`known_at=open`、缺失按不满足处理）：按回测所选策略 IR 用与自动选股/自动指标相同口径计算前一交易日策略 picks 的 `涨停 / (涨停 + 炸板) × 100`（历史炸板含无 `failed` 行日期的日线补算），不读手动修正值、不受当前自动指标表是否已补齐影响；前一交易日无数据或无涨停/炸板样本视为缺失，条件不触发；回测首日预热加载 T-1 输入，后续复用前一日统计。
 - 条件引擎：`{logic: and|or, conditions:[{field, op, value, window?, window2?}]}`，操作符 `eq/neq/gt/gte/lt/lte/in/between`。规则结构 `{id, action, at?, trigger, fraction?}`；`action` 为 `open|add|reduce|clear`，`at` 为 `open|close` 或省略（盘中），`fraction` 仅减仓使用。
-- 撮合级别（T-106/本次）：`config.execution.level` 为 `daily|minute|auto`，缺省 `daily`（旧配置不变；界面默认 `auto`）。`minute`/`auto` 有分钟数据时直接走逐分钟撮合，不再先用日线全天上下文预过滤条件；按时间顺序评估规则，`at=open` 只取第一分钟、`at=close` 只取最后一分钟。每分钟的交易上下文使用截至该分钟的可见数据：最高/最低/振幅/最高涨幅/触板等由当前分钟及之前分钟累计极值计算，换手率按 `累计分钟成交量 ÷ 当日流通股本` 折算，实际换手率按 `累计分钟成交量 ÷ 自由流通股本 × 100` 计算，成交额按分钟累计成交额（缺失时用分钟典型价×成交量估算）计算；`free_float_turnover`/`turnover`/`amount` 等字段不使用当日未来成交量。1 分钟 OHLC 近似：买单在分钟 `low >= 涨停价`（整分钟封死）时不可成交，分钟 `high >= 涨停价` 且 `low < 涨停价` 时允许在该分钟以涨停价尝试打板；卖单在分钟 `high <= 跌停价` 时不可成交，分钟 `low <= 跌停价` 且 `high > 跌停价` 时允许以跌停价尝试成交；`at=open` 开盘涨停/跌停不参与成交。成交价滑点按成交分钟当分钟最高/最低价封顶，不再按全天高低价。某只票当日无分钟数据时回退日线近似，并在 `summary.warnings` 标注降级的交易日数；订单 `reason` 为 `rule:<id>@daily` 或 `rule:<id>@minute`，可追溯该笔成交走的哪条路径；前端按运行配置把规则还原成可读文字（如「建仓：触及涨停价 = 是（分钟）」）。回测运行记录保存完整 `config`（规则、仓位、费用、撮合级别），详情页可展开「本次配置（可回溯）」查看；成交明细行可点击打开该股当日 K 线。
+- 撮合级别（T-106/本次）：`config.execution.level` 为 `daily|minute|auto`，缺省 `daily`（旧配置不变；界面默认 `auto`）。每日分钟数据只对当日命中池候选与持仓股按代码批量读取一次（`MinuteBarsForCodes`），查询同时带 `date` 与 `Asia/Shanghai` 当日 `ts` 半开区间以触发 TimescaleDB chunk 裁剪，不再对全市场逐票查询分钟线；`minute`/`auto` 有分钟数据时直接走逐分钟撮合，不再先用日线全天上下文预过滤条件；按时间顺序评估规则，`at=open` 只取第一分钟、`at=close` 只取最后一分钟。每分钟的交易上下文使用截至该分钟的可见数据：最高/最低/振幅/最高涨幅/触板等由当前分钟及之前分钟累计极值计算，换手率按 `累计分钟成交量 ÷ 当日流通股本` 折算，实际换手率按 `累计分钟成交量 ÷ 自由流通股本 × 100` 计算，成交额按分钟累计成交额（缺失时用分钟典型价×成交量估算）计算；`free_float_turnover`/`turnover`/`amount` 等字段不使用当日未来成交量。1 分钟 OHLC 近似：买单在分钟 `low >= 涨停价`（整分钟封死）时不可成交，分钟 `high >= 涨停价` 且 `low < 涨停价` 时允许在该分钟以涨停价尝试打板；卖单在分钟 `high <= 跌停价` 时不可成交，分钟 `low <= 跌停价` 且 `high > 跌停价` 时允许以跌停价尝试成交；`at=open` 开盘涨停/跌停不参与成交。成交价滑点按成交分钟当分钟最高/最低价封顶，不再按全天高低价。某只票当日无分钟数据时回退日线近似，并在 `summary.warnings` 标注降级的交易日数；订单 `reason` 为 `rule:<id>@daily` 或 `rule:<id>@minute`，可追溯该笔成交走的哪条路径；前端按运行配置把规则还原成可读文字（如「建仓：触及涨停价 = 是（分钟）」）。回测运行记录保存完整 `config`（规则、仓位、费用、撮合级别），详情页可展开「本次配置（可回溯）」查看；成交明细行可点击打开该股当日 K 线。
 - 配置版本：`config.version=2`，`config.fill.mode` 缺省 `touch`（非法值 400）。版本 1 的 `entry/add/exit` 在创建时迁移为 `rules`（`entry→open`、`add→add`、`exit→clear`，并给 entry/add 补 `at_limit_up=true` 以保持旧的打板语义），迁移后结果与 v1 一致；旧运行记录仍可读取。
 - 日内风控（本次）：`config.intraday_guard` 可选 `{failed_board_stop, min_board_fills}`（默认 `false` / `1`，旧配置缺省关闭、结果不变；`min_board_fills` 规范化为 ≥1，非法 400）。开启后，当日成交价触及涨停价的打板成交（建仓与加仓均计数、同一只票多次加仓按笔累计）达到 `min_board_fills` 笔后，每次尝试后续 `open`/`add` 前检查当日已成交打板标的是否已有炸板：分钟模式看成交分钟之后的分钟 `low < 涨停价`，日线/回退模式看 `close < 涨停价`（成交时已封住且后续未破板不算）；一旦炸板则当日后续建仓/加仓全部跳过并在跳过原因记 `day_broken_board`（页面显示「当日炸板熔断」），`reduce`/`clear` 仍允许执行。`min_board_fills=1` 表示第一笔打板炸板即停止后续买入；`N>1` 允许前 N 笔打板成交后再启用检查。
 - 数据完整性：T、T+1、T+2 三个交易日每天至少 100 行 `daily_bars`（与筛选历史就绪门槛一致），且 T-1 的 `limit_pool` 为 success（默认要求）时纳入回测；全市场覆盖低于 `completeness_ratio`（默认 0.9）的交易日不再跳过，而是按现有数据回测并在 `summary.warnings` 提示低覆盖交易日数量。开始日期前需预留给策略窗口使用的历史数据。
 - 费用（T-105）：佣金（默认 0.00025，最低 5 元）、过户费（0.00001，双边）、印花税（0.0005，卖出）；`fees.slippage` 为成交价滑点比例（0.001 = 0.1%），买入价 ×(1+slippage)、卖出价 ×(1−slippage)，并分别以当日最高/最低价、涨停/跌停价封顶；费用按成交金额计入。
 - 资金与仓位（T-105）：初始资金默认 1,000,000。每笔建仓/加仓可用规则自带 `size`（`{type:"pct"|"amount", value}`，pct 相对当前权益、amount 为固定金额）；未配置时用 `size.default_position_pct`，再缺省回退 `size.equity_pct`。买入前依次受限于：单票市值 ≤ 权益 × `max_position_pct`、总持仓市值 ≤ 权益 × `max_total_pct`、可用现金；股数向下取整到 `lot`，不足一手不成交并记 `no_cash`/`max_position`/`max_total`。`allow_add_on_entry_day` 控制建仓当天是否允许加仓（默认 false）。减仓/清仓卖出可卖份额，T+1 约束不变。
-- 候选顺序：同一天通过选股 IR 与建仓规则的命中池随机打乱（随机种子由 run id 与日期确定，同一运行可复现、不同运行独立抽取），依次尝试直到现金/最大持仓约束；不再按连板数、开盘涨幅或代码排序。
+- 候选顺序：同一天只遍历当日策略命中池中未持仓的候选，并使用建仓规则选出的信号在池内随机打乱（先按代码排序后随机，随机种子由 run id 与日期确定，同一运行可复现、不同运行独立抽取），依次尝试直到现金/最大持仓约束；非命中池股票不会进入建仓候选，也不会触发分钟数据查询；不再按连板数、开盘涨幅或代码排序。
 - 结果：`summary` 含初始/期末权益、总收益、年化、最大回撤、交易数、胜负、胜率、平均/中位收益、盈亏比、平均持有天数、信号/买入/加仓/卖出数、T+1/T+2 封板延续计数、跳过原因；`backtest_daily` 为逐日权益/回撤，`backtest_orders` 为成交明细。
 - 前端 `/backtest`：左侧配置候选策略/修订/区间/资金/费用与四组买卖条件（建仓/加仓/减仓/清仓，组内可排序），并提供「日内风控：打板炸板熔断」开关与允许打板成交笔数 N 配置；规则编辑器字段、操作符、值控件、板块与收盘时点限制由 `GET /api/ir/schema` 动态生成（含「前一日策略封板率(%)」）；右侧自上而下为运行信息与汇总（含「本次配置（可回溯）」与买卖统计）、收益曲线、成交明细与跳过原因；收益曲线卡片可在「收益率」（相对初始资金的累计收益率，默认）与「资金」（权益金额）之间切换，保留入场动画，只展示所选运行 `from~to` 区间内的交易日（标题显示起止日期与交易日数，tooltip 显示完整日期）；切换运行记录时先清空上一条记录的结果并忽略过期响应，避免上一条曲线残留。左侧配置列禁止横向溢出，规则行在窄宽度下换行。桌面端页面固定、右侧整列与成交表各自滚动，成交明细卡片给固定约 420px 高的可视区域（表头吸顶、内部滚动），不再被上方卡片挤扁；手机端提供「配置与记录 / 回测结果」标签切换，配置字段/规则折叠展示，收益曲线与成交卡片列表可自然滚动。顶部固定标注「回测 · 模拟」。
 - 成交明细与 K 线（T-106/本次）：成交行可点击打开该股当日个股详情（含日 K）；明细表展示成交分钟与实际换手率（本次新增，供核对分钟累计换手是否满足条件；日线/回退路径分别显示空与全天近似并带说明提示，旧记录显示 `—`）；详情 K 线支持悬停读数（开盘/最高/最低/收盘/涨跌幅/成交量/成交额/涨停跌停状态），涨停、跌停、炸板分别用金/蓝/紫标记（普通涨跌仍为红绿）；从回测打开时按该股在该次运行的成交标注 `B`（买入）、`S`（卖出）、`T`（同日买卖）。
@@ -831,10 +835,10 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - DELETE /api/backtests/:id　［已实现·T-88］　删除 run 及其 orders/daily；不存在 404。
 
 ### 策略筛选历史回填（screening jobs，T-99）［已实现］
-按交易日区间逐日运行现有筛选引擎（`RunAutoMetrics`），把 `selection_picks` 快照历史补齐；单 worker 串行、可续跑、可在日期边界取消。
+按交易日区间逐日运行现有筛选引擎（`RunAutoMetrics`），把 `selection_picks` 快照历史补齐；单 worker 串行、可续跑、可在日期边界取消。补齐只计算当前修订快照缺失或 `stale` 的日期，已有当前版本快照（含 0 命中日）跳过并在 `skipped_detail` 记「快照已是最新版本」，不重复计算。
 - `screening_jobs`（用户 schema）：`id / trigger / status(pending|running|success|partial|failed|cancelled) / from_date / to_date / strategy_ids(JSON) / total_days / done_days / skipped_days / failed_days / current_day / skipped_detail(JSON) / error / created_at / started_at / finished_at / updated_at`
-- 规则：只处理「数据齐全」的交易日（按契约判定），不齐的日子跳过并记 `skipped_detail`（如 `2026-12-08: data incomplete (daily_bars)`）；不伪造快照。同一策略同一天重跑覆盖该日快照，幂等。同一时刻只允许一个 pending/running 作业；重启把遗留 running 复位为 pending 并从 `done_days` 继续。
-- 自愈：进程启动时检查最近 3 个交易日，缺失快照且数据齐全则补算一次；每日会话成功后的当日筛选保持原有逻辑。
+- 规则：只处理「数据齐全」的交易日（按契约判定），不齐的日子跳过并记 `skipped_detail`（如 `2026-12-08: data incomplete (daily_bars)`）；不伪造快照。缺失或旧版本快照按当前策略修订重算覆盖该日快照及版本元数据，幂等；已有当前版本快照（含 0 命中日）跳过。同一时刻只允许一个 pending/running 作业；重启把遗留 running 复位为 pending 并从 `done_days` 继续。
+- 自愈：进程启动时检查最近 3 个交易日，任一启用策略缺少当前修订快照（含版本过期）且数据齐全则补算一次；每日会话成功后的当日筛选保持原有逻辑。
 - API：`POST /api/screening/jobs {from,to,strategy_ids?}`（202；区间无交易日/非法 400，已有作业 409 `screening_in_progress`）、`GET /api/screening/jobs?limit=`、`GET /api/screening/jobs/:id`、`POST /api/screening/jobs/:id/cancel`
 
 ### 定时调度（schedule）［已实现］

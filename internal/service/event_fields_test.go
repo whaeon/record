@@ -218,7 +218,7 @@ func TestMinuteEntryIgnoresDailyTurnoverPrefilter(t *testing.T) {
 	}
 	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
-	e.processDay("2026-12-15", 0, input, true)
+	e.processDay("2026-12-15", 0, input, true, nil)
 	if e.buys != 1 || len(e.orders) != 1 {
 		t.Fatalf("buys=%d orders=%d, want 1/1 (daily %v%% must not prefilter minute entry)", e.buys, len(e.orders), *bar.FreeFloatTurnover)
 	}
@@ -260,7 +260,7 @@ func TestMinuteTurnoverRejectsOverLimitAtTouchMinute(t *testing.T) {
 	}
 	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
-	e.processDay("2026-12-15", 0, input, true)
+	e.processDay("2026-12-15", 0, input, true, nil)
 	if e.buys != 0 || len(e.orders) != 0 {
 		t.Fatalf("buys=%d orders=%d, want 0 (cumulative turnover 27%% at touch must reject)", e.buys, len(e.orders))
 	}
@@ -344,7 +344,7 @@ func TestMinuteSlippageCappedByMinuteHigh(t *testing.T) {
 	}
 	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
-	e.processDay("2026-12-15", 0, input, true)
+	e.processDay("2026-12-15", 0, input, true, nil)
 	if e.buys != 1 || len(e.orders) != 1 || e.orders[0].Price != 10.55 {
 		t.Fatalf("order = %+v, want fill capped at minute high 10.55 not day high", e.orders)
 	}

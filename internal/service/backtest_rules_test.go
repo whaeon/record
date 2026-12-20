@@ -64,7 +64,7 @@ func TestPriceCandidatesFromConditions(t *testing.T) {
 		{Field: "dist_to_down_pct", Op: "lte", Value: 3.0},
 		{Field: "from_open_pct", Op: "gte", Value: 4.0},
 	}}
-	got := priceCandidates(rule, model.StrategyIR{}, bar, 11, 9)
+	got := priceCandidates(rule, bar, 11, 9)
 	foundPct, foundDist, foundFromOpen := false, false, false
 	for _, p := range got {
 		if p == 10.5 {
@@ -184,7 +184,7 @@ func TestAddSkipsOneWordLimitUp(t *testing.T) {
 	input := &SelectionInput{Bars: map[string]model.SelectionBar{
 		"000001": {Code: "000001", Board: "main", PreClose: 10, Open: 11, High: 11, Low: 11, Close: 11},
 	}}
-	e.processDay("2026-12-11", 1, input, false)
+	e.processDay("2026-12-11", 1, input, false, nil)
 	if e.adds != 0 || e.positions["000001"].Tranches != 1 {
 		t.Fatalf("adds=%d tranches=%d, want 0/1 on a one-word board", e.adds, e.positions["000001"].Tranches)
 	}
@@ -250,7 +250,7 @@ func TestGroupOrderClearBeforeAdd(t *testing.T) {
 	input := &SelectionInput{Bars: map[string]model.SelectionBar{
 		"000001": {Code: "000001", Board: "main", PreClose: 10, Open: 10.5, High: 10.8, Low: 10.4, Close: 10.6},
 	}}
-	e.processDay("2026-12-11", 1, input, false)
+	e.processDay("2026-12-11", 1, input, false, nil)
 	if e.adds != 0 {
 		t.Fatalf("adds = %d, want 0 (clear has higher priority)", e.adds)
 	}
@@ -327,7 +327,7 @@ func TestAddOnEntryDayFlag(t *testing.T) {
 			Lots: []btLot{{Date: "2026-12-10", Shares: 1000, Cost: 10_000}},
 		}
 		input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
-		e.processDay("2026-12-10", 0, input, false)
+		e.processDay("2026-12-10", 0, input, false, nil)
 		return e.adds
 	}
 	if got := run(false); got != 0 {

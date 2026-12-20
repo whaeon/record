@@ -154,6 +154,21 @@ func (r *BacktestRepository) Finalize(
 	return err
 }
 
+// FinalizePreserveProgress writes a terminal status without overwriting the
+// last reported progress/current_step. Failure paths use it so a timeout keeps
+// the day it was working on visible instead of resetting the UI to 0/0.
+func (r *BacktestRepository) FinalizePreserveProgress(
+	ctx context.Context, id int64, status string, summary model.BacktestSummary,
+	errorText, at string,
+) error {
+	_, err := q(ctx, r.db).ExecContext(ctx,
+		`UPDATE backtest_runs
+		 SET status=$2, summary=$3, error=$4, finished_at=$5
+		 WHERE id=$1`,
+		id, status, encodeJSON(summary), errorText, at)
+	return err
+}
+
 func (r *BacktestRepository) Cancel(ctx context.Context, id int64, at string) (bool, error) {
 	res, err := q(ctx, r.db).ExecContext(ctx,
 		`UPDATE backtest_runs SET status='cancelled', finished_at=$2
