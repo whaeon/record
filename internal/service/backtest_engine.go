@@ -890,7 +890,7 @@ func (t tradeConditionContext) Number(field string, window, window2 int) (float6
 	return 0, false
 }
 
-func (t tradeConditionContext) Bool(field string, window, window2 int) (bool, bool) {
+func (t tradeConditionContext) Bool(field string, window, window2, offset int) (bool, bool) {
 	c := t.c
 	switch field {
 	case "price_cross_up_ma":

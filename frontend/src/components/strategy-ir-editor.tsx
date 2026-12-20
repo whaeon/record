@@ -229,6 +229,19 @@ export function StrategyIREditor({
       core = renderNumberValue(c, index)
     }
     if (!meta.window) return core
+    const offsetControl = meta.offset_support ? (
+      <Select
+        size="sm"
+        width="auto"
+        value={String(c.offset ?? 0)}
+        onChange={(v) => update(index, { offset: Number(v) })}
+        options={[
+          { value: "0", label: "近（含当日）" },
+          { value: "1", label: "前（不含当日）" },
+        ]}
+        aria-label="统计范围"
+      />
+    ) : null
     const windowControl = (key: "window" | "window2", label: string) => {
       const value = c[key] ?? defaultWindowFor(meta, key === "window2")
       if (meta.windows && meta.windows.length > 0) {
@@ -248,7 +261,7 @@ export function StrategyIREditor({
       }
       return (
         <div className="flex items-center gap-1">
-          <span className="text-xs text-muted-foreground">近</span>
+          {meta.offset_support ? offsetControl : <span className="text-xs text-muted-foreground">近</span>}
           <Input
             type="number"
             value={String(value)}

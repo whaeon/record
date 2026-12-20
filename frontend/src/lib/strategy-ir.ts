@@ -11,12 +11,26 @@ function fmtNumber(v: unknown): string {
 export function explainCondition(c: StrategyCondition, schema?: IRSchema | null): string {
   const meta = findFieldMeta(schema, c.field)
   let field = meta?.label ?? c.field
+  const offsetPrefix = c.offset === 1 ? "前" : "近"
   if (c.field === "close_vs_ma_pct" && c.window) {
     field = `股价相对${c.window}日均线(%)`
   } else if (c.field === "ma_compare_pct" && c.window && c.window2) {
     field = `${c.window}日线相对${c.window2}日线(%)`
   } else if (c.window && meta?.window) {
-    field = `近${c.window}日${meta.label}`
+    field = `${offsetPrefix}${c.window}日${meta.label}`
+  }
+  const directSym = SELECTION_OP_LABELS[c.op]
+  if (
+    typeof c.value === "number" &&
+    c.value === 0 &&
+    ["gt", "gte", "lt", "lte"].includes(c.op)
+  ) {
+    if (c.field === "ma_compare_pct" && c.window && c.window2) {
+      return `${c.window}日线 ${directSym} ${c.window2}日线`
+    }
+    if (c.field === "close_vs_ma_pct" && c.window) {
+      return `股价 ${directSym} ${c.window}日均线`
+    }
   }
   if (c.op === "between") {
     const pair = Array.isArray(c.value) ? (c.value as unknown[]) : []
@@ -38,10 +52,10 @@ export function explainCondition(c: StrategyCondition, schema?: IRSchema | null)
       const want = c.op === "neq" ? !c.value : c.value
       const base = c.window
         ? c.field === "had_consecutive_board"
-          ? `近${c.window}日曾连板`
+          ? `${offsetPrefix}${c.window}日曾连板`
           : c.field === "had_limit_up"
-            ? `近${c.window}日曾涨停`
-            : `近${c.window}日有跌停`
+            ? `${offsetPrefix}${c.window}日曾涨停`
+            : `${offsetPrefix}${c.window}日有跌停`
         : field
       if (want) return base
       if (c.field === "had_consecutive_board") return base.replace("曾连板", "未连板")
@@ -90,9 +104,13 @@ export function conditionText(
     op: string
     window?: number
     window2?: number
+    offset?: number
     value: unknown
   },
   schema?: IRSchema | null
 ): string {
-  return explainCondition({ field: c.field, op: c.op, window: c.window, window2: c.window2, value: c.value }, schema)
+  return explainCondition(
+    { field: c.field, op: c.op, window: c.window, window2: c.window2, offset: c.offset, value: c.value },
+    schema
+  )
 }

@@ -15,6 +15,7 @@ export type IRFieldMeta = {
   window2?: boolean
   windows?: number[]
   options?: IRBoardOption[]
+  offset_support?: boolean
   missing: string
   explain: string
   help?: string

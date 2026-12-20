@@ -359,18 +359,22 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 
 	if len(eventWindows) > 0 {
 		starts := make(map[int]string, len(eventWindows))
+		prevStarts := make(map[int]string, len(eventWindows))
+		prevEnd := nthTradingDayBack(date, 1)
 		earliest := ""
 		for _, w := range eventWindows {
 			if w < 1 {
 				continue
 			}
 			start := nthTradingDayBack(date, w-1)
-			if start == "" {
+			prevStart := nthTradingDayBack(date, w)
+			if start == "" || prevStart == "" {
 				continue
 			}
 			starts[w] = start
-			if earliest == "" || start < earliest {
-				earliest = start
+			prevStarts[w] = prevStart
+			if earliest == "" || prevStart < earliest {
+				earliest = prevStart
 			}
 		}
 		if earliest != "" {
@@ -382,47 +386,73 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 			if serr != nil {
 				return nil, serr
 			}
+			type eventWindowSpec struct {
+				offset     int
+				start, end string
+				from, to   int
+			}
 			for _, w := range eventWindows {
 				start, ok := starts[w]
 				if !ok {
 					continue
 				}
-				complete := true
-				for i := 0; i < w; i++ {
-					d := nthTradingDayBack(date, i)
-					if d == "" || statuses[d] != "success" {
-						complete = false
-						break
-					}
+				specs := []eventWindowSpec{
+					{offset: 0, start: start, end: date, from: 0, to: w - 1},
+					{offset: 1, start: prevStarts[w], end: prevEnd, from: 1, to: w},
 				}
-				consecutive := make(map[string]bool)
-				limitUp := make(map[string]bool)
-				limitDown := make(map[string]bool)
-				for _, ev := range events {
-					if ev.Date < start || ev.Date > date {
+				for _, spec := range specs {
+					if spec.end == "" {
 						continue
 					}
-					switch ev.Status {
-					case "limit_up":
-						limitUp[ev.Code] = true
-						if ev.ConsecutiveCount != nil && *ev.ConsecutiveCount >= 2 {
-							consecutive[ev.Code] = true
+					complete := true
+					for i := spec.from; i <= spec.to; i++ {
+						d := nthTradingDayBack(date, i)
+						if d == "" || statuses[d] != "success" {
+							complete = false
+							break
 						}
-					case "limit_down":
-						limitDown[ev.Code] = true
 					}
-				}
-				for code, bar := range input.Bars {
-					if bar.LimitEvents == nil {
-						bar.LimitEvents = map[int]model.LimitEventSnapshot{}
+					consecutive := make(map[string]bool)
+					limitUp := make(map[string]bool)
+					limitDown := make(map[string]bool)
+					for _, ev := range events {
+						if ev.Date < spec.start || ev.Date > spec.end {
+							continue
+						}
+						switch ev.Status {
+						case "limit_up":
+							limitUp[ev.Code] = true
+							if ev.ConsecutiveCount != nil && *ev.ConsecutiveCount >= 2 {
+								consecutive[ev.Code] = true
+							}
+						case "limit_down":
+							limitDown[ev.Code] = true
+						}
 					}
-					bar.LimitEvents[w] = model.LimitEventSnapshot{
-						Complete:            complete,
-						HadConsecutiveBoard: consecutive[code],
-						HadLimitUp:          limitUp[code],
-						HadLimitDown:        limitDown[code],
+					for code, bar := range input.Bars {
+						if spec.offset == 0 {
+							if bar.LimitEvents == nil {
+								bar.LimitEvents = map[int]model.LimitEventSnapshot{}
+							}
+							bar.LimitEvents[w] = model.LimitEventSnapshot{
+								Complete:            complete,
+								HadConsecutiveBoard: consecutive[code],
+								HadLimitUp:          limitUp[code],
+								HadLimitDown:        limitDown[code],
+							}
+						} else {
+							if bar.PrevLimitEvents == nil {
+								bar.PrevLimitEvents = map[int]model.LimitEventSnapshot{}
+							}
+							bar.PrevLimitEvents[w] = model.LimitEventSnapshot{
+								Complete:            complete,
+								HadConsecutiveBoard: consecutive[code],
+								HadLimitUp:          limitUp[code],
+								HadLimitDown:        limitDown[code],
+							}
+						}
+						input.Bars[code] = bar
 					}
-					input.Bars[code] = bar
 				}
 			}
 		}
@@ -575,7 +605,7 @@ func evaluateFunnel(ir model.StrategyIR, bars map[string]model.SelectionBar) []m
 	steps := make([]model.FunnelStep, len(ir.Conditions))
 	for i, c := range ir.Conditions {
 		steps[i] = model.FunnelStep{
-			Field: c.Field, Op: c.Op, Window: c.Window, Window2: c.Window2,
+			Field: c.Field, Op: c.Op, Window: c.Window, Window2: c.Window2, Offset: c.Offset,
 			Value: c.Value, Explain: condition.ExplainCondition(c),
 		}
 	}
@@ -605,8 +635,8 @@ func EvaluateIR(ir model.StrategyIR, b model.SelectionBar) (bool, []model.Condit
 	ok, raw := condition.EvaluateGroup(ir.Logic, ir.Conditions, selectionConditionContext{bar: b})
 	for _, r := range raw {
 		results = append(results, model.ConditionResult{
-			Field: r.Field, Op: r.Op, Window: r.Window, Window2: r.Window2, Value: r.Value,
-			Actual: r.Actual, Pass: r.Pass, Missing: r.Missing,
+			Field: r.Field, Op: r.Op, Window: r.Window, Window2: r.Window2, Offset: r.Offset,
+			Value: r.Value, Actual: r.Actual, Pass: r.Pass, Missing: r.Missing,
 		})
 	}
 	return ok, results
@@ -665,7 +695,7 @@ func (c selectionConditionContext) Number(field string, window, window2 int) (fl
 	return 0, false
 }
 
-func (c selectionConditionContext) Bool(field string, window, window2 int) (bool, bool) {
+func (c selectionConditionContext) Bool(field string, window, window2, offset int) (bool, bool) {
 	switch field {
 	case model.FieldPrevLimitUp:
 		return c.bar.PrevLimitUp, true
@@ -682,17 +712,23 @@ func (c selectionConditionContext) Bool(field string, window, window2 int) (bool
 	case model.FieldMACrossDown:
 		return maCrossFrom(c.bar.MAWindows, window, window2, c.bar.Close, false)
 	case model.FieldHadConsecutive:
-		return limitEventValue(c.bar, window, "consecutive")
+		return limitEventValue(c.bar, window, offset, "consecutive")
 	case model.FieldHadLimitUp:
-		return limitEventValue(c.bar, window, "limit_up")
+		return limitEventValue(c.bar, window, offset, "limit_up")
 	case model.FieldHadLimitDown:
-		return limitEventValue(c.bar, window, "limit_down")
+		return limitEventValue(c.bar, window, offset, "limit_down")
 	}
 	return false, false
 }
 
-func limitEventValue(b model.SelectionBar, window int, kind string) (bool, bool) {
-	snap, ok := b.LimitEvents[window]
+func limitEventValue(b model.SelectionBar, window, offset int, kind string) (bool, bool) {
+	var snap model.LimitEventSnapshot
+	var ok bool
+	if offset == 1 {
+		snap, ok = b.PrevLimitEvents[window]
+	} else {
+		snap, ok = b.LimitEvents[window]
+	}
 	if !ok {
 		return false, false
 	}

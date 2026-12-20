@@ -36,6 +36,10 @@ func TestSelectionLimitEventWindows(t *testing.T) {
 			15: {Complete: true, HadLimitDown: true},
 			20: {Complete: false},
 		},
+		PrevLimitEvents: map[int]model.LimitEventSnapshot{
+			8: {Complete: true, HadLimitUp: true},
+			9: {Complete: true},
+		},
 	}
 	if ok, _ := EvaluateIR(irField("had_consecutive_board", "eq", 6, true), bar); !ok {
 		t.Fatal("window 6 had_consecutive should pass")
@@ -67,6 +71,26 @@ func TestSelectionLimitEventWindows(t *testing.T) {
 	}
 	if ok, res := EvaluateIR(irField("had_limit_up", "eq", 20, true), bar); ok || len(res) != 1 || !res[0].Missing {
 		t.Fatalf("incomplete window had_limit_up should be missing: ok=%v res=%+v", ok, res)
+	}
+	// offset=1 ("前 N 日") reads PrevLimitEvents and excludes the screening day.
+	prevBar := model.SelectionBar{
+		Code: "000001", Board: "main",
+		LimitEvents: map[int]model.LimitEventSnapshot{
+			8: {Complete: true, HadLimitUp: true},
+		},
+		PrevLimitEvents: map[int]model.LimitEventSnapshot{
+			8: {Complete: true},
+		},
+	}
+	offsetIR := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: "had_limit_up", Op: "eq", Window: 8, Offset: 1, Value: true},
+	}}
+	if ok, _ := EvaluateIR(offsetIR, prevBar); ok {
+		t.Fatal("前8日 should not use today-inclusive events")
+	}
+	prevBar.PrevLimitEvents[8] = model.LimitEventSnapshot{Complete: true, HadLimitUp: true}
+	if ok, _ := EvaluateIR(offsetIR, prevBar); !ok {
+		t.Fatal("前8日 should match previous-day-only event window")
 	}
 }
 

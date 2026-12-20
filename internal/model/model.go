@@ -305,9 +305,12 @@ type SelectionBar struct {
 	WindowAmplitude map[int]float64
 	// MAWindows maps moving-average period -> prior-close sums for dynamic MA checks.
 	MAWindows map[int]MASnapshot
-	// LimitEvents maps window length -> limit-up consecutive-board / limit-down
-	// facts over that window for the screening date.
+	// LimitEvents maps window length -> limit-up / consecutive-board / limit-down
+	// facts over the recent window ending on the screening date (includes today).
 	LimitEvents map[int]LimitEventSnapshot
+	// PrevLimitEvents maps window length -> the same facts over the previous N
+	// trading days ending the day before the screening date (excludes today).
+	PrevLimitEvents map[int]LimitEventSnapshot
 }
 
 // MinuteBar is one intraday minute used by minute-level backtest execution.
@@ -328,6 +331,7 @@ type ConditionResult struct {
 	Op      string `json:"op"`
 	Window  int    `json:"window,omitempty"`
 	Window2 int    `json:"window2,omitempty"`
+	Offset  int    `json:"offset,omitempty"`
 	Value   any    `json:"value"`
 	Actual  any    `json:"actual"`
 	Pass    bool   `json:"pass"`
@@ -341,6 +345,7 @@ type FunnelStep struct {
 	Op      string `json:"op"`
 	Window  int    `json:"window,omitempty"`
 	Window2 int    `json:"window2,omitempty"`
+	Offset  int    `json:"offset,omitempty"`
 	Value   any    `json:"value"`
 	Explain string `json:"explain,omitempty"`
 	Count   int    `json:"count"`

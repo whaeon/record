@@ -21,7 +21,7 @@ func (c testContext) Number(field string, window, window2 int) (float64, bool) {
 	return v, ok
 }
 
-func (c testContext) Bool(field string, window, window2 int) (bool, bool) {
+func (c testContext) Bool(field string, window, window2, offset int) (bool, bool) {
 	v, ok := c.bools[field]
 	return v, ok
 }
@@ -162,6 +162,15 @@ func TestValidationDomainsAndTiming(t *testing.T) {
 	if err := ValidateGroup("and", []Condition{{Field: "had_limit_up", Op: "eq", Value: true}}, screen); err == nil {
 		t.Fatal("had_limit_up accepted without window")
 	}
+	if err := ValidateGroup("and", []Condition{{Field: "had_limit_up", Op: "eq", Window: 8, Offset: 1, Value: true}}, screen); err != nil {
+		t.Fatalf("had_limit_up offset accepted: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "had_limit_up", Op: "eq", Window: 8, Offset: 2, Value: true}}, screen); err == nil {
+		t.Fatal("had_limit_up accepted invalid offset 2")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "pct_chg", Op: "gt", Window: 8, Offset: 1, Value: 5.0}}, screen); err == nil {
+		t.Fatal("non-window-offset field accepted offset")
+	}
 	if err := ValidateGroup("and", []Condition{{Field: "had_limit_down", Op: "eq", Window: 5, Value: true}}, screen); err != nil {
 		t.Fatalf("had_limit_down: %v", err)
 	}
@@ -276,8 +285,8 @@ func TestExplainCondition(t *testing.T) {
 		{Condition{Field: "prev_limit_up", Op: "eq", Value: true}, "昨日涨停"},
 		{Condition{Field: "prev_consecutive_count", Op: "eq", Value: 1.0}, "昨日连板数 = 1"},
 		{Condition{Field: "prev_strategy_seal_rate", Op: "gte", Value: 60.0}, "前一日策略封板率(%) ≥ 60"},
-		{Condition{Field: "close_vs_ma_pct", Op: "lt", Window: 10, Value: 0.0}, "股价相对10日均线(%) < 0"},
-		{Condition{Field: "ma_compare_pct", Op: "gt", Window: 5, Window2: 10, Value: 0.0}, "5日线相对10日线(%) > 0"},
+		{Condition{Field: "close_vs_ma_pct", Op: "lt", Window: 10, Value: 0.0}, "股价 < 10日均线"},
+		{Condition{Field: "ma_compare_pct", Op: "gt", Window: 5, Window2: 10, Value: 0.0}, "5日线 > 10日线"},
 		{Condition{Field: "price_cross_up_ma", Op: "eq", Window: 5, Value: true}, "股价上穿5日均线"},
 		{Condition{Field: "price_cross_up_ma", Op: "eq", Window: 5, Value: false}, "股价未上穿5日均线"},
 		{Condition{Field: "ma_cross_down", Op: "eq", Window: 5, Window2: 20, Value: true}, "5日线下穿20日线"},
@@ -287,6 +296,7 @@ func TestExplainCondition(t *testing.T) {
 		{Condition{Field: "had_consecutive_board", Op: "eq", Window: 6, Value: true}, "近6日曾连板"},
 		{Condition{Field: "had_consecutive_board", Op: "eq", Window: 6, Value: false}, "近6日未连板"},
 		{Condition{Field: "had_limit_up", Op: "eq", Window: 8, Value: true}, "近8日曾涨停"},
+		{Condition{Field: "had_limit_up", Op: "eq", Window: 8, Offset: 1, Value: true}, "前8日曾涨停"},
 		{Condition{Field: "had_limit_up", Op: "eq", Window: 8, Value: false}, "近8日未涨停"},
 		{Condition{Field: "had_limit_down", Op: "eq", Window: 5, Value: true}, "近5日有跌停"},
 		{Condition{Field: "had_limit_down", Op: "eq", Window: 5, Value: false}, "近5日无跌停"},

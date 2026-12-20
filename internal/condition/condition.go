@@ -46,19 +46,20 @@ const missingExclude = "exclude"
 // FieldMeta is the canonical metadata of one condition field. Labels/types are
 // consumed by both the selection and backtest editors via /api/ir/schema.
 type FieldMeta struct {
-	ID        string        `json:"id"`
-	Label     string        `json:"label"`
-	ValueType string        `json:"value_type"`
-	Ops       []string      `json:"ops"`
-	Domains   []string      `json:"domains"`
-	KnownAt   string        `json:"known_at"`
-	Window    bool          `json:"window"`
-	Window2   bool          `json:"window2,omitempty"`
-	Windows   []int         `json:"windows,omitempty"`
-	Options   []BoardOption `json:"options,omitempty"`
-	Missing   string        `json:"missing"`
-	Explain   string        `json:"explain"`
-	Help      string        `json:"help,omitempty"`
+	ID            string        `json:"id"`
+	Label         string        `json:"label"`
+	ValueType     string        `json:"value_type"`
+	Ops           []string      `json:"ops"`
+	Domains       []string      `json:"domains"`
+	KnownAt       string        `json:"known_at"`
+	Window        bool          `json:"window"`
+	Window2       bool          `json:"window2,omitempty"`
+	Windows       []int         `json:"windows,omitempty"`
+	Options       []BoardOption `json:"options,omitempty"`
+	OffsetSupport bool          `json:"offset_support,omitempty"`
+	Missing       string        `json:"missing"`
+	Explain       string        `json:"explain"`
+	Help          string        `json:"help,omitempty"`
 }
 
 // BoardOption is one board value/label pair.
@@ -81,6 +82,7 @@ type Condition struct {
 	Op      string `json:"op"`
 	Window  int    `json:"window,omitempty"`
 	Window2 int    `json:"window2,omitempty"`
+	Offset  int    `json:"offset,omitempty"`
 	Value   any    `json:"value"`
 }
 
@@ -89,7 +91,7 @@ type Condition struct {
 // condition's lookback (0 for non-window fields).
 type Context interface {
 	Number(field string, window, window2 int) (float64, bool)
-	Bool(field string, window, window2 int) (bool, bool)
+	Bool(field string, window, window2, offset int) (bool, bool)
 	Enum(field string, window, window2 int) (string, bool)
 	Board() string
 }
@@ -100,6 +102,7 @@ type Result struct {
 	Op      string
 	Window  int
 	Window2 int
+	Offset  int
 	Value   any
 	Actual  any
 	Pass    bool
@@ -159,9 +162,9 @@ var (
 		{ID: "price_cross_down_ma", Label: "股价下穿均线", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "今日价格下穿 N 日均线（昨日收盘不低于昨日 N 日均线）"},
 		{ID: "ma_cross_up", Label: "均线上穿（金叉）", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线上穿长周期均线（昨日短周期不高于长周期）"},
 		{ID: "ma_cross_down", Label: "均线下穿（死叉）", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线下穿长周期均线（昨日短周期不低于长周期）"},
-		{ID: "had_consecutive_board", Label: "曾连板", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现连板（涨停且连板数≥2）"},
-		{ID: "had_limit_up", Label: "曾涨停", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现涨停（收盘涨停池）"},
-		{ID: "had_limit_down", Label: "有跌停", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现跌停（收盘跌停池）"},
+		{ID: "had_consecutive_board", Label: "曾连板", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, OffsetSupport: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现连板（涨停且连板数≥2）；offset=1 表示前 N 日不含当日"},
+		{ID: "had_limit_up", Label: "曾涨停", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, OffsetSupport: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现涨停（收盘涨停池）；offset=1 表示前 N 日不含当日"},
+		{ID: "had_limit_down", Label: "有跌停", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, OffsetSupport: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现跌停（收盘跌停池）；offset=1 表示前 N 日不含当日"},
 		// ---- trade-trigger-only fields ----
 		{ID: "prev_strategy_seal_rate", Label: "前一日策略封板率(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "前一交易日该策略自动指标封板率（%）= 涨停/(涨停+炸板)×100"},
 		{ID: "prev_day_status", Label: "前日状态", ValueType: TypeEnum, Ops: enumOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Options: prevDayStatusOptions, Explain: "前一交易日收盘状态（一字板/涨停/炸板/一字跌停/跌停/正常）"},
@@ -368,6 +371,12 @@ func validateCondition(c Condition, opts ValidateOptions, index int) error {
 	} else if c.Window2 != 0 {
 		return fmt.Errorf("condition %d: field %q does not support window2", index, c.Field)
 	}
+	if c.Offset < 0 || c.Offset > 1 {
+		return fmt.Errorf("condition %d: offset must be 0 or 1", index)
+	}
+	if c.Offset != 0 && (!meta.Window || !meta.OffsetSupport) {
+		return fmt.Errorf("condition %d: field %q does not support offset", index, c.Field)
+	}
 	switch meta.ValueType {
 	case TypeNumber:
 		return validateNumberValue(c.Value, c.Op, index)
@@ -474,7 +483,7 @@ func EvaluateGroup(logic string, conditions []Condition, ctx Context) (bool, []R
 // EvaluateCondition evaluates one leaf condition against ctx.
 func EvaluateCondition(c Condition, ctx Context) Result {
 	meta, known := fieldsByID[c.Field]
-	res := Result{Field: c.Field, Op: c.Op, Window: c.Window, Window2: c.Window2, Value: c.Value}
+	res := Result{Field: c.Field, Op: c.Op, Window: c.Window, Window2: c.Window2, Offset: c.Offset, Value: c.Value}
 	if !known || ctx == nil {
 		res.Missing = true
 		return res
@@ -489,7 +498,7 @@ func EvaluateCondition(c Condition, ctx Context) Result {
 		res.Actual = v
 		res.Pass = CompareNumber(v, c.Op, c.Value)
 	case TypeBool:
-		v, ok := ctx.Bool(c.Field, c.Window, c.Window2)
+		v, ok := ctx.Bool(c.Field, c.Window, c.Window2, c.Offset)
 		if !ok {
 			res.Missing = true
 			return res
@@ -689,6 +698,27 @@ func AsList(v any) ([]any, bool) {
 	}
 }
 
+func windowOffsetPrefix(offset int) string {
+	if offset == 1 {
+		return "前"
+	}
+	return "近"
+}
+
+func directComparisonSymbol(op string) (string, bool) {
+	switch op {
+	case "gt":
+		return ">", true
+	case "gte":
+		return "≥", true
+	case "lt":
+		return "<", true
+	case "lte":
+		return "≤", true
+	}
+	return "", false
+}
+
 // ExplainCondition renders one condition into a human-readable string using
 // the registry labels (used by StrategyIR explanations and admin UI).
 func ExplainCondition(c Condition) string {
@@ -729,15 +759,25 @@ func ExplainCondition(c Condition) string {
 		}
 	case "had_consecutive_board":
 		if c.Window > 0 {
-			name = fmt.Sprintf("近%d日曾连板", c.Window)
+			name = fmt.Sprintf("%s%d日曾连板", windowOffsetPrefix(c.Offset), c.Window)
 		}
 	case "had_limit_up":
 		if c.Window > 0 {
-			name = fmt.Sprintf("近%d日曾涨停", c.Window)
+			name = fmt.Sprintf("%s%d日曾涨停", windowOffsetPrefix(c.Offset), c.Window)
 		}
 	case "had_limit_down":
 		if c.Window > 0 {
-			name = fmt.Sprintf("近%d日有跌停", c.Window)
+			name = fmt.Sprintf("%s%d日有跌停", windowOffsetPrefix(c.Offset), c.Window)
+		}
+	}
+	if sym, ok := directComparisonSymbol(c.Op); ok {
+		if v, ok := AsFloat(c.Value); ok && v == 0 {
+			if c.Field == "ma_compare_pct" && c.Window > 0 && c.Window2 > 0 {
+				return fmt.Sprintf("%d日线 %s %d日线", c.Window, sym, c.Window2)
+			}
+			if c.Field == "close_vs_ma_pct" && c.Window > 0 {
+				return fmt.Sprintf("股价 %s %d日均线", sym, c.Window)
+			}
 		}
 	}
 	opText := map[string]string{

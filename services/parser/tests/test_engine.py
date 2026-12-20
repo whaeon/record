@@ -42,9 +42,9 @@ FIELD_CONTRACT = {
         {"id": "ma_cross_up", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "window2": True, "windows": [5, 10, 20, 60, 120, 250]},
         {"id": "ma_cross_down", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "window2": True, "windows": [5, 10, 20, 60, 120, 250]},
         {"id": "total_mktcap", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening", "trade_trigger"], "window": False},
-        {"id": "had_consecutive_board", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": True},
-        {"id": "had_limit_up", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": True},
-        {"id": "had_limit_down", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": True},
+        {"id": "had_consecutive_board", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": True, "offset_support": True},
+        {"id": "had_limit_up", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": True, "offset_support": True},
+        {"id": "had_limit_down", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": True, "offset_support": True},
     ],
 }
 
@@ -209,8 +209,8 @@ class EngineTest(unittest.TestCase):
             res = g.parse(text)
             self.assertEqual(res["warnings"], [], text)
             self.assertEqual(res["ir"]["conditions"], want, text)
-        self.assertIn("5日线相对10日线(%) > 0", g.parse("5日线高于10日线")["explanation"])
-        self.assertIn("20日线相对10日线(%) < 0", g.parse("MA20小于MA10小于MA5")["explanation"])
+        self.assertIn("5日线 > 10日线", g.parse("5日线高于10日线")["explanation"])
+        self.assertIn("20日线 < 10日线", g.parse("MA20小于MA10小于MA5")["explanation"])
         self.assertIn("5日线上穿10日线", g.parse("5日线上穿10日线")["explanation"])
 
     def test_window_events_total_mktcap_and_price_range(self) -> None:
@@ -224,6 +224,7 @@ class EngineTest(unittest.TestCase):
         ])
 
         # Any positive N works for the consecutive-board window, including typo 连扳.
+        # 前N excludes today (offset=1); 近N/最近N includes today (default offset=0).
         for n in (1, 2, 3, 5, 6, 8, 10, 15, 20, 37, 60, 120, 250):
             for text in (
                 f"前{n}个交易日曾连板",
@@ -232,15 +233,20 @@ class EngineTest(unittest.TestCase):
                 f"前{n}个交易日内的曾连板",
                 f"前{n}个交易日曾连扳",
                 f"前{n}个交易日的曾连扳",
-                f"最近{n}个交易日的曾连板",
             ):
+                res = g.parse(text)
+                self.assertEqual(res["warnings"], [], text)
+                self.assertEqual(res["ir"]["conditions"], [
+                    {"field": "had_consecutive_board", "op": "eq", "value": True, "window": n, "offset": 1}
+                ], text)
+            for text in (f"最近{n}个交易日的曾连板", f"近{n}个交易日曾连板"):
                 res = g.parse(text)
                 self.assertEqual(res["warnings"], [], text)
                 self.assertEqual(res["ir"]["conditions"], [
                     {"field": "had_consecutive_board", "op": "eq", "value": True, "window": n}
                 ], text)
-        self.assertIn("近6日曾连板", g.parse("前6个交易日曾连扳")["explanation"])
-        self.assertIn("近8日曾连板", g.parse("前8个交易日的曾连板")["explanation"])
+        self.assertIn("前6日曾连板", g.parse("前6个交易日曾连扳")["explanation"])
+        self.assertIn("近8日曾连板", g.parse("最近8个交易日的曾连板")["explanation"])
 
         # Windowed limit-up ("曾涨停") covers any limit-up row, not only consecutive boards.
         for n in (1, 5, 8, 20):
@@ -249,20 +255,25 @@ class EngineTest(unittest.TestCase):
                 f"前{n}个交易日曾涨停",
                 f"前{n}个交易日内曾涨停",
                 f"前{n}个交易日曾出现涨停",
-                f"近{n}日曾涨停",
-                f"最近{n}个交易日出现过涨停",
             ):
+                res = g.parse(text)
+                self.assertEqual(res["warnings"], [], text)
+                self.assertEqual(res["ir"]["conditions"], [
+                    {"field": "had_limit_up", "op": "eq", "value": True, "window": n, "offset": 1}
+                ], text)
+            for text in (f"近{n}日曾涨停", f"最近{n}个交易日出现过涨停"):
                 res = g.parse(text)
                 self.assertEqual(res["warnings"], [], text)
                 self.assertEqual(res["ir"]["conditions"], [
                     {"field": "had_limit_up", "op": "eq", "value": True, "window": n}
                 ], text)
-        self.assertIn("近8日曾涨停", g.parse("前8个交易日的曾涨停")["explanation"])
+        self.assertIn("前8日曾涨停", g.parse("前8个交易日的曾涨停")["explanation"])
+        self.assertIn("近8日曾涨停", g.parse("近8日曾涨停")["explanation"])
 
         cases = [
             ("近5个交易日有跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 5}]),
             ("近5个交易日的跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 5}]),
-            ("前8个交易日内的跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 8}]),
+            ("前8个交易日内的跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 8, "offset": 1}]),
             ("最近20个交易日出现跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 20}]),
             ("总市值低于300亿", [{"field": "total_mktcap", "op": "lte", "value": 300}]),
             ("总市值大于20亿小于150亿", [{"field": "total_mktcap", "op": "between", "value": [20, 150]}]),
@@ -292,13 +303,13 @@ class EngineTest(unittest.TestCase):
             {"field": "ma_compare_pct", "op": "lt", "value": 0, "window": 20, "window2": 10},
             {"field": "ma_compare_pct", "op": "lt", "value": 0, "window": 10, "window2": 5},
             {"field": "close", "op": "between", "value": [2, 25]},
-            {"field": "had_limit_up", "op": "eq", "value": True, "window": 8},
+            {"field": "had_limit_up", "op": "eq", "value": True, "window": 8, "offset": 1},
         ])
         self.assertEqual(res["explanation"], [
-            "20日线相对10日线(%) < 0",
-            "10日线相对5日线(%) < 0",
+            "20日线 < 10日线",
+            "10日线 < 5日线",
             "股价(元) 2 ~ 25",
-            "近8日曾涨停",
+            "前8日曾涨停",
         ])
         mixed = self.g.parse("MA20大于MA10小于MA5")
         self.assertEqual(mixed["warnings"], [])

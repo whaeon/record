@@ -506,8 +506,30 @@ class Grammar:
                 if window_spec is None:
                     continue
                 cond[key] = _resolve_window_value(window_spec, tpl, match)
+            if "offset" in raw:
+                offset = _resolve_offset(raw.get("offset"), tpl, match, matched_text)
+                if offset:
+                    cond["offset"] = offset
             out.append(cond)
         return out
+
+
+def _resolve_offset(spec: Any, tpl: CompiledTemplate, match: re.Match[str], matched_text: str) -> int:
+    if isinstance(spec, int):
+        value = spec
+    elif isinstance(spec, dict):
+        value = int(spec.get("default", 0))
+        for rule in spec.get("text_contains") or []:
+            if not isinstance(rule, dict):
+                raise GrammarError(f"template {tpl.id}: invalid offset rule")
+            if any(str(w) in matched_text for w in rule.get("words") or []):
+                value = int(rule.get("value", 0))
+                break
+    else:
+        raise GrammarError(f"template {tpl.id}: invalid offset spec {spec!r}")
+    if value not in (0, 1):
+        raise GrammarError(f"template {tpl.id}: offset must be 0 or 1")
+    return value
 
 
 def _resolve_window_value(spec: Any, tpl: CompiledTemplate, match: re.Match[str]) -> int:
@@ -637,6 +659,7 @@ _FIELD_LABELS = {
 }
 _BOARD_LABELS = {"main": "主板", "gem": "创业板", "star": "科创板", "bse": "北交所"}
 _OP_TEXT = {"gt": ">", "gte": "≥", "lt": "<", "lte": "≤", "eq": "=", "neq": "≠"}
+_DIRECT_OPS = {"gt", "gte", "lt", "lte"}
 
 
 def _fmt_num(v: Any) -> str:
@@ -656,6 +679,8 @@ def explain_condition(cond: dict[str, Any]) -> str:
     if field == "window_amplitude_pct" and isinstance(window, int) and window > 0:
         name = f"近{window}日区间振幅(%)"
     window2 = cond.get("window2")
+    offset = int(cond.get("offset") or 0)
+    range_prefix = "前" if offset == 1 else "近"
     if field == "close_vs_ma_pct" and isinstance(window, int) and window > 0:
         name = f"股价相对{window}日均线(%)"
     elif field == "ma_compare_pct" and isinstance(window, int) and isinstance(window2, int) and window > 0 and window2 > 0:
@@ -669,13 +694,25 @@ def explain_condition(cond: dict[str, Any]) -> str:
     elif field == "ma_cross_down" and isinstance(window, int) and isinstance(window2, int) and window > 0 and window2 > 0:
         name = f"{window}日线下穿{window2}日线"
     elif field == "had_consecutive_board" and isinstance(window, int) and window > 0:
-        name = f"近{window}日曾连板"
+        name = f"{range_prefix}{window}日曾连板"
     elif field == "had_limit_up" and isinstance(window, int) and window > 0:
-        name = f"近{window}日曾涨停"
+        name = f"{range_prefix}{window}日曾涨停"
     elif field == "had_limit_down" and isinstance(window, int) and window > 0:
-        name = f"近{window}日有跌停"
+        name = f"{range_prefix}{window}日有跌停"
     op = str(cond.get("op") or "")
     value = cond.get("value")
+    if (
+        field == "ma_compare_pct"
+        and isinstance(window, int) and isinstance(window2, int) and window > 0 and window2 > 0
+        and op in _DIRECT_OPS and isinstance(value, (int, float)) and value == 0
+    ):
+        return f"{window}日线 {_OP_TEXT[op]} {window2}日线"
+    if (
+        field == "close_vs_ma_pct"
+        and isinstance(window, int) and window > 0
+        and op in _DIRECT_OPS and isinstance(value, (int, float)) and value == 0
+    ):
+        return f"股价 {_OP_TEXT[op]} {window}日均线"
     if op == "between" and isinstance(value, list) and len(value) == 2:
         return f"{name} {_fmt_num(value[0])} ~ {_fmt_num(value[1])}"
     if op == "in":
@@ -794,6 +831,23 @@ def validate_definition(
             window2_spec = raw.get("window2")
             if isinstance(window2_spec, str) and window2_spec not in tpl.captures:
                 errors.append(f"template {tpl.id}: unknown window2 capture {window2_spec!r}")
+            if "offset" in raw:
+                offset_spec = raw.get("offset")
+                if isinstance(offset_spec, int):
+                    if offset_spec not in (0, 1):
+                        errors.append(f"template {tpl.id}: offset must be 0 or 1")
+                elif isinstance(offset_spec, dict):
+                    values = [offset_spec.get("default", 0)]
+                    for rule in offset_spec.get("text_contains") or []:
+                        if not isinstance(rule, dict):
+                            errors.append(f"template {tpl.id}: invalid offset rule")
+                        else:
+                            values.append(rule.get("value", 0))
+                    for value in values:
+                        if value not in (0, 1):
+                            errors.append(f"template {tpl.id}: offset must be 0 or 1")
+                else:
+                    errors.append(f"template {tpl.id}: invalid offset spec")
             if field_contract is not None:
                 meta = contract_fields.get(field)
                 if meta is None:
@@ -818,6 +872,27 @@ def validate_definition(
                     errors.append(f"template {tpl.id}: field {field!r} requires window2")
                 if not meta_window2 and window2_spec is not None:
                     errors.append(f"template {tpl.id}: field {field!r} does not support window2")
+                if "offset" in raw:
+                    offset_spec = raw.get("offset")
+                    if not meta_window:
+                        errors.append(f"template {tpl.id}: field {field!r} does not support offset")
+                    elif not meta.get("offset_support"):
+                        errors.append(f"template {tpl.id}: field {field!r} does not support offset")
+                    elif isinstance(offset_spec, int):
+                        if offset_spec not in (0, 1):
+                            errors.append(f"template {tpl.id}: offset must be 0 or 1")
+                    elif isinstance(offset_spec, dict):
+                        values = [offset_spec.get("default", 0)]
+                        for rule in offset_spec.get("text_contains") or []:
+                            if not isinstance(rule, dict):
+                                errors.append(f"template {tpl.id}: invalid offset rule")
+                            else:
+                                values.append(rule.get("value", 0))
+                        for value in values:
+                            if value not in (0, 1):
+                                errors.append(f"template {tpl.id}: offset must be 0 or 1")
+                    else:
+                        errors.append(f"template {tpl.id}: invalid offset spec")
                 allowed_windows = meta.get("windows") or []
                 if allowed_windows:
                     for key, spec in (("window", window_spec), ("window2", window2_spec)):

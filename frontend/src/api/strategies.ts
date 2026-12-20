@@ -36,6 +36,7 @@ export type StrategyCondition = {
   value: unknown
   window?: number
   window2?: number
+  offset?: number
 }
 
 export type StrategyIR = {
@@ -170,6 +171,7 @@ export type ConditionResult = {
   op: string
   window?: number
   window2?: number
+  offset?: number
   value: unknown
   actual: unknown
   pass: boolean
@@ -206,6 +208,7 @@ export type FunnelStep = {
   op: string
   window?: number
   window2?: number
+  offset?: number
   value: unknown
   explain?: string
   count: number

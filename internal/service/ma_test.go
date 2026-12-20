@@ -48,7 +48,7 @@ func TestSelectionMAFields(t *testing.T) {
 
 	// Funnel steps carry a server-rendered Chinese explanation for the UI.
 	steps := evaluateFunnel(maReq("ma_compare_pct", "gt", 5, 10, 0.0), map[string]model.SelectionBar{"000001": bar})
-	if len(steps) != 1 || steps[0].Explain != "5日线相对10日线(%) > 0" || steps[0].Window != 5 || steps[0].Window2 != 10 {
+	if len(steps) != 1 || steps[0].Explain != "5日线 > 10日线" || steps[0].Window != 5 || steps[0].Window2 != 10 {
 		t.Fatalf("funnel explain/window2: %+v", steps)
 	}
 }

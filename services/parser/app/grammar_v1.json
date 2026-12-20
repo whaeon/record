@@ -1761,7 +1761,18 @@
           "field": "had_consecutive_board",
           "op": "eq",
           "value": true,
-          "window": "n"
+          "window": "n",
+          "offset": {
+            "text_contains": [
+              {
+                "words": [
+                  "前"
+                ],
+                "value": 1
+              }
+            ],
+            "default": 0
+          }
         }
       ],
       "examples": [
@@ -1845,7 +1856,18 @@
           "field": "had_limit_up",
           "op": "eq",
           "value": true,
-          "window": "n"
+          "window": "n",
+          "offset": {
+            "text_contains": [
+              {
+                "words": [
+                  "前"
+                ],
+                "value": 1
+              }
+            ],
+            "default": 0
+          }
         }
       ],
       "examples": [
@@ -1924,7 +1946,18 @@
           "field": "had_limit_down",
           "op": "eq",
           "value": true,
-          "window": "n"
+          "window": "n",
+          "offset": {
+            "text_contains": [
+              {
+                "words": [
+                  "前"
+                ],
+                "value": 1
+              }
+            ],
+            "default": 0
+          }
         }
       ],
       "examples": [
