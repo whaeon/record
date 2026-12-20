@@ -1,5 +1,5 @@
 import type { StrategyCondition, StrategyIR } from "@/api/strategies"
-import { SELECTION_OP_LABELS, boardLabel, findFieldMeta, type IRSchema } from "@/lib/condition-meta"
+import { SELECTION_OP_LABELS, boardLabel, fieldOptionLabel, findFieldMeta, type IRSchema } from "@/lib/condition-meta"
 
 // 展示层：把 IR 条件翻译成中文，供策略追踪、策略管理等复用；字段与板块
 // 标签来自 /api/ir/schema，不在前端复制字段表。
@@ -30,17 +30,23 @@ export function explainCondition(c: StrategyCondition, schema?: IRSchema | null)
   if (typeof c.value === "boolean") {
     if (c.field === "open_limit") return c.value ? "开盘价 = 涨停价" : "开盘价 ≠ 涨停价"
     if (c.field === "prev_limit_up") return c.value ? "昨日涨停" : "昨日未涨停"
-    if (c.field === "had_consecutive_board" || c.field === "had_limit_down") {
+    if (
+      c.field === "had_consecutive_board" ||
+      c.field === "had_limit_up" ||
+      c.field === "had_limit_down"
+    ) {
       const want = c.op === "neq" ? !c.value : c.value
       const base = c.window
         ? c.field === "had_consecutive_board"
           ? `近${c.window}日曾连板`
-          : `近${c.window}日有跌停`
+          : c.field === "had_limit_up"
+            ? `近${c.window}日曾涨停`
+            : `近${c.window}日有跌停`
         : field
       if (want) return base
-      return c.field === "had_consecutive_board"
-        ? base.replace("曾连板", "未连板")
-        : base.replace("有跌停", "无跌停")
+      if (c.field === "had_consecutive_board") return base.replace("曾连板", "未连板")
+      if (c.field === "had_limit_up") return base.replace("曾涨停", "未涨停")
+      return base.replace("有跌停", "无跌停")
     }
     const crossNames: Record<string, string> = {
       price_cross_up_ma: c.window ? `股价上穿${c.window}日均线` : "",
@@ -54,6 +60,9 @@ export function explainCondition(c: StrategyCondition, schema?: IRSchema | null)
       return want ? crossName : crossName.replace("上穿", "未上穿").replace("下穿", "未下穿")
     }
     return c.value ? field : `非${field}`
+  }
+  if (meta?.value_type === "enum") {
+    return `${field} ${SELECTION_OP_LABELS[c.op] ?? c.op} ${fieldOptionLabel(meta, c.value)}`
   }
   return `${field} ${SELECTION_OP_LABELS[c.op] ?? c.op} ${fmtNumber(c.value)}`
 }

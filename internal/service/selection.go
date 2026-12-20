@@ -396,6 +396,7 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 					}
 				}
 				consecutive := make(map[string]bool)
+				limitUp := make(map[string]bool)
 				limitDown := make(map[string]bool)
 				for _, ev := range events {
 					if ev.Date < start || ev.Date > date {
@@ -403,6 +404,7 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 					}
 					switch ev.Status {
 					case "limit_up":
+						limitUp[ev.Code] = true
 						if ev.ConsecutiveCount != nil && *ev.ConsecutiveCount >= 2 {
 							consecutive[ev.Code] = true
 						}
@@ -417,6 +419,7 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 					bar.LimitEvents[w] = model.LimitEventSnapshot{
 						Complete:            complete,
 						HadConsecutiveBoard: consecutive[code],
+						HadLimitUp:          limitUp[code],
 						HadLimitDown:        limitDown[code],
 					}
 					input.Bars[code] = bar
@@ -679,21 +682,28 @@ func (c selectionConditionContext) Bool(field string, window, window2 int) (bool
 	case model.FieldMACrossDown:
 		return maCrossFrom(c.bar.MAWindows, window, window2, c.bar.Close, false)
 	case model.FieldHadConsecutive:
-		return limitEventValue(c.bar, window, true)
+		return limitEventValue(c.bar, window, "consecutive")
+	case model.FieldHadLimitUp:
+		return limitEventValue(c.bar, window, "limit_up")
 	case model.FieldHadLimitDown:
-		return limitEventValue(c.bar, window, false)
+		return limitEventValue(c.bar, window, "limit_down")
 	}
 	return false, false
 }
 
-func limitEventValue(b model.SelectionBar, window int, consecutive bool) (bool, bool) {
+func limitEventValue(b model.SelectionBar, window int, kind string) (bool, bool) {
 	snap, ok := b.LimitEvents[window]
 	if !ok {
 		return false, false
 	}
-	matched := snap.HadLimitDown
-	if consecutive {
+	matched := false
+	switch kind {
+	case "consecutive":
 		matched = snap.HadConsecutiveBoard
+	case "limit_up":
+		matched = snap.HadLimitUp
+	case "limit_down":
+		matched = snap.HadLimitDown
 	}
 	if matched {
 		return true, true
@@ -706,6 +716,10 @@ func limitEventValue(b model.SelectionBar, window int, consecutive bool) (bool, 
 
 func (c selectionConditionContext) Board() string {
 	return c.bar.Board
+}
+
+func (c selectionConditionContext) Enum(field string, window, window2 int) (string, bool) {
+	return "", false
 }
 
 const maEpsilon = 1e-9
@@ -777,7 +791,7 @@ func addWindowSets(legacy, ma, events map[int]bool, conds []condition.Condition)
 			if c.Window2 > 0 {
 				ma[c.Window2] = true
 			}
-		case model.FieldHadConsecutive, model.FieldHadLimitDown:
+		case model.FieldHadConsecutive, model.FieldHadLimitUp, model.FieldHadLimitDown:
 			if c.Window > 0 {
 				events[c.Window] = true
 			}

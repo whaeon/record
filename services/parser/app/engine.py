@@ -632,6 +632,7 @@ _FIELD_LABELS = {
     "ma_cross_up": "均线上穿（金叉）",
     "ma_cross_down": "均线下穿（死叉）",
     "had_consecutive_board": "曾连板",
+    "had_limit_up": "曾涨停",
     "had_limit_down": "有跌停",
 }
 _BOARD_LABELS = {"main": "主板", "gem": "创业板", "star": "科创板", "bse": "北交所"}
@@ -669,6 +670,8 @@ def explain_condition(cond: dict[str, Any]) -> str:
         name = f"{window}日线下穿{window2}日线"
     elif field == "had_consecutive_board" and isinstance(window, int) and window > 0:
         name = f"近{window}日曾连板"
+    elif field == "had_limit_up" and isinstance(window, int) and window > 0:
+        name = f"近{window}日曾涨停"
     elif field == "had_limit_down" and isinstance(window, int) and window > 0:
         name = f"近{window}日有跌停"
     op = str(cond.get("op") or "")
@@ -694,12 +697,14 @@ def explain_condition(cond: dict[str, Any]) -> str:
                 if want:
                     return name
                 return name.replace("上穿", "未上穿", 1) if "上穿" in name else name.replace("下穿", "未下穿", 1)
-            if field in ("had_consecutive_board", "had_limit_down"):
+            if field in ("had_consecutive_board", "had_limit_up", "had_limit_down"):
                 want = value if op == "eq" else (not value)
                 if want:
                     return name
                 if field == "had_consecutive_board":
                     return name.replace("曾连板", "未连板", 1)
+                if field == "had_limit_up":
+                    return name.replace("曾涨停", "未涨停", 1)
                 return name.replace("有跌停", "无跌停", 1)
             return name if value else "非" + name
         if isinstance(value, str):

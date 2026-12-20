@@ -8,6 +8,7 @@ import (
 type testContext struct {
 	numbers map[string]float64
 	bools   map[string]bool
+	enums   map[string]string
 	board   string
 }
 
@@ -22,6 +23,11 @@ func (c testContext) Number(field string, window, window2 int) (float64, bool) {
 
 func (c testContext) Bool(field string, window, window2 int) (bool, bool) {
 	v, ok := c.bools[field]
+	return v, ok
+}
+
+func (c testContext) Enum(field string, window, window2 int) (string, bool) {
+	v, ok := c.enums[field]
 	return v, ok
 }
 
@@ -45,13 +51,14 @@ func TestRegistryCoversSelectionAndTradeFields(t *testing.T) {
 		"free_float_mktcap", "consecutive_count", "list_days",
 		"prev_limit_up", "prev_consecutive_count", "is_st", "board", "open_limit",
 		"window_range_pct", "window_amplitude_pct",
-		"holding_days", "prev_sealed", "one_word", "touched_limit", "sealed",
-		"price", "limit_price", "limit_up", "limit_down", "at_limit_up",
-		"at_limit_down", "one_word", "one_word_up", "one_word_down", "opened_after_seal",
+		"holding_days", "prev_sealed", "touched_limit", "sealed",
+		"prev_day_status",
+		"price", "limit_price", "limit_down", "at_limit_up",
+		"at_limit_down", "one_word_up", "one_word_down", "opened_after_seal",
 		"from_open_pct", "prev_strategy_seal_rate",
 		"close_vs_ma_pct", "ma_compare_pct", "price_cross_up_ma", "price_cross_down_ma",
 		"ma_cross_up", "ma_cross_down",
-		"total_mktcap", "had_consecutive_board", "had_limit_down",
+		"total_mktcap", "had_consecutive_board", "had_limit_up", "had_limit_down",
 		"turnover", "free_float_turnover",
 	} {
 		meta, ok := Lookup(id)
@@ -80,14 +87,26 @@ func TestValidationDomainsAndTiming(t *testing.T) {
 		t.Fatalf("numeric between trade: %v", err)
 	}
 	// Cross-domain fields are rejected.
-	if err := ValidateGroup("and", []Condition{{Field: "prev_limit_up", Op: "eq", Value: true}}, trade); err == nil {
+	if err := ValidateGroup("and", []Condition{{Field: "close", Op: "gt", Value: 1.0}}, trade); err == nil {
 		t.Fatal("selection-only field accepted in trade rules")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "prev_limit_up", Op: "eq", Value: true}}, trade); err == nil {
+		t.Fatal("selection-only field prev_limit_up accepted in trade rules")
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "prev_consecutive_count", Op: "eq", Value: 1.0}}, screen); err != nil {
 		t.Fatalf("prev_consecutive_count rejected in screening: %v", err)
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "prev_consecutive_count", Op: "eq", Value: 1.0}}, trade); err == nil {
 		t.Fatal("prev_consecutive_count accepted in trade rules")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "prev_day_status", Op: "eq", Value: "limit_up"}}, trade); err != nil {
+		t.Fatalf("prev_day_status rejected in trade rules: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "prev_day_status", Op: "eq", Value: "not_a_status"}}, trade); err == nil {
+		t.Fatal("unknown prev_day_status option accepted")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "prev_day_status", Op: "eq", Value: "limit_up"}}, screen); err == nil {
+		t.Fatal("prev_day_status accepted in screening")
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "prev_strategy_seal_rate", Op: "gte", Value: 60.0}}, trade); err != nil {
 		t.Fatalf("prev_strategy_seal_rate rejected in trade rules: %v", err)
@@ -136,6 +155,12 @@ func TestValidationDomainsAndTiming(t *testing.T) {
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "had_consecutive_board", Op: "eq", Window: 6, Value: true}}, trade); err == nil {
 		t.Fatal("had_consecutive_board accepted in trade rules")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "had_limit_up", Op: "eq", Window: 8, Value: true}}, screen); err != nil {
+		t.Fatalf("had_limit_up: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "had_limit_up", Op: "eq", Value: true}}, screen); err == nil {
+		t.Fatal("had_limit_up accepted without window")
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "had_limit_down", Op: "eq", Window: 5, Value: true}}, screen); err != nil {
 		t.Fatalf("had_limit_down: %v", err)
@@ -194,6 +219,7 @@ func TestEvaluateGroupSharedSemantics(t *testing.T) {
 		bools: map[string]bool{
 			"is_st": false, "open_limit": false, "prev_sealed": true,
 		},
+		enums: map[string]string{"prev_day_status": "limit_up"},
 		board: "main",
 	}
 	ok, results := EvaluateGroup("and", []Condition{
@@ -219,6 +245,17 @@ func TestEvaluateGroupSharedSemantics(t *testing.T) {
 	ok, results = EvaluateGroup("and", []Condition{{Field: "turnover", Op: "gt", Value: 1.0}}, ctx)
 	if ok || !results[0].Missing {
 		t.Fatalf("missing input: ok=%v results=%+v", ok, results)
+	}
+	// Enum value comparisons and missing semantics.
+	if ok, _ := EvaluateGroup("and", []Condition{{Field: "prev_day_status", Op: "eq", Value: "limit_up"}}, ctx); !ok {
+		t.Fatal("enum eq should match")
+	}
+	if ok, _ := EvaluateGroup("and", []Condition{{Field: "prev_day_status", Op: "neq", Value: "one_word_up"}}, ctx); !ok {
+		t.Fatal("enum neq should match")
+	}
+	missingEnum := testContext{}
+	if ok, results := EvaluateGroup("and", []Condition{{Field: "prev_day_status", Op: "eq", Value: "limit_up"}}, missingEnum); ok || !results[0].Missing {
+		t.Fatalf("missing enum should be marked missing: ok=%v results=%+v", ok, results)
 	}
 	// Window value is resolved by the context using condition.Window.
 	ok, _ = EvaluateGroup("and", []Condition{{Field: "window_amplitude_pct", Op: "gt", Window: 10, Value: 15.0}}, ctx)
@@ -249,9 +286,13 @@ func TestExplainCondition(t *testing.T) {
 		{Condition{Field: "total_mktcap", Op: "lte", Value: 300.0}, "总市值(亿) ≤ 300"},
 		{Condition{Field: "had_consecutive_board", Op: "eq", Window: 6, Value: true}, "近6日曾连板"},
 		{Condition{Field: "had_consecutive_board", Op: "eq", Window: 6, Value: false}, "近6日未连板"},
+		{Condition{Field: "had_limit_up", Op: "eq", Window: 8, Value: true}, "近8日曾涨停"},
+		{Condition{Field: "had_limit_up", Op: "eq", Window: 8, Value: false}, "近8日未涨停"},
 		{Condition{Field: "had_limit_down", Op: "eq", Window: 5, Value: true}, "近5日有跌停"},
 		{Condition{Field: "had_limit_down", Op: "eq", Window: 5, Value: false}, "近5日无跌停"},
 		{Condition{Field: "free_float_turnover", Op: "gte", Value: 5.0}, "实际换手率（%） ≥ 5"},
+		{Condition{Field: "prev_day_status", Op: "eq", Value: "one_word_up"}, "前日状态 = 一字板"},
+		{Condition{Field: "prev_day_status", Op: "neq", Value: "limit_down"}, "前日状态 ≠ 跌停"},
 		{Condition{Field: "board", Op: "in", Value: []any{"main", "gem"}}, "板块 ∈ 主板/创业板"},
 	}
 	for _, tc := range cases {

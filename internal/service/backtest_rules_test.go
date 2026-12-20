@@ -57,6 +57,23 @@ func TestNormalizeV1Migration(t *testing.T) {
 	}
 }
 
+func TestNormalizeLegacyConditionAliases(t *testing.T) {
+	cfg := model.BacktestConfig{
+		Version: 2,
+		Rules: []model.TradeActionRule{
+			{ID: "entry", Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+				{Field: "one_word", Op: "eq", Value: true},
+				{Field: "limit_up", Op: "eq", Value: 11.0},
+			}}},
+		},
+	}
+	got := normalizeBacktestConfig(cfg)
+	conds := got.Rules[0].Trigger.Conditions
+	if conds[0].Field != "one_word_up" || conds[1].Field != "limit_price" {
+		t.Fatalf("legacy aliases not normalized: %+v", conds)
+	}
+}
+
 func TestPriceCandidatesFromConditions(t *testing.T) {
 	bar := model.SelectionBar{PreClose: 10, Open: 10.5, High: 11, Low: 10.2, Close: 10.8}
 	rule := model.TradeRule{Conditions: []model.TradeCondition{

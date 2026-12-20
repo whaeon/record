@@ -31,6 +31,7 @@ func TestSelectionLimitEventWindows(t *testing.T) {
 	bar := model.SelectionBar{
 		Code: "000001", Board: "main",
 		LimitEvents: map[int]model.LimitEventSnapshot{
+			5:  {Complete: true, HadLimitUp: true},
 			6:  {Complete: true, HadConsecutiveBoard: true},
 			15: {Complete: true, HadLimitDown: true},
 			20: {Complete: false},
@@ -54,6 +55,18 @@ func TestSelectionLimitEventWindows(t *testing.T) {
 	}
 	if ok, _ := EvaluateIR(irField("had_limit_down", "eq", 6, true), bar); ok {
 		t.Fatal("window 6 had_limit_down should be false")
+	}
+	if ok, _ := EvaluateIR(irField("had_limit_up", "eq", 5, true), bar); !ok {
+		t.Fatal("window 5 had_limit_up should pass")
+	}
+	if ok, _ := EvaluateIR(irField("had_limit_up", "eq", 15, true), bar); ok {
+		t.Fatal("window 15 had_limit_up should be false")
+	}
+	if ok, _ := EvaluateIR(irField("had_limit_up", "eq", 6, true), bar); ok {
+		t.Fatal("window 6 had_limit_up should be false")
+	}
+	if ok, res := EvaluateIR(irField("had_limit_up", "eq", 20, true), bar); ok || len(res) != 1 || !res[0].Missing {
+		t.Fatalf("incomplete window had_limit_up should be missing: ok=%v res=%+v", ok, res)
 	}
 }
 

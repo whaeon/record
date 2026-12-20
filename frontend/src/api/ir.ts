@@ -1,6 +1,6 @@
 import { apiFetch, parseJson } from "@/lib/http"
 
-export type IRValueType = "number" | "bool" | "board"
+export type IRValueType = "number" | "bool" | "board" | "enum"
 export type IRDomain = "screening" | "trade_trigger"
 export type IRKnownAt = "open" | "intraday" | "close"
 
@@ -14,6 +14,7 @@ export type IRFieldMeta = {
   window: boolean
   window2?: boolean
   windows?: number[]
+  options?: IRBoardOption[]
   missing: string
   explain: string
   help?: string

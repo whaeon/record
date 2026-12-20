@@ -28,6 +28,17 @@ const (
 	TypeNumber = "number"
 	TypeBool   = "bool"
 	TypeBoard  = "board"
+	TypeEnum   = "enum"
+)
+
+// Previous-day status values for the prev_day_status trade-trigger field.
+const (
+	PrevDayStatusOneWordUp   = "one_word_up"
+	PrevDayStatusLimitUp     = "limit_up"
+	PrevDayStatusFailedLimit = "failed_limit"
+	PrevDayStatusOneWordDown = "one_word_down"
+	PrevDayStatusLimitDown   = "limit_down"
+	PrevDayStatusNormal      = "normal"
 )
 
 const missingExclude = "exclude"
@@ -35,18 +46,19 @@ const missingExclude = "exclude"
 // FieldMeta is the canonical metadata of one condition field. Labels/types are
 // consumed by both the selection and backtest editors via /api/ir/schema.
 type FieldMeta struct {
-	ID        string   `json:"id"`
-	Label     string   `json:"label"`
-	ValueType string   `json:"value_type"`
-	Ops       []string `json:"ops"`
-	Domains   []string `json:"domains"`
-	KnownAt   string   `json:"known_at"`
-	Window    bool     `json:"window"`
-	Window2   bool     `json:"window2,omitempty"`
-	Windows   []int    `json:"windows,omitempty"`
-	Missing   string   `json:"missing"`
-	Explain   string   `json:"explain"`
-	Help      string   `json:"help,omitempty"`
+	ID        string        `json:"id"`
+	Label     string        `json:"label"`
+	ValueType string        `json:"value_type"`
+	Ops       []string      `json:"ops"`
+	Domains   []string      `json:"domains"`
+	KnownAt   string        `json:"known_at"`
+	Window    bool          `json:"window"`
+	Window2   bool          `json:"window2,omitempty"`
+	Windows   []int         `json:"windows,omitempty"`
+	Options   []BoardOption `json:"options,omitempty"`
+	Missing   string        `json:"missing"`
+	Explain   string        `json:"explain"`
+	Help      string        `json:"help,omitempty"`
 }
 
 // BoardOption is one board value/label pair.
@@ -78,6 +90,7 @@ type Condition struct {
 type Context interface {
 	Number(field string, window, window2 int) (float64, bool)
 	Bool(field string, window, window2 int) (bool, bool)
+	Enum(field string, window, window2 int) (string, bool)
 	Board() string
 }
 
@@ -103,12 +116,21 @@ var (
 	numberOps = []string{"gt", "gte", "lt", "lte", "eq", "neq", "in", "between"}
 	boolOps   = []string{"eq", "neq"}
 	boardOps  = []string{"in", "eq", "neq"}
+	enumOps   = []string{"eq", "neq"}
 
 	boards = []BoardOption{
 		{Value: "main", Label: "主板"},
 		{Value: "gem", Label: "创业板"},
 		{Value: "star", Label: "科创板"},
 		{Value: "bse", Label: "北交所"},
+	}
+	prevDayStatusOptions = []BoardOption{
+		{Value: PrevDayStatusOneWordUp, Label: "一字板"},
+		{Value: PrevDayStatusLimitUp, Label: "涨停"},
+		{Value: PrevDayStatusFailedLimit, Label: "炸板"},
+		{Value: PrevDayStatusOneWordDown, Label: "一字跌停"},
+		{Value: PrevDayStatusLimitDown, Label: "跌停"},
+		{Value: PrevDayStatusNormal, Label: "正常"},
 	}
 	maWindowPresets = []int{5, 10, 20, 60, 120, 250}
 
@@ -138,17 +160,17 @@ var (
 		{ID: "ma_cross_up", Label: "均线上穿（金叉）", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线上穿长周期均线（昨日短周期不高于长周期）"},
 		{ID: "ma_cross_down", Label: "均线下穿（死叉）", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线下穿长周期均线（昨日短周期不低于长周期）"},
 		{ID: "had_consecutive_board", Label: "曾连板", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现连板（涨停且连板数≥2）"},
+		{ID: "had_limit_up", Label: "曾涨停", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现涨停（收盘涨停池）"},
 		{ID: "had_limit_down", Label: "有跌停", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 个交易日内曾出现跌停（收盘跌停池）"},
 		// ---- trade-trigger-only fields ----
 		{ID: "prev_strategy_seal_rate", Label: "前一日策略封板率(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "前一交易日该策略自动指标封板率（%）= 涨停/(涨停+炸板)×100"},
+		{ID: "prev_day_status", Label: "前日状态", ValueType: TypeEnum, Ops: enumOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Options: prevDayStatusOptions, Explain: "前一交易日收盘状态（一字板/涨停/炸板/一字跌停/跌停/正常）"},
 		{ID: "holding_days", Label: "持有交易日", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "持有交易日"},
 		{ID: "prev_sealed", Label: "前日封板", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "前一交易日收盘封板"},
-		{ID: "one_word", Label: "一字板", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownClose, Missing: missingExclude, Explain: "一字涨停板"},
 		{ID: "touched_limit", Label: "触板", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "当日最高价触及涨停价"},
 		{ID: "sealed", Label: "收盘封板", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownClose, Missing: missingExclude, Explain: "收盘价等于涨停价"},
 		{ID: "price", Label: "触发价", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "触发时的价格"},
 		{ID: "limit_price", Label: "涨停价", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "涨停价"},
-		{ID: "limit_up", Label: "涨停价（同）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "涨停价"},
 		{ID: "limit_down", Label: "跌停价", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "跌停价"},
 		{ID: "dist_to_up_pct", Label: "距涨停（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "当前价距涨停价（%）"},
 		{ID: "dist_to_down_pct", Label: "距跌停（%）", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainTradeTrigger}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "当前价距跌停价（%）"},
@@ -218,6 +240,7 @@ func cloneMeta(f FieldMeta) FieldMeta {
 	f.Ops = append([]string(nil), f.Ops...)
 	f.Domains = append([]string(nil), f.Domains...)
 	f.Windows = append([]int(nil), f.Windows...)
+	f.Options = append([]BoardOption(nil), f.Options...)
 	return f
 }
 
@@ -239,6 +262,24 @@ func ValidBoard(board string) bool {
 		}
 	}
 	return false
+}
+
+func validOption(options []BoardOption, value string) bool {
+	for _, o := range options {
+		if o.Value == value {
+			return true
+		}
+	}
+	return false
+}
+
+func optionLabel(meta FieldMeta, value string) string {
+	for _, o := range meta.Options {
+		if o.Value == value {
+			return o.Label
+		}
+	}
+	return value
 }
 
 func hasDomain(meta FieldMeta, domain string) bool {
@@ -350,6 +391,14 @@ func validateCondition(c Condition, opts ValidateOptions, index int) error {
 					return fmt.Errorf("condition %d: unknown board %q", index, b)
 				}
 			}
+		}
+	case TypeEnum:
+		v, ok := c.Value.(string)
+		if !ok {
+			return fmt.Errorf("condition %d: value must be a string option", index)
+		}
+		if !validOption(meta.Options, v) {
+			return fmt.Errorf("condition %d: unknown option %q", index, v)
 		}
 	default:
 		return fmt.Errorf("condition %d: field %q has unsupported value type %q", index, c.Field, meta.ValueType)
@@ -479,6 +528,22 @@ func EvaluateCondition(c Condition, ctx Context) Result {
 			res.Pass = board != want
 		} else {
 			res.Pass = board == want
+		}
+	case TypeEnum:
+		v, ok := ctx.Enum(c.Field, c.Window, c.Window2)
+		if !ok {
+			res.Missing = true
+			return res
+		}
+		res.Actual = v
+		want, ok := c.Value.(string)
+		if !ok {
+			return res
+		}
+		if c.Op == "neq" {
+			res.Pass = v != want
+		} else {
+			res.Pass = v == want
 		}
 	default:
 		res.Missing = true
@@ -666,6 +731,10 @@ func ExplainCondition(c Condition) string {
 		if c.Window > 0 {
 			name = fmt.Sprintf("近%d日曾连板", c.Window)
 		}
+	case "had_limit_up":
+		if c.Window > 0 {
+			name = fmt.Sprintf("近%d日曾涨停", c.Window)
+		}
 	case "had_limit_down":
 		if c.Window > 0 {
 			name = fmt.Sprintf("近%d日有跌停", c.Window)
@@ -709,21 +778,22 @@ func ExplainCondition(c Condition) string {
 				}
 				return strings.Replace(name, "下穿", "未下穿", 1)
 			}
-			if c.Field == "had_consecutive_board" || c.Field == "had_limit_down" {
+			if c.Field == "had_consecutive_board" || c.Field == "had_limit_up" || c.Field == "had_limit_down" {
 				want := v
 				if c.Op == "neq" {
 					want = !want
 				}
-				if c.Field == "had_consecutive_board" {
-					if want {
-						return name
-					}
-					return strings.Replace(name, "曾连板", "未连板", 1)
-				}
 				if want {
 					return name
 				}
-				return strings.Replace(name, "有跌停", "无跌停", 1)
+				switch c.Field {
+				case "had_consecutive_board":
+					return strings.Replace(name, "曾连板", "未连板", 1)
+				case "had_limit_up":
+					return strings.Replace(name, "曾涨停", "未涨停", 1)
+				default:
+					return strings.Replace(name, "有跌停", "无跌停", 1)
+				}
 			}
 			if c.Field == "open_limit" {
 				if v {
@@ -742,6 +812,9 @@ func ExplainCondition(c Condition) string {
 			}
 			return "非" + name
 		case string:
+			if meta, ok := fieldsByID[c.Field]; ok && meta.ValueType == TypeEnum {
+				return fmt.Sprintf("%s %s %s", name, opText, optionLabel(meta, v))
+			}
 			return fmt.Sprintf("%s %s %s", name, opText, BoardLabel(v))
 		default:
 			f, _ := AsFloat(c.Value)

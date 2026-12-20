@@ -264,6 +264,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	}
 	engine := newBacktestEngine(runID, run.IR, run.Config, plan)
 	usesPrevSeal := tradeRulesUseField(run.Config.Rules, "prev_strategy_seal_rate")
+	usesPrevDayState := tradeRulesUsePrevDayState(run.Config.Rules)
 	usesActualTurnover := tradeRulesUseField(run.Config.Rules, "free_float_turnover")
 	sealCache := map[string]strategySealRateResult{}
 	loadSealRate := func(date string) strategySealRateResult {
@@ -282,6 +283,8 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		sealCache[date] = res
 		return res
 	}
+	var lastLoadedDate string
+	var lastLoadedInput *SelectionInput
 	for i, date := range plan.dates {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -296,6 +299,18 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			engine.persist(ctx, s.runs)
 			return s.runs.Finalize(ctx, runID, "cancelled", summary, "", nowISO(), engine.done, len(plan.eligible))
 		}
+		if usesPrevDayState {
+			prevDate := previousTradingDay(date)
+			var prevDay *SelectionInput
+			if prevDate != "" {
+				if prevDate == lastLoadedDate {
+					prevDay = lastLoadedInput
+				} else if loaded, perr := s.selection.loadInput(ctx, prevDate, nil, nil, nil); perr == nil {
+					prevDay = loaded
+				}
+			}
+			engine.setPreviousDayInput(prevDay, prevDate)
+		}
 		if engine.minuteLevel != "daily" {
 			s.installMinuteLoader(ctx, date, engine, hitPools[date])
 		}
@@ -305,10 +320,18 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 				if usesPrevSeal {
 					sealCache[date] = strategySealRateResult{}
 				}
+				if usesPrevDayState {
+					lastLoadedDate = date
+					lastLoadedInput = nil
+				}
 				engine.markMissingDay(date)
 				continue
 			}
 			return ierr
+		}
+		if usesPrevDayState {
+			lastLoadedDate = date
+			lastLoadedInput = input
 		}
 		if usesPrevSeal {
 			sealCache[date] = computeStrategySealRate(run.IR, input)
@@ -612,6 +635,12 @@ func tradeRulesUseField(rules []model.TradeActionRule, field string) bool {
 	return false
 }
 
+// tradeRulesUsePrevDayState reports whether any trigger needs the previous
+// trading day's per-stock closing status loaded into the engine.
+func tradeRulesUsePrevDayState(rules []model.TradeActionRule) bool {
+	return tradeRulesUseField(rules, model.FieldPrevDayStatus)
+}
+
 // computeStrategySealRate mirrors the automatic strategy-metric seal rate for a
 // day: picks matching the strategy IR with is_limit_up / (is_limit_up +
 // is_failed_limit) * 100. No touched limit-up or failed picks means the rate is
@@ -859,6 +888,23 @@ func migrateV1Rules(c model.BacktestConfig) []model.TradeActionRule {
 	return rules
 }
 
+// normalizeLegacyConditionFields maps removed duplicate field IDs from older
+// saved configurations onto their canonical fields so redundant schema entries
+// can be deleted without breaking existing backtests.
+func normalizeLegacyConditionFields(rules []model.TradeActionRule) []model.TradeActionRule {
+	for i := range rules {
+		for j := range rules[i].Trigger.Conditions {
+			switch rules[i].Trigger.Conditions[j].Field {
+			case "one_word":
+				rules[i].Trigger.Conditions[j].Field = "one_word_up"
+			case "limit_up":
+				rules[i].Trigger.Conditions[j].Field = "limit_price"
+			}
+		}
+	}
+	return rules
+}
+
 func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	def := defaultBacktestConfig()
 	if c.Fill.Mode == "" {
@@ -875,6 +921,7 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 		c.Rules = migrateV1Rules(c)
 		c.Version = 2
 	}
+	c.Rules = normalizeLegacyConditionFields(c.Rules)
 	for i := range c.Rules {
 		if c.Rules[i].ID == "" {
 			c.Rules[i].ID = fmt.Sprintf("rule_%d", i+1)

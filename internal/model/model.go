@@ -263,6 +263,7 @@ type MASnapshot struct {
 type LimitEventSnapshot struct {
 	Complete            bool
 	HadConsecutiveBoard bool
+	HadLimitUp          bool
 	HadLimitDown        bool
 }
 

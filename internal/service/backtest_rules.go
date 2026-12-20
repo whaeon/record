@@ -529,7 +529,7 @@ func priceCandidates(
 				if bar.Open > 0 {
 					out = append(out, bar.Open*(1+v/100))
 				}
-			case "limit_up", "limit_price":
+			case "limit_price":
 				out = append(out, up)
 			case "limit_down":
 				out = append(out, down)

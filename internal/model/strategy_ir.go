@@ -28,6 +28,7 @@ const (
 	FieldListDays        = "list_days"              // 上市天数（自然日）
 	FieldPrevLimitUp     = "prev_limit_up"          // 上一交易日是否涨停
 	FieldPrevConsecutive = "prev_consecutive_count" // 上一交易日涨停时的连板数
+	FieldPrevDayStatus   = "prev_day_status"        // 前一交易日收盘状态（回测交易触发域）
 	FieldIsST            = "is_st"                  // 是否 ST
 	FieldBoard           = "board"                  // 板块 main/gem/star/bse
 	FieldOpenLimit       = "open_limit"             // 开盘价是否等于涨停价
@@ -38,6 +39,7 @@ const (
 	FieldMACrossUp       = "ma_cross_up"            // 短期均线上穿长期均线（金叉）
 	FieldMACrossDown     = "ma_cross_down"          // 短期均线下穿长期均线（死叉）
 	FieldHadConsecutive  = "had_consecutive_board"  // 近 N 个交易日曾连板
+	FieldHadLimitUp      = "had_limit_up"           // 近 N 个交易日曾涨停
 	FieldHadLimitDown    = "had_limit_down"         // 近 N 个交易日有跌停
 	// Windowed: (max high - min low)/min low *100 over `window` trading days.
 	FieldWindowRangePct = "window_range_pct"

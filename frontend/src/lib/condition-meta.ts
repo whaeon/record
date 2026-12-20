@@ -49,6 +49,11 @@ export function boardLabel(schema: IRSchema | null | undefined, value: string): 
   return schema?.boards.find((b) => b.value === value)?.label ?? value
 }
 
+export function fieldOptionLabel(meta: IRFieldMeta | undefined, value: unknown): string {
+  const raw = String(value ?? "")
+  return meta?.options?.find((o) => o.value === raw)?.label ?? raw
+}
+
 export function defaultBoardValue(schema: IRSchema | null | undefined): string {
   if (!schema || schema.boards.length === 0) return "main"
   return schema.boards.find((b) => b.value === "main")?.value ?? schema.boards[0].value
@@ -62,6 +67,7 @@ export function defaultValueFor(meta: IRFieldMeta | undefined, op: string, mode:
     if (op === "in") return mode === "selection" ? [fallback] : []
     return fallback
   }
+  if (kind === "enum") return meta?.options?.[0]?.value ?? ""
   if (op === "between") return [0, 0]
   if (op === "in") return []
   if (meta?.id === "holding_days") return 1
@@ -112,6 +118,10 @@ export function normalizeValueForOp(meta: IRFieldMeta | undefined, op: string, v
     }
     if (Array.isArray(value)) return typeof value[0] === "string" ? value[0] : fallback
     return typeof value === "string" && value ? value : fallback
+  }
+  if (kind === "enum") {
+    if (typeof value === "string" && meta?.options?.some((o) => o.value === value)) return value
+    return meta?.options?.[0]?.value ?? ""
   }
   if (op === "between") {
     return Array.isArray(value) && value.length === 2 ? value : [0, 0]

@@ -70,6 +70,7 @@ import {
   defaultValueFor,
   defaultWindowFor,
   fieldKind,
+  fieldOptionLabel,
   fieldsForDomain,
   findFieldMeta,
   normalizeValueForOp,
@@ -274,6 +275,16 @@ function RuleEditor({
                     aria-label={`${title}板块`}
                   />
                 )
+              ) : kind === "enum" ? (
+                <Select
+                  size="xs"
+                  width="auto"
+                  className="w-20 shrink-0"
+                  value={typeof cond.value === "string" ? cond.value : meta.options?.[0]?.value ?? ""}
+                  onChange={(v) => update(index, { value: v })}
+                  options={(meta.options ?? []).map((o) => ({ value: o.value, label: o.label }))}
+                  aria-label={`${title}状态`}
+                />
               ) : cond.op === "between" ? (
                 <div className="flex min-w-0 items-center gap-0.5">
                   <input
@@ -645,6 +656,7 @@ function fmtCondValue(meta: IRFieldMeta, value: unknown, schema?: IRSchema | nul
   const kind = fieldKind(meta)
   if (kind === "bool") return value ? "是" : "否"
   if (kind === "board") return boardLabel(schema, String(value))
+  if (kind === "enum") return fieldOptionLabel(meta, value)
   return String(value)
 }
 

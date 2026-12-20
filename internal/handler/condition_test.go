@@ -32,7 +32,7 @@ func TestIRSchemaHandler(t *testing.T) {
 	for _, f := range got.Fields {
 		seen[f.ID] = true
 	}
-	for _, id := range []string{"pct_chg", "holding_days", "window_amplitude_pct", "prev_consecutive_count", "sealed", "board"} {
+	for _, id := range []string{"pct_chg", "holding_days", "window_amplitude_pct", "prev_consecutive_count", "sealed", "board", "prev_day_status", "had_limit_up"} {
 		if !seen[id] {
 			t.Fatalf("schema missing field %q", id)
 		}

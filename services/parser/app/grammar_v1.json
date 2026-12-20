@@ -2,12 +2,11 @@
   "schema_version": 1,
   "operator_words": {
     "gt": [
-      ">=",
-      "≥",
       ">",
       "大于",
       "超过",
-      "高于"
+      "高于",
+      "站上"
     ],
     "gte": [
       ">=",
@@ -19,7 +18,8 @@
       "<",
       "小于",
       "低于",
-      "不足"
+      "不足",
+      "跌破"
     ],
     "lte": [
       "<=",
@@ -130,6 +130,10 @@
     {
       "phrase": "区间高低差",
       "target": "window_range_pct"
+    },
+    {
+      "phrase": "总市值",
+      "target": "total_mktcap"
     }
   ],
   "synonyms": [
@@ -196,6 +200,10 @@
     {
       "from": "涨跌幅",
       "to": "涨幅"
+    },
+    {
+      "from": "连扳",
+      "to": "连板"
     }
   ],
   "exclude_words": [
@@ -1160,11 +1168,776 @@
         "振幅5%-15%",
         "振幅在5到15个点"
       ]
+    },
+    {
+      "id": "shouban_first_board",
+      "category": "连板与振幅",
+      "priority": 100,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "text": "首板"
+        }
+      ],
+      "emit": [
+        {
+          "field": "consecutive_count",
+          "op": "eq",
+          "value": 1
+        }
+      ],
+      "examples": [
+        "首板",
+        "首板，非ST，股价低于25"
+      ]
+    },
+    {
+      "id": "zuori_shouban",
+      "category": "连板与振幅",
+      "priority": 110,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "text": "昨日首板"
+        }
+      ],
+      "emit": [
+        {
+          "field": "prev_consecutive_count",
+          "op": "eq",
+          "value": 1
+        }
+      ],
+      "examples": [
+        "昨日首板",
+        "昨日首板，非ST"
+      ]
+    },
+    {
+      "id": "ma_price_vs",
+      "category": "均线",
+      "priority": 140,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "values": [
+            "股价"
+          ]
+        },
+        {
+          "kind": "op",
+          "ops": [
+            "gt",
+            "gte",
+            "lt",
+            "lte"
+          ],
+          "capture": "op"
+        },
+        {
+          "kind": "capture",
+          "name": "p",
+          "type": "period"
+        }
+      ],
+      "emit": [
+        {
+          "field": "close_vs_ma_pct",
+          "op": "op",
+          "value": 0,
+          "window": "p"
+        }
+      ],
+      "examples": [
+        "股价低于10日线",
+        "股价站上5日线",
+        "股价高于月线",
+        "股价大于等于20日均线"
+      ]
+    },
+    {
+      "id": "ma_price_cross_up",
+      "category": "均线",
+      "priority": 150,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "values": [
+            "股价"
+          ]
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "上穿",
+            "突破",
+            "向上突破"
+          ]
+        },
+        {
+          "kind": "capture",
+          "name": "p",
+          "type": "period"
+        }
+      ],
+      "emit": [
+        {
+          "field": "price_cross_up_ma",
+          "op": "eq",
+          "value": true,
+          "window": "p"
+        }
+      ],
+      "examples": [
+        "股价上穿5日线",
+        "股价突破20日均线"
+      ]
+    },
+    {
+      "id": "ma_price_cross_down",
+      "category": "均线",
+      "priority": 150,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "values": [
+            "股价"
+          ]
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "下穿",
+            "向下跌破"
+          ]
+        },
+        {
+          "kind": "capture",
+          "name": "p",
+          "type": "period"
+        }
+      ],
+      "emit": [
+        {
+          "field": "price_cross_down_ma",
+          "op": "eq",
+          "value": true,
+          "window": "p"
+        }
+      ],
+      "examples": [
+        "股价下穿20日线"
+      ]
+    },
+    {
+      "id": "ma_compare",
+      "category": "均线",
+      "priority": 140,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "capture",
+          "name": "p1",
+          "type": "period"
+        },
+        {
+          "kind": "op",
+          "ops": [
+            "gt",
+            "gte",
+            "lt",
+            "lte"
+          ],
+          "capture": "op"
+        },
+        {
+          "kind": "capture",
+          "name": "p2",
+          "type": "period"
+        }
+      ],
+      "emit": [
+        {
+          "field": "ma_compare_pct",
+          "op": "op",
+          "value": 0,
+          "window": "p1",
+          "window2": "p2"
+        }
+      ],
+      "examples": [
+        "5日线高于10日线",
+        "10日线低于月线",
+        "MA20小于MA10",
+        "MA10大于MA5"
+      ]
+    },
+    {
+      "id": "ma_chain_3",
+      "category": "均线",
+      "priority": 150,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "capture",
+          "name": "p1",
+          "type": "period"
+        },
+        {
+          "kind": "op",
+          "ops": [
+            "gt",
+            "gte",
+            "lt",
+            "lte"
+          ],
+          "capture": "op1"
+        },
+        {
+          "kind": "capture",
+          "name": "p2",
+          "type": "period"
+        },
+        {
+          "kind": "op",
+          "ops": [
+            "gt",
+            "gte",
+            "lt",
+            "lte"
+          ],
+          "capture": "op2"
+        },
+        {
+          "kind": "capture",
+          "name": "p3",
+          "type": "period"
+        }
+      ],
+      "emit": [
+        {
+          "field": "ma_compare_pct",
+          "op": "op1",
+          "value": 0,
+          "window": "p1",
+          "window2": "p2"
+        },
+        {
+          "field": "ma_compare_pct",
+          "op": "op2",
+          "value": 0,
+          "window": "p2",
+          "window2": "p3"
+        }
+      ],
+      "examples": [
+        "5日线高于10日线高于20日线",
+        "MA20小于MA10小于MA5",
+        "MA20大于MA10小于MA5",
+        "MA20>MA10<MA5"
+      ]
+    },
+    {
+      "id": "ma_cross_up",
+      "category": "均线",
+      "priority": 150,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "capture",
+          "name": "p1",
+          "type": "period"
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "上穿",
+            "金叉",
+            "向上突破"
+          ]
+        },
+        {
+          "kind": "capture",
+          "name": "p2",
+          "type": "period"
+        }
+      ],
+      "emit": [
+        {
+          "field": "ma_cross_up",
+          "op": "eq",
+          "value": true,
+          "window": "p1",
+          "window2": "p2"
+        }
+      ],
+      "examples": [
+        "5日线上穿10日线",
+        "5日线金叉10日线"
+      ]
+    },
+    {
+      "id": "ma_cross_down",
+      "category": "均线",
+      "priority": 150,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "capture",
+          "name": "p1",
+          "type": "period"
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "下穿",
+            "死叉",
+            "向下跌破"
+          ]
+        },
+        {
+          "kind": "capture",
+          "name": "p2",
+          "type": "period"
+        }
+      ],
+      "emit": [
+        {
+          "field": "ma_cross_down",
+          "op": "eq",
+          "value": true,
+          "window": "p1",
+          "window2": "p2"
+        }
+      ],
+      "examples": [
+        "5日线下穿10日线",
+        "5日线死叉10日线"
+      ]
+    },
+    {
+      "id": "total_mktcap_range",
+      "category": "市值",
+      "priority": 110,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "field",
+          "field": "total_mktcap"
+        },
+        {
+          "kind": "gap",
+          "max": 8,
+          "non_digits": true
+        },
+        {
+          "kind": "capture",
+          "name": "lo",
+          "type": "number"
+        },
+        {
+          "kind": "literal",
+          "text": "亿",
+          "optional": true
+        },
+        {
+          "kind": "gap",
+          "max": 8,
+          "non_digits": true,
+          "min": 1
+        },
+        {
+          "kind": "capture",
+          "name": "hi",
+          "type": "number"
+        },
+        {
+          "kind": "literal",
+          "text": "亿",
+          "optional": true
+        }
+      ],
+      "emit": [
+        {
+          "field": "total_mktcap",
+          "op": "between",
+          "value": [
+            "lo",
+            "hi"
+          ],
+          "sort": true
+        }
+      ],
+      "examples": [
+        "总市值大于20亿小于150亿",
+        "总市值大于20亿小于300亿"
+      ]
+    },
+    {
+      "id": "total_mktcap_single",
+      "category": "市值",
+      "priority": 100,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "field",
+          "field": "total_mktcap"
+        },
+        {
+          "kind": "gap",
+          "max": 8,
+          "non_digits": true
+        },
+        {
+          "kind": "capture",
+          "name": "value",
+          "type": "number"
+        },
+        {
+          "kind": "literal",
+          "text": "亿",
+          "optional": true
+        }
+      ],
+      "emit": [
+        {
+          "field": "total_mktcap",
+          "op": {
+            "default": "gte",
+            "text_contains": [
+              {
+                "words": [
+                  "小于",
+                  "低于",
+                  "不超过",
+                  "不高于",
+                  "少于",
+                  "以下",
+                  "以内"
+                ],
+                "op": "lte"
+              }
+            ]
+          },
+          "value": "value"
+        }
+      ],
+      "examples": [
+        "总市值低于300亿",
+        "总市值大于50亿"
+      ]
+    },
+    {
+      "id": "close_price_range",
+      "category": "价格",
+      "priority": 120,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "field",
+          "field": "close"
+        },
+        {
+          "kind": "gap",
+          "max": 8,
+          "non_digits": true
+        },
+        {
+          "kind": "capture",
+          "name": "v1",
+          "type": "number"
+        },
+        {
+          "kind": "gap",
+          "max": 8,
+          "non_digits": true,
+          "min": 1
+        },
+        {
+          "kind": "capture",
+          "name": "v2",
+          "type": "number"
+        },
+        {
+          "kind": "literal",
+          "text": "元",
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "以上",
+            "以下",
+            "以内"
+          ],
+          "optional": true
+        }
+      ],
+      "emit": [
+        {
+          "field": "close",
+          "op": "between",
+          "value": [
+            "v1",
+            "v2"
+          ],
+          "sort": true
+        }
+      ],
+      "examples": [
+        "股价在25元以下2元以上",
+        "股价在2元以上25元以下"
+      ]
+    },
+    {
+      "id": "window_had_consecutive_board",
+      "category": "涨跌停",
+      "priority": 120,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "values": [
+            "最近",
+            "近",
+            "前"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "capture",
+          "name": "n",
+          "type": "int"
+        },
+        {
+          "kind": "literal",
+          "text": "个",
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "交易",
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "日"
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "内",
+            "中",
+            "里"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "的",
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "曾",
+            "曾经",
+            "有过"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "连板"
+        }
+      ],
+      "emit": [
+        {
+          "field": "had_consecutive_board",
+          "op": "eq",
+          "value": true,
+          "window": "n"
+        }
+      ],
+      "examples": [
+        "前6个交易日曾连板",
+        "前8个交易日的曾连板",
+        "近15个交易日曾连板",
+        "前N个交易日的曾连板"
+      ]
+    },
+    {
+      "id": "window_had_limit_up",
+      "category": "涨跌停",
+      "priority": 120,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "values": [
+            "最近",
+            "近",
+            "前"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "capture",
+          "name": "n",
+          "type": "int"
+        },
+        {
+          "kind": "literal",
+          "text": "个",
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "交易",
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "日",
+            "天"
+          ]
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "内",
+            "中",
+            "里"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "的",
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "曾",
+            "曾经",
+            "有过",
+            "有",
+            "出现",
+            "出现过",
+            "曾出现"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "涨停"
+        }
+      ],
+      "emit": [
+        {
+          "field": "had_limit_up",
+          "op": "eq",
+          "value": true,
+          "window": "n"
+        }
+      ],
+      "examples": [
+        "前8个交易日的曾涨停",
+        "前8个交易日曾涨停",
+        "近8日曾涨停",
+        "最近8个交易日出现过涨停"
+      ]
+    },
+    {
+      "id": "window_had_limit_down",
+      "category": "涨跌停",
+      "priority": 120,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "values": [
+            "最近",
+            "近",
+            "前"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "capture",
+          "name": "n",
+          "type": "int"
+        },
+        {
+          "kind": "literal",
+          "text": "个",
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "交易",
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "日"
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "内",
+            "中",
+            "里"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "的",
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "有",
+            "出现",
+            "曾",
+            "曾出现",
+            "有过"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "text": "跌停"
+        }
+      ],
+      "emit": [
+        {
+          "field": "had_limit_down",
+          "op": "eq",
+          "value": true,
+          "window": "n"
+        }
+      ],
+      "examples": [
+        "近5个交易日有跌停",
+        "前5个交易日的跌停",
+        "前8个交易日内的跌停"
+      ]
     }
   ],
   "examples": [
     "最近10个交易日内区间最高价超过区间最低价15%,非ST,非新股与次新股,主板,开盘价不等于涨停价,自由流通市值大于20亿小于150亿,上个交易日未涨停,股价在25元以下",
     "昨日的涨停，主板，非ST，股价低于25，当日开盘价大于3个点",
-    "开盘涨幅大于3个点，非ST或主板"
+    "开盘涨幅大于3个点，非ST或主板",
+    "MA20小于MA10小于MA5，股价在25元以下2元以上，前8个交易日的曾涨停"
   ]
 }

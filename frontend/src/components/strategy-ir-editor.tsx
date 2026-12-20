@@ -213,6 +213,18 @@ export function StrategyIREditor({
           />
         )
       }
+    } else if (kind === "enum") {
+      const options = meta.options ?? []
+      const current = typeof c.value === "string" ? c.value : options[0]?.value ?? ""
+      core = (
+        <Select
+          size="sm"
+          width="auto"
+          value={current}
+          onChange={(v) => update(index, { value: v })}
+          options={options.map((o) => ({ value: o.value, label: o.label }))}
+        />
+      )
     } else {
       core = renderNumberValue(c, index)
     }

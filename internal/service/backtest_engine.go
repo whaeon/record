@@ -127,6 +127,8 @@ type tradeContext struct {
 	OneWordDown          bool
 	TouchedLimit         bool
 	PrevSealed           bool
+	PrevDayStatus        string
+	HasPrevDay           bool
 	IsST                 bool
 	SealedKnown          bool
 }
@@ -161,6 +163,8 @@ type backtestEngine struct {
 
 	prevStrategySealRate float64
 	hasPrevStrategySeal  bool
+	prevDayStatuses      map[string]string
+	hasPrevDayData       bool
 	dayBoardFills        int
 	dayBoardBroken       bool
 
@@ -184,6 +188,62 @@ func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfi
 		cash: cfg.Size.InitialCapital, positions: map[string]*btPosition{},
 		skipped: map[string]int{}, dateIndex: idx, peak: cfg.Size.InitialCapital,
 		minuteLevel: level, degradedCodes: map[string]bool{},
+	}
+}
+
+// setPreviousDayInput computes the previous trading day's closing status for
+// every stock in input. A nil input means that day's market data was
+// unavailable, so prev_day_status is marked missing instead of silently normal.
+func (e *backtestEngine) setPreviousDayInput(input *SelectionInput, date string) {
+	if input == nil {
+		e.prevDayStatuses = nil
+		e.hasPrevDayData = false
+		return
+	}
+	statuses := make(map[string]string, len(input.Bars))
+	for code, bar := range input.Bars {
+		statuses[code] = computePrevDayStatus(bar, date)
+	}
+	e.prevDayStatuses = statuses
+	e.hasPrevDayData = true
+}
+
+func (e *backtestEngine) previousDayStatus(code string) (string, bool) {
+	if !e.hasPrevDayData {
+		return "", false
+	}
+	status, ok := e.prevDayStatuses[code]
+	if !ok {
+		return condition.PrevDayStatusNormal, true
+	}
+	return status, true
+}
+
+// computePrevDayStatus classifies one previous-day closing bar using the same
+// board/ST and date-aware limit prices as the backtest execution engine. The
+// statuses are mutually exclusive: one-word boards, sealed limit-up/down,
+// failed limit-up (touched but not sealed), otherwise normal.
+func computePrevDayStatus(bar model.SelectionBar, date string) string {
+	up, down, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
+	if !ok {
+		return condition.PrevDayStatusNormal
+	}
+	sealedUp := sealedAtLimit(bar, up) || bar.IsLimitUp
+	sealedDown := down > 0 && bar.Close > 0 && bar.Close <= down+amountEpsilon
+	touchedUp := up > 0 && (bar.High >= up-amountEpsilon || bar.IsLimitUp)
+	switch {
+	case oneWordUp(bar, up):
+		return condition.PrevDayStatusOneWordUp
+	case oneWordDown(bar, down):
+		return condition.PrevDayStatusOneWordDown
+	case sealedUp:
+		return condition.PrevDayStatusLimitUp
+	case sealedDown:
+		return condition.PrevDayStatusLimitDown
+	case touchedUp && !sealedUp:
+		return condition.PrevDayStatusFailedLimit
+	default:
+		return condition.PrevDayStatusNormal
 	}
 }
 
@@ -391,6 +451,7 @@ func (e *backtestEngine) entryTradeContext(bar model.SelectionBar, price, up, do
 	ctx.MAWindows = bar.MAWindows
 	ctx.PrevStrategySealRate = e.prevStrategySealRate
 	ctx.HasPrevStrategySeal = e.hasPrevStrategySeal
+	ctx.PrevDayStatus, ctx.HasPrevDay = e.previousDayStatus(bar.Code)
 	return ctx
 }
 
@@ -439,6 +500,7 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 		distUp = (up - price) / bar.PreClose * 100
 		distDown = (price - down) / bar.PreClose * 100
 	}
+	prevDayStatus, hasPrevDay := e.previousDayStatus(bar.Code)
 	return tradeContext{
 		Price: price, MAWindows: bar.MAWindows, LimitPrice: up, LimitDown: down,
 		DistToUpPct: distUp, DistToDownPct: distDown,
@@ -456,7 +518,7 @@ func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, pri
 		Board: bar.Board, OpenLimit: ok && openAtLimit(bar, up),
 		OneWord: ok && oneWordUp(bar, up), OneWordDown: ok && oneWordDown(bar, down),
 		TouchedLimit: ok && bar.High >= up-amountEpsilon,
-		PrevSealed:   pos.PrevSealed, IsST: bar.IsST,
+		PrevSealed:   pos.PrevSealed, PrevDayStatus: prevDayStatus, HasPrevDay: hasPrevDay, IsST: bar.IsST,
 	}
 }
 
@@ -778,7 +840,7 @@ func (t tradeConditionContext) Number(field string, window, window2 int) (float6
 		return maComparePctFrom(c.MAWindows, window, window2, c.Price)
 	case "price":
 		return c.Price, c.Price > 0
-	case "limit_price", "limit_up":
+	case "limit_price":
 		return c.LimitPrice, c.LimitPrice > 0
 	case "limit_down":
 		return c.LimitDown, c.LimitDown > 0
@@ -841,7 +903,7 @@ func (t tradeConditionContext) Bool(field string, window, window2 int) (bool, bo
 		return maCrossFrom(c.MAWindows, window, window2, c.Price, false)
 	case "open_limit":
 		return c.OpenLimit, true
-	case "one_word", "one_word_up":
+	case "one_word_up":
 		return c.OneWord, true
 	case "one_word_down":
 		return c.OneWordDown, true
@@ -864,6 +926,18 @@ func (t tradeConditionContext) Bool(field string, window, window2 int) (bool, bo
 		return c.Sealed, c.SealedKnown
 	}
 	return false, false
+}
+
+func (t tradeConditionContext) Enum(field string, window, window2 int) (string, bool) {
+	c := t.c
+	switch field {
+	case "prev_day_status":
+		if !c.HasPrevDay {
+			return "", false
+		}
+		return c.PrevDayStatus, true
+	}
+	return "", false
 }
 
 func (t tradeConditionContext) Board() string {
