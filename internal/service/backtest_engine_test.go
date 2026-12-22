@@ -370,3 +370,72 @@ func TestIntradayFailedBoardGuardMinuteBreak(t *testing.T) {
 		t.Fatalf("sealed fill: fills=%d broken=%v blocked=%v", e2.dayBoardFills, e2.dayBoardBroken, e2.boardBuyBlocked())
 	}
 }
+
+func TestFullReduceSkipsSameDayAddAndReentry(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Size.InitialCapital = 100_000
+	cfg.Size.EquityPct = 0.25
+	cfg.Rules = []model.TradeActionRule{
+		{ID: "reduce_all", Action: "reduce", Fraction: 1, Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "holding_days", Op: "gte", Value: float64(1)},
+		}}},
+		{ID: "add", Action: "add", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "holding_days", Op: "gte", Value: float64(1)},
+		}}},
+		{ID: "entry", Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "at_limit_up", Op: "eq", Value: true},
+		}}},
+	}
+	plan := &backtestPlan{
+		dates:    []string{"2026-12-01", "2026-12-02"},
+		eligible: map[string]bool{"2026-12-02": true},
+	}
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
+	e.cash = 90_000
+	e.positions["000001"] = &btPosition{
+		Code: "000001", Name: "A", Board: "main", Shares: 1000, Cost: 10_000, EntryCost: 10_000,
+		Tranches: 1, EntryDate: "2026-12-01", EntryIndex: 0, LastAddIndex: -1, LastPrice: 10,
+		Lots: []btLot{{Date: "2026-12-01", Shares: 1000, Cost: 10_000}},
+	}
+	bar := testBar("000001", 10.4, 11, 10.3, 11, 10)
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
+	e.processDay("2026-12-02", 1, input, true, map[string]bool{"000001": true})
+
+	if len(e.orders) != 1 || e.orders[0].Side != "reduce" || e.orders[0].Shares != 1000 {
+		t.Fatalf("orders = %+v, want only full reduce", e.orders)
+	}
+	if len(e.positions) != 0 {
+		t.Fatalf("positions = %+v, want empty after full reduce", e.positions)
+	}
+	if e.adds != 0 || e.buys != 0 {
+		t.Fatalf("adds=%d buys=%d, want 0/0", e.adds, e.buys)
+	}
+	if e.skipped["sold_today"] != 1 {
+		t.Fatalf("sold_today skips = %d, want 1", e.skipped["sold_today"])
+	}
+	if len(e.daily) != 1 || e.daily[0].Cash != e.cash || e.daily[0].Equity != e.cash || e.daily[0].MarketValue != 0 {
+		t.Fatalf("daily after full reduce = %+v cash=%v, cash must stay conserved without orphan position", e.daily, e.cash)
+	}
+}
+
+func TestAddGuardRejectsRemovedPosition(t *testing.T) {
+	cfg := defaultBacktestConfig()
+	cfg.Rules = []model.TradeActionRule{
+		{ID: "add", Action: "add", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
+			{Field: "holding_days", Op: "gte", Value: float64(1)},
+		}}},
+	}
+	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{dates: []string{"2026-12-01", "2026-12-02"}})
+	orphan := &btPosition{
+		Code: "000001", Name: "A", Board: "main", Shares: 1000, Cost: 10_000, EntryCost: 10_000,
+		Tranches: 1, EntryIndex: 0, LastAddIndex: -1, LastPrice: 10,
+		Lots: []btLot{{Date: "2026-12-01", Shares: 1000, Cost: 10_000}},
+	}
+	bar := testBar("000001", 10.4, 11, 10.3, 11, 10)
+	if e.runGroup(orphan, bar, "2026-12-02", 1, 1, 11, 9, "add", map[string]int{}) {
+		t.Fatal("add must be skipped when the position is no longer held")
+	}
+	if len(e.orders) != 0 || e.cash != cfg.Size.InitialCapital {
+		t.Fatalf("orphan add mutated orders/cash: orders=%+v cash=%v", e.orders, e.cash)
+	}
+}

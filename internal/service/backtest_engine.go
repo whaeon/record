@@ -262,6 +262,10 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 
 	// 1. Held positions: 清仓 → 减仓 → 加仓. Each group stops at its first
 	// matching rule (firewall semantics); a cleared position skips the rest.
+	// A position fully closed today (including a reduce with fraction=1) must
+	// not be reused by later add/entry groups: the pointer is no longer in
+	// e.positions and acting on it would spend cash into an orphan position.
+	exitedToday := map[string]bool{}
 	for _, code := range e.sortedPositions() {
 		pos := e.positions[code]
 		if pos == nil {
@@ -281,6 +285,9 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 				if price, ok := sellFillAtClose(bar, down); ok {
 					e.sellShares(pos, date, price, avail, "clear", "max_holding", dailyOrderAudit(bar))
 					daySells++
+					if _, stillHeld := e.positions[code]; !stillHeld {
+						exitedToday[code] = true
+					}
 					continue
 				}
 			}
@@ -289,10 +296,17 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		}
 		if e.runGroup(pos, bar, date, idx, holding, up, down, "clear", daySkips) {
 			daySells++
+			if _, stillHeld := e.positions[code]; !stillHeld {
+				exitedToday[code] = true
+			}
 			continue
 		}
 		if e.runGroup(pos, bar, date, idx, holding, up, down, "reduce", daySkips) {
 			daySells++
+			if _, stillHeld := e.positions[code]; !stillHeld {
+				exitedToday[code] = true
+				continue
+			}
 		}
 		if e.runGroup(pos, bar, date, idx, holding, up, down, "add", daySkips) {
 			dayAdds++
@@ -313,6 +327,10 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		for _, c := range cands {
 			if _, held := e.positions[c.Bar.Code]; held {
 				e.bump(daySkips, "already_held")
+				continue
+			}
+			if exitedToday[c.Bar.Code] {
+				e.bump(daySkips, "sold_today")
 				continue
 			}
 			if len(e.positions) >= e.cfg.Size.MaxPositions {

@@ -21,6 +21,14 @@ func (e *backtestEngine) runGroup(
 	action string,
 	skips map[string]int,
 ) bool {
+	if action == "add" && (pos == nil || pos.Shares <= 0) {
+		return false
+	}
+	if action == "add" {
+		if _, ok := e.positions[pos.Code]; !ok {
+			return false
+		}
+	}
 	for _, rule := range e.cfg.Rules {
 		if rule.Action != action {
 			continue

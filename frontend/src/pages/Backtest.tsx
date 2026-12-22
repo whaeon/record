@@ -719,6 +719,7 @@ const SKIP_LABEL: Record<string, string> = {
   no_cash: "现金不足",
   add_no_cash: "加仓现金不足",
   already_held: "已持有",
+  sold_today: "当日已卖出",
   limit_down_sell: "跌停/停牌卖不出",
   t1_locked: "T+1 锁定",
   reduce_too_small: "可减不足一手",
