@@ -6,7 +6,7 @@
 > 接口标注：［已实现］当前生效 ｜［待实现］已定义、尚未落地
 
 ## 运行形态
-多用户（管理员/普通用户）、公网可部署。Docker Compose 多容器 Web 形态：db / api / web 三容器承载主应用，另有独立的 datasource 数据源服务与 parser 解析服务容器。浏览器访问 web；未登录访问 `/` 展示官网，`/login` 展示登录页，未登录访问其他路径跳转 `/login?next=<原路径>`，登录成功后回到原路径；已登录访问 `/login` 重定向 `/`。改数据必须登录；当前不开放自助注册，管理员可创建普通用户。默认管理员由启动环境变量引导：`INITIAL_USERNAME`（缺省 `admin`）+ `INITIAL_PASSWORD`（必填，空则 api 拒绝启动）；`DEFAULT_USER_ID`（缺省 1）仅用于默认管理员行与 `user_<id>` schema，不再作为鉴权旁路。每个用户数据存放在独立 `user_<id>` schema；管理员拥有公共数据采集/导入/调度、解析维护与用户管理能力，普通用户仅可访问个人策略、指标、追踪、回测、复盘与导出能力。未来可选 Wails 打包为桌面应用（PAUSED）。
+多用户（管理员/普通用户）、公网可部署。Docker Compose 多容器 Web 形态：db / api / web 三容器承载主应用，另有独立的 datasource 数据源服务与 parser 解析服务容器。浏览器访问 web；未登录访问 `/` 展示官网，`/login` 展示登录页，未登录访问其他路径跳转 `/login?next=<原路径>`，登录成功后回到原路径；已登录访问 `/login` 重定向 `/`。改数据必须登录；默认关闭自助注册，由管理员创建/邀请普通用户；管理员可在用户管理页开启开放自助注册，开启后登录页可自助注册普通用户。默认管理员由启动环境变量引导：`INITIAL_USERNAME`（缺省 `admin`）+ `INITIAL_PASSWORD`（必填，空则 api 拒绝启动）；`DEFAULT_USER_ID`（缺省 1）仅用于默认管理员行与 `user_<id>` schema，不再作为鉴权旁路。每个用户数据存放在独立 `user_<id>` schema；管理员拥有公共数据采集/导入/调度、解析维护与用户管理能力，普通用户仅可访问个人策略、指标、追踪、回测、复盘与导出能力。未来可选 Wails 打包为桌面应用（PAUSED）。
 
 ### 数据源服务（datasource）［已确认］
 - 独立进程，Python + FastAPI，与 Go 主应用分离部署；缺省端口 `8090`。不并入主应用进程。
@@ -139,7 +139,8 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
   - 普通用户访问管理员路由返回 `403 {"error":"forbidden","code":"forbidden"}`；未登录/失效凭证返回 401。权限校验统一由 `auth.AdminOnly` 中间件完成，不在各 handler 重复判断。
 - 用户创建：管理员通过 `POST /api/admin/users` 创建用户（默认 `role=user`），成功插入 `public.users`（bcrypt 密码哈希）、自动创建 `user_<id>` schema 与全部业务表；schema 初始化失败时清理用户行与半成品 schema。当前不开放自助注册接口。
 - `GET /api/me` 返回当前登录用户 `{id, username, name, role, status}`；未登录 401。
-- 任务边界（T-128）：完成认证升级、角色/权限中间件、管理员创建用户、修改密码与全部用户 schema 幂等迁移；完整用户列表/搜索/启停/重置密码/删除保护 API 与用户管理页面由 T-129 扩展，多用户下的后台调度与筛选隔离由 T-130 落地。
+- 用户管理与注册策略（T-129）：管理员在 `/users` 页面与 `/api/admin/*` API 管理用户（列表搜索/筛选、创建、改名/角色、启停、重置密码、删除保护）；默认不开放注册，`public.app_settings.registration_enabled` 控制开放自助注册开关，开放时 `POST /api/register` 创建普通用户并自动初始化独立 schema。所有登录用户可访问 `/profile` 个人中心查看账号/权限、修改自己的显示名与登录密码；前端导航侧栏提供个人入口与账号快捷区，手机端「更多」菜单提供个人中心入口；按角色隐藏「数据」「管理」分组，普通用户直接访问管理员路由重定向首页。
+- 任务边界：T-128 完成认证升级、角色/权限中间件、管理员创建用户、修改密码与全部用户 schema 幂等迁移；T-129 完成用户管理后台、注册开关与权限矩阵前端入口；多用户下的后台调度与筛选隔离由 T-130 落地。
 
 ## 数据模型
 
@@ -166,6 +167,12 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - created_at TEXT NOT NULL（ISO8601）
 - UNIQUE(provider, openid)；索引：idx_user_identities_user (user_id)
 - 规则：本期仅建表预留，不实现微信登录、绑定或解绑流程
+
+### app_settings（平台配置，public schema）［已实现·T-129］
+- key TEXT PRIMARY KEY　—— 配置键
+- value TEXT NOT NULL DEFAULT ''　—— 配置值（文本/布尔字符串）
+- updated_at TEXT NOT NULL DEFAULT ''（ISO8601）
+- 规则：当前使用 `registration_enabled`（`true`/`false`，缺省关闭）；开放自助注册开关由管理员修改，立即生效
 
 ### strategies（交易策略，可改名）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -915,9 +922,18 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/login ［已实现·T-128］　body `{username, password}`；成功更新 `last_login_at`，Set-Cookie `sid`（HttpOnly、SameSite=Lax、Path=/），返回 `{id, username, name, role, status, token}`（`token` 供 Bearer 鉴权，同 Cookie 会话值）；用户名/密码错误或密码为空 401 `unauthorized`；账号 `status=disabled` 且密码正确 403 `account_disabled`；数据库不可用 503 `database_unavailable`
 - POST /api/logout ［已实现］　清除 Cookie（API Bearer token 无服务端撤销，按过期/改密失效）
 - GET  /api/me ［已实现·T-128］　返回当前登录用户 `{id, username, name, role, status}`；支持 Cookie 或 Bearer；未登录/失效 401
+- PUT  /api/me ［已实现·T-129］　需登录（Cookie/Bearer）；body `{name}`；修改当前用户自己的显示名，返回 `{id, username, name, role, status}`；显示名为空 400 `invalid_params`，用户不存在 404 `not_found`
 - POST /api/me/password ［已实现·T-128］　需登录（Cookie/Bearer）；body `{current_password, new_password}`；校验当前密码后写入新 bcrypt 哈希、更新 `password_changed_at`、`token_version+1` 并清除 Cookie；成功 200 `{ok:true}`；当前密码错误 400 `invalid_current_password`，缺失参数 400 `invalid_params`，禁用/不存在用户拒绝；成功后旧 Cookie 与旧 Bearer token 立即 401，新密码可重新登录
-- POST /api/admin/users ［已实现·T-128］　需管理员（`auth.AdminOnly`）；body `{username, password, name?, role?}`（`role` 缺省 `user`，只允许 `admin`/`user`）；成功 201 返回 `{id, username, name, role, status}`，不返回密码哈希；自动创建 `user_<id>` schema 与全部业务表；用户名重复 409 `username_conflict`，非法/缺失参数 400 `invalid_params`，普通用户 403 `forbidden`
-- 鉴权与权限：除 `POST /api/login` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。当前不开放自助注册接口
+- POST /api/admin/users ［已实现·T-128/T-129］　需管理员（`auth.AdminOnly`）；body `{username, password, name?, role?}`（`role` 缺省 `user`，只允许 `admin`/`user`）；成功 201 返回 `{id, username, name, role, status}`（不含密码哈希/token_version）；自动创建 `user_<id>` schema 与全部业务表；用户名重复 409 `username_conflict`，非法/缺失参数 400 `invalid_params`，普通用户 403 `forbidden`
+- GET  /api/admin/users?q=&role=&status= ［已实现·T-129］　需管理员；`q` 模糊搜索用户名/显示名，`role=admin|user`、`status=active|disabled` 可筛选；返回用户摘要数组 `[{id, username, name, role, status, last_login_at, password_changed_at, created_at}]`，不返回密码哈希/token_version；非法筛选值 400 `invalid_params`
+- PUT  /api/admin/users/:id ［已实现·T-129］　需管理员；body 可含 `name` / `role` / `status` 任一或多项；返回更新后的用户摘要。保护规则：不能禁用自己（400 `cannot_disable_self`）；不能将最后一个启用管理员降级或禁用（400 `last_admin`）；用户不存在 404 `not_found`；非法角色/状态 400 `invalid_params`
+- DELETE /api/admin/users/:id ［已实现·T-129］　需管理员；删除用户行并 `DROP SCHEMA user_<id> CASCADE`；保护规则：不能删除自己（400 `cannot_delete_self`），不能删除最后一个启用管理员（400 `last_admin`）；不存在 404 `not_found`；成功 200 `{ok:true}`；被删用户既有 Cookie/Bearer 立即 401
+- POST /api/admin/users/:id/reset-password ［已实现·T-129］　需管理员；body `{new_password}`；写入 bcrypt 新哈希、更新 `password_changed_at`、`token_version+1`（目标用户旧 Cookie/Bearer 立即失效）；成功 200 `{ok:true}`；密码为空 400 `invalid_params`，不存在 404 `not_found`
+- GET  /api/registration ［已实现·T-129］　公开（无需登录）；返回 `{enabled: boolean}`（开放自助注册开关，缺省 false）
+- POST /api/register ［已实现·T-129］　公开（无需登录）；body `{username, password, name?}`；仅当开放自助注册时可用，创建普通用户（role=user、status=active）并自动初始化独立 `user_<id>` schema 与业务表，成功 201 返回 `{id, username, name, role, status}`（不返回密码哈希）；关闭时 403 `registration_disabled`；用户名重复 409 `username_conflict`；非法/缺失参数 400 `invalid_params`
+- GET  /api/admin/registration ［已实现·T-129］　需管理员；返回 `{enabled: boolean}`
+- PUT  /api/admin/registration ［已实现·T-129］　需管理员；body `{enabled: boolean}`；更新开放自助注册开关并立即生效，返回 `{enabled}`
+- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
 
 ### 导出
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）

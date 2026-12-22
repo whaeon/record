@@ -20,6 +20,10 @@ var (
 	ErrUsernameConflict       = errors.New("username already exists")
 	ErrUserNotFound           = errors.New("user not found")
 	ErrInvalidCurrentPassword = errors.New("current password is incorrect")
+	ErrCannotDisableSelf      = errors.New("cannot disable yourself")
+	ErrCannotDeleteSelf       = errors.New("cannot delete yourself")
+	ErrLastAdmin              = errors.New("at least one active admin is required")
+	ErrRegistrationDisabled   = errors.New("registration is disabled")
 )
 
 // UserService owns user credential mutations that need coordinated updates to
@@ -30,6 +34,22 @@ type UserService struct {
 
 func NewUserService(database *sql.DB) *UserService {
 	return &UserService{db: database}
+}
+
+type userQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// userQ uses the request-pinned connection when present (single-connection
+// budget per authenticated request) and falls back to the pool for callers
+// without a bound connection (startup/tests).
+func userQ(ctx context.Context, database *sql.DB) userQuerier {
+	if c := appdb.ConnFromContext(ctx); c != nil {
+		return c
+	}
+	return database
 }
 
 type CreateUserInput struct {
@@ -67,7 +87,7 @@ func (s *UserService) CreateUser(ctx context.Context, in CreateUserInput) (*auth
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	var u auth.User
-	err = s.db.QueryRowContext(ctx,
+	err = userQ(ctx, s.db).QueryRowContext(ctx,
 		`INSERT INTO public.users
 			(name, username, password_hash, role, status, password_changed_at, created_at)
 		 VALUES ($1, $2, $3, $4, 'active', $5, $5)
@@ -104,7 +124,7 @@ func (s *UserService) ChangePassword(ctx context.Context, userID int64, currentP
 		return fmt.Errorf("%w: new password is required", ErrInvalidUser)
 	}
 	var hash, status string
-	err := s.db.QueryRowContext(ctx,
+	err := userQ(ctx, s.db).QueryRowContext(ctx,
 		`SELECT password_hash, status FROM public.users WHERE id = $1`, userID,
 	).Scan(&hash, &status)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -124,11 +144,317 @@ func (s *UserService) ChangePassword(ctx context.Context, userID int64, currentP
 		return fmt.Errorf("%w: password could not be hashed", ErrInvalidUser)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err = s.db.ExecContext(ctx,
+	_, err = userQ(ctx, s.db).ExecContext(ctx,
 		`UPDATE public.users
 		 SET password_hash = $1, password_changed_at = $2, token_version = token_version + 1
 		 WHERE id = $3`,
 		hashed, now, userID,
 	)
 	return err
+}
+
+type UserSummary struct {
+	ID                int64  `json:"id"`
+	Username          string `json:"username"`
+	Name              string `json:"name"`
+	Role              string `json:"role"`
+	Status            string `json:"status"`
+	LastLoginAt       string `json:"last_login_at"`
+	PasswordChangedAt string `json:"password_changed_at"`
+	CreatedAt         string `json:"created_at"`
+}
+
+type ListUsersFilter struct {
+	Query  string
+	Role   string
+	Status string
+}
+
+type UpdateUserInput struct {
+	Name   *string
+	Role   *string
+	Status *string
+}
+
+const userSummaryColumns = `id, username, name, role, status,
+	COALESCE(last_login_at, ''), COALESCE(password_changed_at, ''), COALESCE(created_at, '')`
+
+func scanUserSummary(scanner interface{ Scan(...any) error }) (*UserSummary, error) {
+	var u UserSummary
+	err := scanner.Scan(
+		&u.ID, &u.Username, &u.Name, &u.Role, &u.Status,
+		&u.LastLoginAt, &u.PasswordChangedAt, &u.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func (s *UserService) ListUsers(ctx context.Context, filter ListUsersFilter) ([]UserSummary, error) {
+	if s == nil || s.db == nil {
+		return nil, ErrInvalidUser
+	}
+	where := []string{"1=1"}
+	args := make([]any, 0, 3)
+	if query := strings.TrimSpace(filter.Query); query != "" {
+		args = append(args, "%"+query+"%")
+		n := len(args)
+		where = append(where, fmt.Sprintf("(username ILIKE $%d OR name ILIKE $%d)", n, n))
+	}
+	if role := strings.TrimSpace(filter.Role); role != "" {
+		if role != auth.RoleAdmin && role != auth.RoleUser {
+			return nil, ErrInvalidRole
+		}
+		args = append(args, role)
+		where = append(where, fmt.Sprintf("role = $%d", len(args)))
+	}
+	if status := strings.TrimSpace(filter.Status); status != "" {
+		if status != auth.StatusActive && status != auth.StatusDisabled {
+			return nil, fmt.Errorf("%w: status %q", ErrInvalidUser, status)
+		}
+		args = append(args, status)
+		where = append(where, fmt.Sprintf("status = $%d", len(args)))
+	}
+	rows, err := userQ(ctx, s.db).QueryContext(ctx,
+		`SELECT `+userSummaryColumns+` FROM public.users WHERE `+
+			strings.Join(where, " AND ")+` ORDER BY id ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := make([]UserSummary, 0)
+	for rows.Next() {
+		u, err := scanUserSummary(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, *u)
+	}
+	return list, rows.Err()
+}
+
+func (s *UserService) getUserSummary(ctx context.Context, id int64) (*UserSummary, error) {
+	u, err := scanUserSummary(userQ(ctx, s.db).QueryRowContext(ctx,
+		`SELECT `+userSummaryColumns+` FROM public.users WHERE id = $1`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrUserNotFound
+	}
+	return u, err
+}
+
+func (s *UserService) countActiveAdmins(ctx context.Context) (int, error) {
+	var count int
+	err := userQ(ctx, s.db).QueryRowContext(ctx,
+		`SELECT count(*) FROM public.users WHERE role = 'admin' AND status = 'active'`,
+	).Scan(&count)
+	return count, err
+}
+
+// UpdateUser edits display name, role and/or status. It refuses to disable
+// yourself or to remove the last active administrator.
+func (s *UserService) UpdateUser(ctx context.Context, actorID, targetID int64, in UpdateUserInput) (*UserSummary, error) {
+	if s == nil || s.db == nil || targetID <= 0 {
+		return nil, ErrInvalidUser
+	}
+	target, err := s.getUserSummary(ctx, targetID)
+	if err != nil {
+		return nil, err
+	}
+	newName, newRole, newStatus := target.Name, target.Role, target.Status
+	if in.Name != nil {
+		v := strings.TrimSpace(*in.Name)
+		if v == "" {
+			return nil, fmt.Errorf("%w: name is required", ErrInvalidUser)
+		}
+		newName = v
+	}
+	if in.Role != nil {
+		v := strings.TrimSpace(*in.Role)
+		if v != auth.RoleAdmin && v != auth.RoleUser {
+			return nil, ErrInvalidRole
+		}
+		newRole = v
+	}
+	if in.Status != nil {
+		v := strings.TrimSpace(*in.Status)
+		if v != auth.StatusActive && v != auth.StatusDisabled {
+			return nil, fmt.Errorf("%w: status %q", ErrInvalidUser, v)
+		}
+		newStatus = v
+	}
+	if actorID == targetID && target.Status == auth.StatusActive && newStatus == auth.StatusDisabled {
+		return nil, ErrCannotDisableSelf
+	}
+	if target.Role == auth.RoleAdmin && target.Status == auth.StatusActive &&
+		(newRole != auth.RoleAdmin || newStatus != auth.StatusActive) {
+		count, err := s.countActiveAdmins(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if count <= 1 {
+			return nil, ErrLastAdmin
+		}
+	}
+	if _, err := userQ(ctx, s.db).ExecContext(ctx,
+		`UPDATE public.users SET name = $1, role = $2, status = $3 WHERE id = $4`,
+		newName, newRole, newStatus, targetID,
+	); err != nil {
+		return nil, err
+	}
+	return s.getUserSummary(ctx, targetID)
+}
+
+// ResetPassword writes a new bcrypt hash and invalidates every token of the
+// target user by bumping token_version.
+func (s *UserService) ResetPassword(ctx context.Context, targetID int64, newPassword string) error {
+	if s == nil || s.db == nil || targetID <= 0 {
+		return ErrInvalidUser
+	}
+	if newPassword == "" {
+		return fmt.Errorf("%w: new password is required", ErrInvalidUser)
+	}
+	if _, err := s.getUserSummary(ctx, targetID); err != nil {
+		return err
+	}
+	hashed, err := auth.HashPassword(newPassword)
+	if err != nil {
+		return fmt.Errorf("%w: password could not be hashed", ErrInvalidUser)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err = userQ(ctx, s.db).ExecContext(ctx,
+		`UPDATE public.users
+		 SET password_hash = $1, password_changed_at = $2, token_version = token_version + 1
+		 WHERE id = $3`,
+		hashed, now, targetID,
+	)
+	return err
+}
+
+// DeleteUser removes the user row, cascades identity bindings and drops the
+// user's isolated schema. Self-deletion and deleting the last active admin are
+// forbidden.
+func (s *UserService) DeleteUser(ctx context.Context, actorID, targetID int64) error {
+	if s == nil || s.db == nil || targetID <= 0 {
+		return ErrInvalidUser
+	}
+	if actorID == targetID {
+		return ErrCannotDeleteSelf
+	}
+	target, err := s.getUserSummary(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if target.Role == auth.RoleAdmin && target.Status == auth.StatusActive {
+		count, err := s.countActiveAdmins(ctx)
+		if err != nil {
+			return err
+		}
+		if count <= 1 {
+			return ErrLastAdmin
+		}
+	}
+	schema := appdb.SchemaName(targetID)
+	if err := appdb.ValidateSchemaName(schema); err != nil {
+		return err
+	}
+	var tx *sql.Tx
+	if conn := appdb.ConnFromContext(ctx); conn != nil {
+		tx, err = conn.BeginTx(ctx, nil)
+	} else {
+		tx, err = s.db.BeginTx(ctx, nil)
+	}
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DROP SCHEMA IF EXISTS `+appdb.QuoteIdent(schema)+` CASCADE`); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM public.users WHERE id = $1`, targetID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrUserNotFound
+	}
+	return tx.Commit()
+}
+
+const registrationSettingKey = "registration_enabled"
+
+func (s *UserService) RegistrationEnabled(ctx context.Context) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, ErrInvalidUser
+	}
+	var value string
+	err := userQ(ctx, s.db).QueryRowContext(ctx,
+		`SELECT value FROM public.app_settings WHERE key = $1`, registrationSettingKey,
+	).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return strings.EqualFold(strings.TrimSpace(value), "true"), nil
+}
+
+func (s *UserService) SetRegistrationEnabled(ctx context.Context, enabled bool) error {
+	if s == nil || s.db == nil {
+		return ErrInvalidUser
+	}
+	value := "false"
+	if enabled {
+		value = "true"
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := userQ(ctx, s.db).ExecContext(ctx,
+		`INSERT INTO public.app_settings (key, value, updated_at)
+		 VALUES ($1, $2, $3)
+		 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+		registrationSettingKey, value, now,
+	)
+	return err
+}
+
+// RegisterUser creates a normal user only when self-registration is enabled.
+func (s *UserService) RegisterUser(ctx context.Context, username, password, name string) (*auth.User, error) {
+	enabled, err := s.RegistrationEnabled(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !enabled {
+		return nil, ErrRegistrationDisabled
+	}
+	return s.CreateUser(ctx, CreateUserInput{
+		Username: username,
+		Password: password,
+		Name:     name,
+		Role:     auth.RoleUser,
+	})
+}
+
+// UpdateOwnProfile lets any signed-in user change only their own display name.
+func (s *UserService) UpdateOwnProfile(ctx context.Context, userID int64, name string) (*auth.User, error) {
+	if s == nil || s.db == nil || userID <= 0 {
+		return nil, ErrInvalidUser
+	}
+	clean := strings.TrimSpace(name)
+	if clean == "" {
+		return nil, fmt.Errorf("%w: name is required", ErrInvalidUser)
+	}
+	var u auth.User
+	err := userQ(ctx, s.db).QueryRowContext(ctx,
+		`UPDATE public.users SET name = $1 WHERE id = $2
+		 RETURNING id, username, name, role, status`,
+		clean, userID,
+	).Scan(&u.ID, &u.Username, &u.Name, &u.Role, &u.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrUserNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
 }

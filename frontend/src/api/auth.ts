@@ -39,3 +39,26 @@ export async function changePassword(currentPassword: string, newPassword: strin
     await parseJson<unknown>(res)
   }
 }
+
+export async function updateMe(name: string): Promise<Me> {
+  const res = await apiFetch("/api/me", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  })
+  return parseJson<Me>(res)
+}
+
+export async function getRegistrationStatus(): Promise<{ enabled: boolean }> {
+  const res = await apiFetch("/api/registration")
+  return parseJson<{ enabled: boolean }>(res)
+}
+
+export async function register(username: string, password: string, name?: string): Promise<Me> {
+  const res = await apiFetch("/api/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password, name }),
+  })
+  return parseJson<Me>(res)
+}

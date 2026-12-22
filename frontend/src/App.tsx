@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
-import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { BookMarked, Database, FlaskConical, History, LineChart, LogOut, Menu, NotebookPen, Target, Upload } from "lucide-react"
+import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
+import { BookMarked, CircleUserRound, Database, FlaskConical, History, LineChart, LogOut, Menu, NotebookPen, Target, Upload, UserCog } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { Starfield } from "@/components/starfield"
@@ -28,6 +28,8 @@ import DatasetDetailPage from "@/pages/DatasetDetail"
 import CollectionRecordsPage from "@/pages/CollectionRecords"
 import ImportPage from "@/pages/Import"
 import ParseAdminPage from "@/pages/ParseAdmin"
+import ProfilePage from "@/pages/Profile"
+import UsersPage from "@/pages/Users"
 
 const mobileNavItems = [
   { to: "/", label: "回顾", icon: LineChart },
@@ -48,6 +50,8 @@ function mobilePageTitle(pathname: string): string {
   if (pathname.startsWith("/datasource/")) return "数据集详情"
   if (pathname === "/import") return "数据导入"
   if (pathname === "/parse-admin") return "解析维护"
+  if (pathname === "/users") return "用户管理"
+  if (pathname === "/profile") return "个人中心"
   return "观澜"
 }
 
@@ -71,6 +75,11 @@ const navGroups = [
     ],
   },
 ] as const
+
+const adminNavGroup = {
+  title: "管理",
+  items: [{ to: "/users", label: "用户管理", icon: UserCog, end: true }],
+} as const
 
 function ChartRedirect() {
   const { search } = useLocation()
@@ -163,6 +172,9 @@ function App() {
     )
   }
 
+  const isAdmin = me.role === "admin"
+  const visibleGroups = isAdmin ? [...navGroups, adminNavGroup] : [navGroups[0]]
+
   return (
     <div className="workbench-shell site-shell relative flex h-dvh overflow-hidden bg-background text-foreground max-md:flex-col">
       <div className="site-canvas pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
@@ -195,7 +207,7 @@ function App() {
             </div>
           </div>
           <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
-            {navGroups.map((group) => (
+            {visibleGroups.map((group) => (
               <div key={group.title}>
                 <div className="px-2.5 pb-2 font-mono text-[10px] tracking-[0.16em] text-muted-foreground uppercase">
                   {group.title}
@@ -223,10 +235,22 @@ function App() {
               </div>
             ))}
           </nav>
-          <div className="flex items-center gap-1 border-t border-border px-3 py-3">
+          <div className="flex items-center gap-1 border-t border-border px-2.5 py-2.5">
+            <Link
+              to="/profile"
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-full px-1 py-1 transition-colors hover:bg-[var(--ui-surface-hover)]"
+              title="个人中心"
+            >
+              <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border bg-[var(--ui-surface-subtle)] text-[11px] font-semibold uppercase">
+                {me.username.slice(0, 1)}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-medium text-foreground">{me.name}</span>
+                <span className="block truncate font-mono text-[9px] text-muted-foreground">@{me.username}</span>
+              </span>
+            </Link>
             <ExportMenu />
             <ThemeToggle />
-            <div className="flex-1" />
             <Button type="button" variant="ghost" size="icon" aria-label="退出" onClick={() => void onLogout()}>
               <LogOut />
             </Button>
@@ -255,13 +279,15 @@ function App() {
                 <Route path="/tracking" element={<TrackingPage />} />
                 <Route path="/backtest" element={<BacktestPage />} />
                 <Route path="/notes" element={<ReviewNotes />} />
-                <Route path="/datasource" element={<DatasourcePage />} />
-                <Route path="/datasource/runs" element={<CollectionRecordsPage />} />
-                <Route path="/import" element={<ImportPage />} />
-                <Route path="/parse-admin" element={<ParseAdminPage />} />
-                <Route path="/datasource/data" element={<Navigate to="/datasource" replace />} />
-                <Route path="/datasource/:dataset" element={<DatasetDetailPage />} />
-                <Route path="/schedule" element={<Navigate to="/datasource/runs" replace />} />
+                <Route path="/profile" element={<ProfilePage me={me} onMeChange={setMe} />} />
+                <Route path="/datasource" element={isAdmin ? <DatasourcePage /> : <Navigate to="/" replace />} />
+                <Route path="/datasource/runs" element={isAdmin ? <CollectionRecordsPage /> : <Navigate to="/" replace />} />
+                <Route path="/import" element={isAdmin ? <ImportPage /> : <Navigate to="/" replace />} />
+                <Route path="/parse-admin" element={isAdmin ? <ParseAdminPage /> : <Navigate to="/" replace />} />
+                <Route path="/users" element={isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
+                <Route path="/datasource/data" element={isAdmin ? <Navigate to="/datasource" replace /> : <Navigate to="/" replace />} />
+                <Route path="/datasource/:dataset" element={isAdmin ? <DatasetDetailPage /> : <Navigate to="/" replace />} />
+                <Route path="/schedule" element={isAdmin ? <Navigate to="/datasource/runs" replace /> : <Navigate to="/" replace />} />
                 <Route path="/login" element={<Navigate to="/" replace />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
@@ -331,7 +357,7 @@ function App() {
             <SheetTitle>菜单</SheetTitle>
           </SheetHeader>
           <nav className="grid gap-4 px-4">
-            {navGroups.map((group) => (
+            {visibleGroups.map((group) => (
               <div key={group.title}>
                 <div className="px-2 pb-1.5 font-mono text-[10px] tracking-[0.16em] text-muted-foreground uppercase">
                   {group.title}
@@ -371,10 +397,20 @@ function App() {
             </div>
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm text-muted-foreground">账号</span>
-              <Button type="button" variant="outline" onClick={() => void onLogout()}>
-                <LogOut />
-                退出
-              </Button>
+              <div className="flex items-center gap-2">
+                <Link
+                  to="/profile"
+                  onClick={() => setMenuOpen(false)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-[var(--ui-surface-subtle)] px-3 text-xs font-medium text-foreground transition-colors hover:bg-[var(--ui-surface-hover)]"
+                >
+                  <CircleUserRound className="size-3.5" />
+                  个人中心
+                </Link>
+                <Button type="button" variant="outline" size="sm" onClick={() => void onLogout()}>
+                  <LogOut />
+                  退出
+                </Button>
+              </div>
             </div>
           </div>
         </SheetContent>

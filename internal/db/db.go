@@ -63,6 +63,14 @@ CREATE TABLE IF NOT EXISTS public.user_identities (
 CREATE INDEX IF NOT EXISTS idx_user_identities_user ON public.user_identities(user_id);
 `
 
+const appSettingsDDL = `
+CREATE TABLE IF NOT EXISTS public.app_settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+`
+
 func Open(dsn string) (*sql.DB, error) {
 	var lastErr error
 	for attempt := 1; attempt <= maxConnectAttempts; attempt++ {
@@ -170,6 +178,9 @@ func EnsureAuthSchema(ctx context.Context, database *sql.DB) error {
 	}
 	if _, err := conn.ExecContext(ctx, userIdentitiesDDL); err != nil {
 		return fmt.Errorf("create user_identities table: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, appSettingsDDL); err != nil {
+		return fmt.Errorf("create app_settings table: %w", err)
 	}
 	return nil
 }

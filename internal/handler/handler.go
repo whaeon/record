@@ -30,6 +30,8 @@ func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
 	api.POST("/login", a.HandleLogin)
 	api.POST("/logout", a.HandleLogout)
 	api.GET("/me", a.HandleMe)
+	api.GET("/registration", h.RegistrationStatus)
+	api.POST("/register", h.RegisterAccount)
 }
 
 func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
