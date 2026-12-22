@@ -7,15 +7,17 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/whaeon/record/internal/auth"
 	"github.com/whaeon/record/internal/service"
 )
 
 func (h *Handler) registerScheduler(api *gin.RouterGroup) {
-	api.GET("/schedule/runs", h.ListScheduleRuns)
-	api.GET("/schedule/config", h.ScheduleConfig)
-	api.GET("/schedule/session", h.ScheduleSession)
-	api.POST("/schedule/run", h.RunSchedule)
-	api.POST("/schedule/runs/:id/retry", h.RetryScheduleRun)
+	admin := api.Group("/schedule", auth.AdminOnly())
+	admin.GET("/runs", h.ListScheduleRuns)
+	admin.GET("/config", h.ScheduleConfig)
+	admin.GET("/session", h.ScheduleSession)
+	admin.POST("/run", h.RunSchedule)
+	admin.POST("/runs/:id/retry", h.RetryScheduleRun)
 }
 
 func (h *Handler) ScheduleConfig(c *gin.Context) {

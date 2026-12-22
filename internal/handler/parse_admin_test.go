@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/whaeon/record/internal/auth"
 	"github.com/whaeon/record/internal/service"
 )
 
@@ -25,6 +26,14 @@ func newParserAdminTestRouter(parserURL string) *gin.Engine {
 	svc := service.New(nil, nil, nil, nil, nil, nil, nil, service.NewParserClient(parserURL))
 	h := New(svc)
 	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ctx := auth.ContextWithUser(c.Request.Context(), &auth.User{
+			ID: 1, Username: "admin", Name: "admin", Role: auth.RoleAdmin, Status: auth.StatusActive,
+		})
+		ctx = auth.ContextWithUserID(ctx, 1)
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
 	h.Register(r)
 	return r
 }

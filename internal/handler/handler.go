@@ -13,11 +13,16 @@ import (
 )
 
 type Handler struct {
-	svc *service.Service
+	svc   *service.Service
+	users *service.UserService
 }
 
-func New(svc *service.Service) *Handler {
-	return &Handler{svc: svc}
+func New(svc *service.Service, users ...*service.UserService) *Handler {
+	h := &Handler{svc: svc}
+	if len(users) > 0 {
+		h.users = users[0]
+	}
+	return h
 }
 
 func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
@@ -56,6 +61,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	api.GET("/calendar", h.ListCalendar)
 	api.GET("/ir/schema", h.IRSchema)
 
+	h.registerUsers(api)
 	h.registerDatasource(api)
 	h.registerStocks(api)
 	h.registerMarket(api)

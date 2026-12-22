@@ -9,37 +9,16 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-128 | 多用户认证与数据模型升级 | 架构 | L | — |
-| T-129 | 用户管理后台与权限矩阵 | 功能 | L | T-128 |
-| T-130 | 多用户下的调度与筛选隔离 | 架构 | L | T-128、T-129 |
-| T-131 | 平台级版本管理 | 功能 | M | T-128 |
-| T-132 | 小程序工程骨架与 API 适配层 | 小程序 | M | T-128、T-131 |
+| T-129 | 用户管理后台与权限矩阵 | 功能 | L | — |
+| T-130 | 多用户下的调度与筛选隔离 | 架构 | L | T-129 |
+| T-131 | 平台级版本管理 | 功能 | M | — |
+| T-132 | 小程序工程骨架与 API 适配层 | 小程序 | M | T-131 |
 | T-133 | 小程序基础壳与只读核心功能 | 小程序 | L | T-132 |
 | T-134 | 小程序写操作与 DevTools 联调验收 | 小程序 | M | T-133 |
 
 > 数据源服务职责、数据集边界与维护约定见 `docs/DATASOURCE.md`。
 
 ## 任务简报
-
-### T-128 多用户认证与数据模型升级
-- **目标**：把单用户认证升级为多用户体系；同步修改 SPEC「运行形态」「技术栈登记」「多用户架构」「users」及新增身份/会话契约。
-- **范围边界**：
-  - 允许修改：`main.go`、`internal/auth/*`、`internal/db/*`、`internal/model/*`、`internal/handler/*`、`internal/repository/*`、`internal/service/*`（仅认证/用户相关）、`frontend/src/api/auth.ts`、`frontend/src/lib/http.ts`、`frontend/src/pages/Login.tsx`、`docs/SPEC.md`、`docs/QUEUE.md`。
-  - 禁止修改：策略解析/选股/回测业务计算语义；`services/parser` 与 `services/datasource` 业务逻辑。
-  - 禁止操作：密码明文落库或写日志；破坏现有 `/api/login`、`/api/logout`、`/api/me` 已确认字段。
-- **关键约束**：
-  1. `public.users` 扩展 `role`（admin/user）、`status`（active/disabled）、`last_login_at`、`password_changed_at` 或等价 token 失效版本；默认用户迁移为 admin；预留 `public.user_identities` 身份绑定表（provider/openid/unionid/user_id），不实现微信登录流程。
-  2. Web 继续 Cookie 会话；API 同时支持 `Authorization: Bearer <token>`，供小程序使用；禁用用户即时拒绝；修改密码后旧 token 失效；`/api/me` 返回角色与状态。
-  3. 启动迁移遍历全部用户 schema 执行幂等迁移；新建用户自动创建 `user_<id>` schema 与全部业务表；repository 不硬编码 schema。
-  4. 普通用户不可访问管理员能力（公共数据采集/导入/调度/解析维护/用户管理），后端统一权限中间件；新增/修改密码接口，允许普通用户修改自己的密码。
-  5. 保留 `INITIAL_USERNAME` / `INITIAL_PASSWORD` 引导默认管理员；密码哈希仍用 bcrypt。
-- **验收标准**：
-  1. 默认管理员登录、退出、`/api/me` 正常；Bearer token 可访问受保护 API，无凭证返回 401。
-  2. 管理员新建用户后该用户可登录且数据落在独立 `user_<id>` schema；禁用用户后既有会话与 token 立即失效。
-  3. 普通用户访问管理员接口返回 403；修改密码后旧会话/token 失效，新密码可登录。
-  4. 后端测试覆盖认证中间件、权限拒绝、禁用与密码失效；`go test ./...` 通过。
-  5. SPEC 同步用户字段、token 契约与权限矩阵。
-- **完成后**：停止等待验收。清理只在人工「T-128 验收通过」后按 WORKFLOW 执行。
 
 ### T-129 用户管理后台与权限矩阵
 - **目标**：提供管理员用户管理页面与 API，落地管理员创建用户、角色/状态管理、重置密码与可配置开放注册；同步 SPEC 用户管理 API 契约。

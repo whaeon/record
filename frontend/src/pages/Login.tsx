@@ -61,6 +61,14 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setError("用户名或密码错误")
+      } else if (
+        err instanceof ApiError &&
+        err.status === 403 &&
+        typeof err.body === "object" &&
+        err.body !== null &&
+        (err.body as { code?: string }).code === "account_disabled"
+      ) {
+        setError("账号已被禁用，请联系管理员")
       } else {
         setError(errorMessage(err, "登录失败"))
       }

@@ -50,21 +50,29 @@ func main() {
 	}); err != nil {
 		log.Fatalf("bootstrap: %v", err)
 	}
-	if err := db.MigrateStrategyIR(context.Background(), database, defaultUserID); err != nil {
-		log.Printf("strategy IR migration: %v", err)
+	userIDs, err := db.ListUserIDs(context.Background(), database)
+	if err != nil {
+		log.Fatalf("list users: %v", err)
 	}
-	if err := db.MigrateSelectionSnapshots(context.Background(), database, defaultUserID); err != nil {
-		log.Printf("selection snapshot migration: %v", err)
+	for _, uid := range userIDs {
+		if err := db.MigrateStrategyIR(context.Background(), database, uid); err != nil {
+			log.Printf("strategy IR migration (user %d): %v", uid, err)
+		}
+		if err := db.MigrateSelectionSnapshots(context.Background(), database, uid); err != nil {
+			log.Printf("selection snapshot migration (user %d): %v", uid, err)
+		}
 	}
 
 	dsRepo := repository.NewDatasourceRepository(database)
 	strategyRepo := repository.NewStrategyRepository(database)
 	metricRepo := repository.NewMetricRepository(database)
 	parserClient := service.NewParserClient(os.Getenv("PARSER_URL"))
-	if n, err := repairStrategyIR(database, defaultUserID, strategyRepo, parserClient); err != nil {
-		log.Printf("strategy IR repair: %v", err)
-	} else if n > 0 {
-		log.Printf("strategy IR repair: %d strategies re-parsed from their prose", n)
+	for _, uid := range userIDs {
+		if n, err := repairStrategyIR(database, uid, strategyRepo, parserClient); err != nil {
+			log.Printf("strategy IR repair (user %d): %v", uid, err)
+		} else if n > 0 {
+			log.Printf("strategy IR repair (user %d): %d strategies re-parsed from their prose", uid, n)
+		}
 	}
 	datasourceSvc := service.NewDatasourceService(os.Getenv("DATASOURCE_URL"), dsRepo)
 	selectionSvc := service.NewSelectionService(datasourceSvc, dsRepo, metricRepo)
@@ -87,6 +95,7 @@ func main() {
 		backtestSvc,
 		parserClient,
 	)
+	userSvc := service.NewUserService(database)
 
 	backup.Start(dsn)
 
@@ -97,7 +106,7 @@ func main() {
 	cookieAuth := auth.NewCookie(database, secret)
 
 	r := gin.Default()
-	h := handler.New(svc)
+	h := handler.New(svc, userSvc)
 	h.RegisterPublic(r, cookieAuth)
 	h.Register(r, auth.Middleware(cookieAuth), db.WithUserSchema(database))
 	if err := r.Run(":8080"); err != nil {

@@ -29,6 +29,11 @@ CREATE TABLE IF NOT EXISTS public.users (
 	name TEXT NOT NULL,
 	username TEXT NOT NULL UNIQUE,
 	password_hash TEXT NOT NULL DEFAULT '',
+	role TEXT NOT NULL DEFAULT 'user',
+	status TEXT NOT NULL DEFAULT 'active',
+	last_login_at TEXT NOT NULL DEFAULT '',
+	password_changed_at TEXT NOT NULL DEFAULT '',
+	token_version INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL
 );
 `
@@ -36,7 +41,26 @@ CREATE TABLE IF NOT EXISTS public.users (
 const usersMigrateDDL = `
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS last_login_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password_changed_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON public.users (username) WHERE username <> '';
+UPDATE public.users SET password_changed_at = created_at WHERE password_changed_at = '' AND password_hash <> '';
+`
+
+const userIdentitiesDDL = `
+CREATE TABLE IF NOT EXISTS public.user_identities (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+	provider TEXT NOT NULL,
+	openid TEXT NOT NULL,
+	unionid TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	UNIQUE(provider, openid)
+);
+CREATE INDEX IF NOT EXISTS idx_user_identities_user ON public.user_identities(user_id);
 `
 
 func Open(dsn string) (*sql.DB, error) {
@@ -96,11 +120,8 @@ func Bootstrap(ctx context.Context, database *sql.DB, opts BootstrapOpts) error 
 	if display == "" {
 		display = defaultDisplayName
 	}
-	if _, err := database.ExecContext(ctx, usersDDL); err != nil {
-		return fmt.Errorf("create users table: %w", err)
-	}
-	if _, err := database.ExecContext(ctx, usersMigrateDDL); err != nil {
-		return fmt.Errorf("migrate users table: %w", err)
+	if err := EnsureAuthSchema(ctx, database); err != nil {
+		return err
 	}
 	if err := ensureUser(ctx, database, opts.UserID, username, display); err != nil {
 		return err
@@ -108,7 +129,49 @@ func Bootstrap(ctx context.Context, database *sql.DB, opts BootstrapOpts) error 
 	if err := seedPassword(ctx, database, opts.UserID, username, opts.Password); err != nil {
 		return err
 	}
-	return EnsureUserSchema(ctx, database, opts.UserID)
+	return EnsureAllUserSchemas(ctx, database)
+}
+
+// EnsureAuthSchema creates/migrates public.users and public.user_identities.
+// When upgrading a pre-multi-user database, existing users become admins.
+// A session advisory lock serializes startup/tests migrating concurrently.
+func EnsureAuthSchema(ctx context.Context, database *sql.DB) error {
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	const lockKey = 734928401
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1::bigint)`, lockKey); err != nil {
+		return fmt.Errorf("lock auth schema migration: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1::bigint)`, lockKey)
+	}()
+	var hadRole bool
+	if err := conn.QueryRowContext(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'role'
+		)`,
+	).Scan(&hadRole); err != nil {
+		return fmt.Errorf("inspect users table: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, usersDDL); err != nil {
+		return fmt.Errorf("create users table: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, usersMigrateDDL); err != nil {
+		return fmt.Errorf("migrate users table: %w", err)
+	}
+	if !hadRole {
+		if _, err := conn.ExecContext(ctx, `UPDATE public.users SET role = 'admin'`); err != nil {
+			return fmt.Errorf("migrate existing users to admin: %w", err)
+		}
+	}
+	if _, err := conn.ExecContext(ctx, userIdentitiesDDL); err != nil {
+		return fmt.Errorf("create user_identities table: %w", err)
+	}
+	return nil
 }
 
 func ensureUser(ctx context.Context, database *sql.DB, id int64, username, name string) error {
@@ -121,9 +184,9 @@ func ensureUser(ctx context.Context, database *sql.DB, id int64, username, name 
 		return err
 	}
 	_, err = database.ExecContext(ctx,
-		`INSERT INTO public.users (id, name, username, password_hash, created_at)
+		`INSERT INTO public.users (id, name, username, password_hash, role, status, created_at)
 		 OVERRIDING SYSTEM VALUE
-		 VALUES ($1, $2, $3, '', $4)`,
+		 VALUES ($1, $2, $3, '', 'admin', 'active', $4)`,
 		id, name, username, time.Now().UTC().Format(time.RFC3339),
 	)
 	if err != nil {
@@ -153,9 +216,10 @@ func seedPassword(ctx context.Context, database *sql.DB, id int64, username, pas
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
+	now := time.Now().UTC().Format(time.RFC3339)
 	_, err = database.ExecContext(ctx,
-		`UPDATE public.users SET username = $1, password_hash = $2 WHERE id = $3 AND password_hash = ''`,
-		username, hashed, id,
+		`UPDATE public.users SET username = $1, password_hash = $2, password_changed_at = $3 WHERE id = $4 AND password_hash = ''`,
+		username, hashed, now, id,
 	)
 	if err != nil {
 		return fmt.Errorf("seed password: %w", err)
@@ -175,6 +239,38 @@ func EnsureUserSchema(ctx context.Context, database *sql.DB, userID int64) error
 	ddl := strings.ReplaceAll(schemaTpl, "__SCHEMA__", quoted)
 	if _, err := database.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("apply schema %s: %w", name, err)
+	}
+	return nil
+}
+
+// ListUserIDs returns every user id in public.users (ascending).
+func ListUserIDs(ctx context.Context, database *sql.DB) ([]int64, error) {
+	rows, err := database.QueryContext(ctx, `SELECT id FROM public.users ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// EnsureAllUserSchemas applies the idempotent business schema to every user.
+func EnsureAllUserSchemas(ctx context.Context, database *sql.DB) error {
+	ids, err := ListUserIDs(ctx, database)
+	if err != nil {
+		return fmt.Errorf("list users: %w", err)
+	}
+	for _, id := range ids {
+		if err := EnsureUserSchema(ctx, database, id); err != nil {
+			return err
+		}
 	}
 	return nil
 }

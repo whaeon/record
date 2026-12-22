@@ -9,6 +9,7 @@ import (
 	"net/url"
 
 	"github.com/gin-gonic/gin"
+	"github.com/whaeon/record/internal/auth"
 	"github.com/whaeon/record/internal/condition"
 	"github.com/whaeon/record/internal/service"
 )
@@ -18,7 +19,7 @@ import (
 // only exposure path. Field contract checks always use the main app's current
 // condition schema rather than trusting a client-supplied contract.
 func (h *Handler) registerParseAdmin(api *gin.RouterGroup) {
-	group := api.Group("/admin/parse")
+	group := api.Group("/admin/parse", auth.AdminOnly())
 	group.GET("/corpus", h.ParseAdminCorpus)
 
 	group.GET("/grammars", func(c *gin.Context) {

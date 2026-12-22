@@ -9,41 +9,46 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/whaeon/record/internal/auth"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
 	"github.com/whaeon/record/internal/service"
 )
 
 func (h *Handler) registerDatasource(api *gin.RouterGroup) {
-	api.GET("/datasource/capabilities", h.DatasourceCapabilities)
-	api.GET("/datasource/routing", h.DatasourceRouting)
-	api.GET("/datasource/datasets", h.DatasourceDatasets)
+	// Display metadata is shared with ordinary users (dataset/field labels in
+	// strategy pages); all collection/import/coverage capabilities are admin-only.
 	api.GET("/datasource/metadata", h.DatasourceMetadata)
-	api.GET("/datasource/runs", h.DatasourceRuns)
-	api.GET("/datasource/runs/:id", h.DatasourceRun)
-	api.POST("/datasource/test", h.DatasourceTest)
-	api.POST("/datasource/collect", h.DatasourceCollect)
-	api.POST("/datasource/recollect", h.DatasourceRecollect)
-	api.GET("/datasource/data/:dataset", h.DatasourceData)
-	api.GET("/datasource/coverage", h.DatasourceCoverage)
-	api.GET("/datasource/coverage/:dataset/failures", h.DatasourceCoverageFailures)
-	api.GET("/datasource/coverage/:dataset/snapshot", h.DatasourceSnapshotChanges)
-	api.POST("/datasource/coverage/:dataset/ack", h.DatasourceCoverageAck)
-	api.DELETE("/datasource/coverage/:dataset/ack/:date", h.DatasourceCoverageUnack)
-	api.POST("/datasource/backfill", h.DatasourceBackfill)
-	api.GET("/datasource/backfill", h.DatasourceBackfillJobs)
-	api.GET("/datasource/backfill/:id", h.DatasourceBackfillJob)
-	api.POST("/datasource/backfill/:id/cancel", h.DatasourceBackfillCancel)
-	api.POST("/datasource/backfill/:id/retry", h.DatasourceBackfillRetry)
-	api.GET("/datasource/auto-backfill", h.DatasourceAutoBackfill)
-	api.POST("/datasource/auto-backfill/pause", h.DatasourceAutoBackfillPause)
-	api.POST("/datasource/auto-backfill/resume", h.DatasourceAutoBackfillResume)
-	api.POST("/datasource/auto-backfill/run", h.DatasourceAutoBackfillRun)
-	api.POST("/datasource/uploads", h.DatasourceUpload)
-	api.GET("/datasource/uploads", h.DatasourceUploads)
-	api.GET("/datasource/uploads/:id", h.DatasourceUploadJob)
-	api.GET("/datasource/export", h.DatasourceExport)
-	api.POST("/datasource/import", h.DatasourceImport)
+
+	admin := api.Group("/datasource", auth.AdminOnly())
+	admin.GET("/capabilities", h.DatasourceCapabilities)
+	admin.GET("/routing", h.DatasourceRouting)
+	admin.GET("/datasets", h.DatasourceDatasets)
+	admin.GET("/runs", h.DatasourceRuns)
+	admin.GET("/runs/:id", h.DatasourceRun)
+	admin.POST("/test", h.DatasourceTest)
+	admin.POST("/collect", h.DatasourceCollect)
+	admin.POST("/recollect", h.DatasourceRecollect)
+	admin.GET("/data/:dataset", h.DatasourceData)
+	admin.GET("/coverage", h.DatasourceCoverage)
+	admin.GET("/coverage/:dataset/failures", h.DatasourceCoverageFailures)
+	admin.GET("/coverage/:dataset/snapshot", h.DatasourceSnapshotChanges)
+	admin.POST("/coverage/:dataset/ack", h.DatasourceCoverageAck)
+	admin.DELETE("/coverage/:dataset/ack/:date", h.DatasourceCoverageUnack)
+	admin.POST("/backfill", h.DatasourceBackfill)
+	admin.GET("/backfill", h.DatasourceBackfillJobs)
+	admin.GET("/backfill/:id", h.DatasourceBackfillJob)
+	admin.POST("/backfill/:id/cancel", h.DatasourceBackfillCancel)
+	admin.POST("/backfill/:id/retry", h.DatasourceBackfillRetry)
+	admin.GET("/auto-backfill", h.DatasourceAutoBackfill)
+	admin.POST("/auto-backfill/pause", h.DatasourceAutoBackfillPause)
+	admin.POST("/auto-backfill/resume", h.DatasourceAutoBackfillResume)
+	admin.POST("/auto-backfill/run", h.DatasourceAutoBackfillRun)
+	admin.POST("/uploads", h.DatasourceUpload)
+	admin.GET("/uploads", h.DatasourceUploads)
+	admin.GET("/uploads/:id", h.DatasourceUploadJob)
+	admin.GET("/export", h.DatasourceExport)
+	admin.POST("/import", h.DatasourceImport)
 }
 
 // DatasourceExport streams a canonical gzip CSV export produced by the

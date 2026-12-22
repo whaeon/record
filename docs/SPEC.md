@@ -6,7 +6,7 @@
 > 接口标注：［已实现］当前生效 ｜［待实现］已定义、尚未落地
 
 ## 运行形态
-当前单用户、公网可部署。Docker Compose 多容器 Web 形态：db / api / web 三容器承载主应用，另有独立的 datasource 数据源服务与 parser 解析服务容器。浏览器访问 web；未登录访问 `/` 展示官网，`/login` 展示登录页，未登录访问其他路径跳转 `/login?next=<原路径>`，登录成功后回到原路径；已登录访问 `/login` 重定向 `/`。改数据必须登录；不开放注册。账号由启动环境变量写入：`INITIAL_USERNAME`（缺省 `admin`）+ `INITIAL_PASSWORD`（必填，空则 api 拒绝启动）。`DEFAULT_USER_ID` 仅用于首次建 schema 的用户 id（缺省 1），不再作为鉴权旁路。未来可选 Wails 打包为桌面应用（PAUSED）。
+多用户（管理员/普通用户）、公网可部署。Docker Compose 多容器 Web 形态：db / api / web 三容器承载主应用，另有独立的 datasource 数据源服务与 parser 解析服务容器。浏览器访问 web；未登录访问 `/` 展示官网，`/login` 展示登录页，未登录访问其他路径跳转 `/login?next=<原路径>`，登录成功后回到原路径；已登录访问 `/login` 重定向 `/`。改数据必须登录；当前不开放自助注册，管理员可创建普通用户。默认管理员由启动环境变量引导：`INITIAL_USERNAME`（缺省 `admin`）+ `INITIAL_PASSWORD`（必填，空则 api 拒绝启动）；`DEFAULT_USER_ID`（缺省 1）仅用于默认管理员行与 `user_<id>` schema，不再作为鉴权旁路。每个用户数据存放在独立 `user_<id>` schema；管理员拥有公共数据采集/导入/调度、解析维护与用户管理能力，普通用户仅可访问个人策略、指标、追踪、回测、复盘与导出能力。未来可选 Wails 打包为桌面应用（PAUSED）。
 
 ### 数据源服务（datasource）［已确认］
 - 独立进程，Python + FastAPI，与 Go 主应用分离部署；缺省端口 `8090`。不并入主应用进程。
@@ -30,9 +30,9 @@
 - 后端：Go 1.25 + Gin
 - 数据库：PostgreSQL 16 + TimescaleDB 扩展（`timescale/timescaledb-ha:pg16`，启动以 `shared_preload_libraries=timescaledb` 预载）；驱动 `github.com/jackc/pgx/v5/stdlib`（database/sql，禁止 ORM）
 - 连接：环境变量 `DATABASE_URL`；缺省 `postgres://record:record@127.0.0.1:5432/record?sslmode=disable`
-- 默认用户 id：环境变量 `DEFAULT_USER_ID`；缺省 `1`。仅用于首次创建 `public.users` 行与 `user_<id>` schema
-- 初始账号：`INITIAL_USERNAME`（缺省 `admin`）、`INITIAL_PASSWORD`（必填）。仅当该用户 `password_hash` 仍为空时写入，已有密码则忽略环境变量
-- 会话：Cookie 名 `sid`，HttpOnly、SameSite=Lax、Path=/；签名密钥 `SESSION_SECRET`（缺省每次启动随机，重启后需重新登录）。数据库故障 ≠ 未登录：只有 `sql.ErrNoRows`（会话指向的用户不存在）返回 401，其它查询错误返回 503 `database_unavailable`，不得清除会话或跳登录页
+- 默认用户 id：环境变量 `DEFAULT_USER_ID`；缺省 `1`。仅用于首次创建默认管理员 `public.users` 行与 `user_<id>` schema；启动时遍历全部用户 schema 执行幂等建表/迁移。
+- 初始账号：`INITIAL_USERNAME`（缺省 `admin`）、`INITIAL_PASSWORD`（必填）。仅当该用户 `password_hash` 仍为空时写入，已有密码则忽略环境变量；默认管理员 `role='admin'`、`status='active'`。旧单用户库升级时已有用户迁移为 `admin`。
+- 会话与令牌：Web 使用 Cookie 名 `sid`，HttpOnly、SameSite=Lax、Path=/；API 同时支持 `Authorization: Bearer <token>`（登录响应 `token` 字段），Bearer 优先于 Cookie。令牌为 HMAC-SHA256 签名，payload 含用户 id、过期时间与 `token_version`（有效期 30 天）；签名密钥 `SESSION_SECRET`（缺省每次启动随机，重启后需重新登录）。`password_changed_at` 与 `token_version` 用于改密后失效旧凭证；禁用用户立即拒绝。数据库故障 ≠ 未登录：只有 `sql.ErrNoRows`（会话指向的用户不存在）或凭证失效返回 401，其它查询错误返回 503 `database_unavailable`，不得清除会话或跳登录页
 - 密码哈希：bcrypt（`golang.org/x/crypto/bcrypt`）
 - 备份：启动时与每小时检查；当日尚无文件则 `pg_dump` 到 `BACKUP_DIR`（缺省 `backups/`），文件名 `record-YYYY-MM-DD.sql`，只保留最近 1 份（更早的自动删除）；失败只记日志，不阻塞启动。`pg_dump` 主版本须与服务器一致（Compose api 镜像安装 `postgresql-client-16`）
 - TimescaleDB 恢复（T-90 已演练）：备份为整库 `pg_dump`（含 `CREATE EXTENSION timescaledb` 与 `_timescaledb_catalog`）。恢复到新库顺序：① `CREATE EXTENSION IF NOT EXISTS timescaledb`；② `SELECT timescaledb_pre_restore()`；③ 导入备份（`psql -f` 或 `pg_restore`）；④ `SELECT timescaledb_post_restore()`。完成后核对 `timescaledb_information.hypertables` 含 `minute_bars`、压缩策略仍在、各表行数一致
@@ -127,25 +127,45 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - 显式例外：`datasource.minute_bars.ts` 用 `TIMESTAMPTZ`（分钟开始时间，`Asia/Shanghai`）。这是 TimescaleDB 按时间分块/压缩的硬要求，也避免字符串时间参与分区裁剪；该表 `date TEXT` 仍作交易日台账键
 - 外键、UNIQUE、索引定义与字段语义见各表
 
-## 多用户架构［已确认］
-- 每个用户对应一个独立 PostgreSQL schema，命名规则 `user_<id>`（例如 `user_1`）。
-- `public.users` 存用户元数据与登录凭证；业务表（strategies / strategy_revisions / strategy_metrics / selection_picks / review_notes）建在该用户 schema 内。
-- 建表脚本参数化：传入 schema 名执行，repository 不硬编码 schema 名。
-- 请求级 `search_path` 指向当前用户 schema；数据访问走当前请求绑定的连接。
-- auth 为可插拔中间件：Cookie 会话鉴权；除 `POST /api/login` 外全部 `/api/*` 未登录返回 401。handler / service 业务逻辑不感知认证方式。
-- 不开放注册。启动时若默认用户不存在，插入 `public.users`、创建 `user_<id>` schema 并建表；`password_hash` 为空时用 `INITIAL_PASSWORD` 写入 bcrypt 哈希。
-- `GET /api/me` 返回当前登录用户；未登录 401。
+## 多用户架构［已实现·T-128］
+- 每个用户对应一个独立 PostgreSQL schema，命名规则 `user_<id>`（例如 `user_1`）；业务表（strategies / strategy_revisions / strategy_metrics / selection_picks / review_notes / schedule_* / backtest_* / backfill_jobs / screening_jobs 等）全部建在该用户 schema 内。
+- `public.users` 存用户元数据、角色/状态、登录凭证与 token 版本；`public.user_identities` 预留外部身份绑定（provider/openid/unionid/user_id），本期不实现微信登录流程。
+- 建表脚本参数化：传入 schema 名执行，repository 不硬编码 schema 名；请求级 `search_path` 指向当前用户 schema，数据访问走当前请求绑定的连接。
+- 启动引导与迁移：`Bootstrap` 创建/迁移 `public.users` 与 `public.user_identities`；旧单用户库中已有用户升级为 `admin`；遍历全部用户创建/补齐 `user_<id>` schema 与全部业务表；策略 IR 迁移、快照版本迁移与 IR 修复同样遍历全部用户 schema 并保持幂等。默认管理员缺失时由 `INITIAL_USERNAME` / `INITIAL_PASSWORD` 创建，`password_hash` 为空时写入 bcrypt。
+- 认证中间件：除 `POST /api/login` 外全部 `/api/*` 需登录；支持 Web Cookie `sid` 与 API `Authorization: Bearer <token>`；禁用用户、删除用户、token 过期或 `token_version` 不匹配均立即拒绝（401）。密码修改成功后递增 `token_version` 并清除 Cookie，旧 Cookie/token 立即失效。handler / service 业务逻辑不感知认证方式。
+- 权限矩阵与统一权限中间件：
+  - 管理员（`role=admin`）：公共数据采集/导入/调度、数据健康/覆盖台账/回填与自动补齐、解析维护、用户管理，以及全部普通用户能力。对应路由组：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（仅 `GET /api/datasource/metadata` 对所有登录用户开放，用于数据集展示元数据）。
+  - 普通用户（`role=user`）：策略、指标、追踪、筛选任务、回测、复盘、个人导出与设置、行情/个股只读查询。
+  - 普通用户访问管理员路由返回 `403 {"error":"forbidden","code":"forbidden"}`；未登录/失效凭证返回 401。权限校验统一由 `auth.AdminOnly` 中间件完成，不在各 handler 重复判断。
+- 用户创建：管理员通过 `POST /api/admin/users` 创建用户（默认 `role=user`），成功插入 `public.users`（bcrypt 密码哈希）、自动创建 `user_<id>` schema 与全部业务表；schema 初始化失败时清理用户行与半成品 schema。当前不开放自助注册接口。
+- `GET /api/me` 返回当前登录用户 `{id, username, name, role, status}`；未登录 401。
+- 任务边界（T-128）：完成认证升级、角色/权限中间件、管理员创建用户、修改密码与全部用户 schema 幂等迁移；完整用户列表/搜索/启停/重置密码/删除保护 API 与用户管理页面由 T-129 扩展，多用户下的后台调度与筛选隔离由 T-130 落地。
 
 ## 数据模型
 
-### users（用户，public schema）［已确认］
+### users（用户，public schema）［已确认·T-128］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - name TEXT NOT NULL　—— 显示名
 - username TEXT NOT NULL UNIQUE
 - password_hash TEXT NOT NULL DEFAULT ''　—— bcrypt；空表示尚未写入初始密码
+- role TEXT NOT NULL DEFAULT 'user'　—— `admin` / `user`；旧单用户数据迁移为 `admin`，引导默认管理员为 `admin`
+- status TEXT NOT NULL DEFAULT 'active'　—— `active` / `disabled`；禁用后拒绝登录并立即拒绝既有 Cookie/Bearer token
+- last_login_at TEXT NOT NULL DEFAULT ''　—— 最近成功登录时间（ISO8601）
+- password_changed_at TEXT NOT NULL DEFAULT ''　—— 最近修改/初始化密码时间（ISO8601）
+- token_version INTEGER NOT NULL DEFAULT 0　—— 会话 token 失效版本；修改密码时递增，旧 token/Cookie 立即失效
 - created_at TEXT NOT NULL（ISO8601）
-- 规则：业务数据不落在本表；本表仅作用户身份、登录凭证与 schema 对应
-- 规则：不提供注册接口；密码不以明文写入仓库或日志
+- 规则：业务数据不落在本表；本表仅作用户身份、登录凭证、角色状态与 schema 对应
+- 规则：不提供自助注册接口；密码不以明文写入仓库或日志，返回体不包含 password_hash/token_version
+
+### user_identities（外部身份绑定，public schema）［预留·T-128］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+- user_id INTEGER NOT NULL　—— FK users.id ON DELETE CASCADE
+- provider TEXT NOT NULL　—— 身份提供方（预留 `wechat` 等）
+- openid TEXT NOT NULL
+- unionid TEXT NOT NULL DEFAULT ''
+- created_at TEXT NOT NULL（ISO8601）
+- UNIQUE(provider, openid)；索引：idx_user_identities_user (user_id)
+- 规则：本期仅建表预留，不实现微信登录、绑定或解绑流程
 
 ### strategies（交易策略，可改名）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -792,9 +812,9 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 #### 主应用与管理代理
 - POST /api/strategies　［已实现·T-116］　创建策略：未提交 `ir` 时调用 parser `POST /parse`（`record=true`，记录未识别统计与样本），返回体附瞬态 `warnings`；显式提交 `ir` 时按统一条件核心校验后采用、不调用 parser；未识别不阻断保存；parser 不可用/解析失败 503 `parser_unavailable` 且不创建策略。
 - PUT  /api/strategies/:id　［已实现·T-116］　正文变化且未提交不同 IR 时调用 parser `record=true`，返回 `warnings`；显式提交与库中不同的 IR 按统一条件核心校验后采用；正文与 IR 均未变化不调用 parser；解析失败/parser 不可用 503 `parser_unavailable`，原策略与历史修订保持不变。
-- GET  /api/admin/parse/*　［已实现·T-116/T-117］　代理 parser 管理接口：`GET/POST /api/admin/parse/grammars`、`GET/PUT/DELETE /api/admin/parse/grammars/:id`、`POST /api/admin/parse/grammars/:id/{validate,test,publish,activate}`、`GET /api/admin/parse/unknowns`、`POST /api/admin/parse/unknowns/recheck`、`GET /api/admin/parse/unknowns/:normalized/samples`、`POST /api/admin/parse/unknowns/:normalized/status`。需登录；当前单用户下登录即可，后续多用户服务加管理员角色校验。代理在 validate/publish/activate 时用当前 `/api/ir/schema` 覆盖附加 `field_contract`；parser 不可用 503 `parser_unavailable`，其余状态码/错误体原样透传。
+- GET  /api/admin/parse/*　［已实现·T-116/T-117］　代理 parser 管理接口：`GET/POST /api/admin/parse/grammars`、`GET/PUT/DELETE /api/admin/parse/grammars/:id`、`POST /api/admin/parse/grammars/:id/{validate,test,publish,activate}`、`GET /api/admin/parse/unknowns`、`POST /api/admin/parse/unknowns/recheck`、`GET /api/admin/parse/unknowns/:normalized/samples`、`POST /api/admin/parse/unknowns/:normalized/status`。需登录且当前用户 `role=admin`（普通用户 403 `forbidden`）。代理在 validate/publish/activate 时用当前 `/api/ir/schema` 覆盖附加 `field_contract`；parser 不可用 503 `parser_unavailable`，其余状态码/错误体原样透传。
 - GET  /api/admin/parse/corpus　［已实现·T-116］　需登录；聚合当前用户 schema 中非空策略正文与历史修订正文，返回 `{strategies:[{id,name,detail,is_active,updated_at}], revisions:[{strategy_id,strategy_name,revision_id,detail,note,changed_at}]}`，供维护管理界面批量回归/回放；不读写 parser。
-- 前端页面 `/parse-admin`（解析维护，已实现·T-117）：维护者可视化界面，导航入口位于「数据」分组，当前登录即可访问（预留未来管理员校验），页面数据全部来自 admin/主应用 API，不在前端硬编码字段/模板清单；普通用户策略页不提供词条映射/启停/删除入口。
+- 前端页面 `/parse-admin`（解析维护，已实现·T-117/T-128）：维护者可视化界面，导航入口位于「数据」分组，页面数据全部来自 admin/主应用 API（管理员角色专属，普通用户后端 403），不在前端硬编码字段/模板清单；普通用户策略页不提供词条映射/启停/删除入口。
   - 维护指南：页面顶部（标签工具栏上方）提供默认收起的可折叠「维护指南：第一次维护从这里开始」教程卡（折叠时仅占一行，点击展开/收起），说明解析/未识别概念、5 步标准维护流程（找问题 → 创建草稿并映射 → 保存校验与测试/命中预览 → 批量回归与发布 → 重检/回滚）、同义词/字段别名/句式模板/草稿发布回滚四种动作的适用场景与注意事项；各编辑区与模板 pattern/emit 区提供内联说明。
   - 未识别工作台：按次数/最近出现/片段排序，支持搜索、状态（待处理 open / 已解决 resolved / 已忽略 ignored）与语法版本筛选；展示片段、归一化、次数、首末时间与语法版本、样本数；展开查看截断样本；支持标记忽略/重新打开、重检未识别（调用 parser recheck 并更新状态）、从样本创建草稿，以及快速创建草稿并添加同义词映射（从 active 复制，不改线上 active）。
   - 语法版本与草稿编辑：版本列表（draft/active/archived）与相对 active 的定义差异摘要（别名/同义词/模板/其他字段）；从 active 创建草稿；草稿可确认删除（仅删除未发布草稿，不影响生效版本；active/archived 只读不可删除）；可视化编辑字段别名（字段下拉来自 `/api/ir/schema`）、同义词、排除词、模板列表与排序、模板槽位（literal/field/gap/capture/op/exclude，含最小/最大间隔、非数字、捕获类型、操作符集合、可选）、emit 条件映射（字段、操作符或文本词规则、值/窗口/第二窗口/值转换、sort；捕获类型含 period 均线周期）、示例、优先级、启用状态；提供完整定义 JSON 查看、导入应用与导出；保存草稿并校验（代理附带当前字段契约）。
@@ -891,11 +911,13 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 ### 日历
 - GET /api/calendar?from=&to= ［已实现］　返回 `{date, is_trading_day}` 列表；from/to 缺省为 2020-01-01 / 2028-12-31；非法日期 400
 
-### 认证
-- POST /api/login ［已实现］　body `{username, password}`；成功 Set-Cookie HttpOnly、SameSite=Lax、Path=/，返回当前用户；失败 401
-- POST /api/logout ［已实现］　清除 Cookie
-- GET  /api/me ［已实现］　返回当前用户 `{id, username, name}`；未登录 401
-- 除 login 外全部 `/api/*` 走 Cookie 鉴权；未登录 401。无注册接口
+### 认证与用户
+- POST /api/login ［已实现·T-128］　body `{username, password}`；成功更新 `last_login_at`，Set-Cookie `sid`（HttpOnly、SameSite=Lax、Path=/），返回 `{id, username, name, role, status, token}`（`token` 供 Bearer 鉴权，同 Cookie 会话值）；用户名/密码错误或密码为空 401 `unauthorized`；账号 `status=disabled` 且密码正确 403 `account_disabled`；数据库不可用 503 `database_unavailable`
+- POST /api/logout ［已实现］　清除 Cookie（API Bearer token 无服务端撤销，按过期/改密失效）
+- GET  /api/me ［已实现·T-128］　返回当前登录用户 `{id, username, name, role, status}`；支持 Cookie 或 Bearer；未登录/失效 401
+- POST /api/me/password ［已实现·T-128］　需登录（Cookie/Bearer）；body `{current_password, new_password}`；校验当前密码后写入新 bcrypt 哈希、更新 `password_changed_at`、`token_version+1` 并清除 Cookie；成功 200 `{ok:true}`；当前密码错误 400 `invalid_current_password`，缺失参数 400 `invalid_params`，禁用/不存在用户拒绝；成功后旧 Cookie 与旧 Bearer token 立即 401，新密码可重新登录
+- POST /api/admin/users ［已实现·T-128］　需管理员（`auth.AdminOnly`）；body `{username, password, name?, role?}`（`role` 缺省 `user`，只允许 `admin`/`user`）；成功 201 返回 `{id, username, name, role, status}`，不返回密码哈希；自动创建 `user_<id>` schema 与全部业务表；用户名重复 409 `username_conflict`，非法/缺失参数 400 `invalid_params`，普通用户 403 `forbidden`
+- 鉴权与权限：除 `POST /api/login` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。当前不开放自助注册接口
 
 ### 导出
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）
