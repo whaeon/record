@@ -41,7 +41,8 @@
 - 编排：Docker Compose（db healthcheck `pg_isready`；api `depends_on: condition: service_healthy`；api 连库 5 次退避重试后退出，不得 panic）
 - 连接预算（T-95）：数据库 `max_connections=100`（HA 镜像默认 25 过紧，已在 compose 显式覆盖）；主应用连接池 `SetMaxOpenConns(40)`/`SetMaxIdleConns(10)`、空闲 5 分钟回收；数据源服务单进程最多 8 条并发连接。**每个已认证请求只允许占用一条连接**：`WithUserSchema` 借出的连接即该请求的唯一连接，仓储层必须用 `repository.q(ctx, ...)` 取连接（请求上下文里有连接就用它），不得在请求内再向池里借第二条，否则并发达到池容量时会互相等待、整站卡死
 - 前端：React 19 + TypeScript + Vite
-- 样式：Tailwind CSS（dark mode 使用 class 策略）；设计 tokens 与界面视觉约定见 `docs/DESIGN.md`，tokens 实现在 `frontend/src/index.css`
+- 小程序：原生微信小程序 + TypeScript（独立 `miniprogram/` 工程；DevTools `useCompilerPlugins: ["typescript"]`；仅类型检查依赖 `typescript` + `miniprogram-api-typings`；禁止引入 Taro/uni-app 等跨端框架）
+- 样式：Tailwind CSS（dark mode 使用 class 策略）；设计 tokens 与界面视觉约定见 `docs/DESIGN.md`，Web tokens 实现在 `frontend/src/index.css`，小程序 tokens 映射在 `miniprogram/src/styles/tokens.wxss`
 - UI 组件：shadcn/ui（通过 CLI 添加）
 - 图表：优先 @tremor/react；双 Y 轴无法实现时回退 shadcn/ui chart（Recharts）
 - K 线：lightweight-charts（T-79 引入，仅用于个股日 K 线）
@@ -100,6 +101,17 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - 界面设计系统、tokens、浅/深双主题、单色玻璃、视觉元素、组件约定、响应式与工作台迁移规则统一见 `docs/DESIGN.md`（唯一约定来源）；本文件不复制设计细节。登录后核心业务页（策略回顾/追踪/回测/复盘）由 T-126 迁移，数据与管理页（数据健康/采集记录/数据集详情/数据导入/解析维护）由 T-127 迁移到统一设计系统。
 - 官网/登录页路由：未登录访问 `/` 渲染官网（产品定位、能力、工作流、架构、安全与入口），`/login` 为登录页并保留用户名密码流程和注册/忘记密码/微信登录预留入口位（点击提示「即将开放」，不发起后端请求）；未登录访问业务路径跳转 `/login?next=<原路径>`，登录后回到原路径；已登录访问 `/login` 重定向 `/`。
 - 旧静态介绍页 `/intro.html` 已删除，nginx 将 `/intro` 与 `/intro.html` 302 到 `/`；`robots.txt` 允许官网与登录页、禁止抓取登录后的业务路径。
+
+## 小程序目录与开发约定［已实现·T-132］
+- 目录：独立 `miniprogram/` 工程（原生 TypeScript，不使用跨端框架）；`project.config.json` 设置 `miniprogramRoot: "src/"`、`useCompilerPlugins: ["typescript"]`、`urlCheck: false`（仅本地开发），`src/` 含 `app.ts/app.json/app.wxss/theme.json`、`config/`、`utils/`、`services/`、`types/`、`styles/`、`pages/`；`typings/index.d.ts` 引用 `miniprogram-api-typings`；`npm run typecheck` 执行 `tsc --noEmit`。
+- 请求与鉴权：`src/utils/request.ts` 统一封装 `wx.request`，支持 GET 查询序列化、`Authorization: Bearer <token>`、统一 `ApiError`/`NetworkError` 与错误 Toast；受保护请求 401 时清除本地 `gl_token`/`gl_user` 并 `reLaunch` 回 `pages/login/login`。`src/utils/session.ts` 管理会话；登录调用 `POST /api/login` 保存响应 `token` 与用户；`GET /api/me` 校验登录态。所有接口均使用真实后端，用户隔离由 Bearer token 决定。
+- 环境切换：`src/config/env.ts` 提供 `local`（默认 `http://127.0.0.1:8080`）/`lan`/`prod` 预设与自定义 base URL（持久化 `gl_env_config`），请求层每次发送读取当前环境；登录页可切换预设或输入地址。本地 DevTools 需在「详情 → 本地设置」勾选不校验合法域名；真机调试使用局域网 IP 或受信任 HTTPS；正式上线前须在微信公众平台配置 `request` 合法域名（仅 HTTPS），当前不提交上线发布。
+- 启动版本检查：`config/version.ts` 登记小程序版本（当前 `0.1.0`，与 `package.json` 一致）；`app.ts` 启动调用公开 `GET /api/version/check?app=miniprogram&platform=wechat&current_version=0.1.0`，首页展示当前/线上版本、最低兼容版本与发布说明，并支持手动重新检查；不兼容/强制更新的阻断交互由 T-134 完善。
+- 设计 tokens：`src/styles/tokens.wxss` 将 `docs/DESIGN.md` 的单色科技视觉与浅/深双主题映射为 `--gl-*` 变量（画布、表面、文字、边框、状态色、圆角、阴影）；`app.json` 开启 `darkmode` 并经 `theme.json` 同步导航栏/背景，`app.wxss` 提供 `.page`/`.card`/`.button`/`.badge`/`.input` 等基础类，页面 WXSS 不硬编码主题色。
+- 页面骨架与边界：当前提供 `pages/login/login`（登录、环境地址、版本状态）与 `pages/index/index`（首页壳、Bearer 受保护接口验证、版本状态、模块占位）；不包含任何管理端入口或管理 API 适配；管理端仍仅在 Web。
+- API 适配层：`src/services/{auth,version,overview,strategies,metrics,tracking,backtests,notes}.ts` 封装登录、版本检查、首页概览、策略列表、指标日期/查询、策略追踪命中池/快照日、回测列表/详情/成交/逐日/创建/取消/星标、复盘列表/详情/保存；类型定义在 `src/types/api.ts`。
+- 精简聚合接口：`GET /api/miniprogram/overview` 需登录，返回 `{date, market:{date,up,down,flat,suspended,limit_up,limit_down,limit_down_from_pool,coverage_complete,bars_ratio}, metrics_date, metrics:[StrategyMetric]}`；复用大盘全景与最新自动指标日期，不带 `limit_up_stocks`/`suspended_stocks` 等大列表；date 非法 400 `invalid_params`，无当日行情 422 `no_data`。
+- 启动说明：`miniprogram/README.md` 记录 npm 类型检查、DevTools 导入目录/基础库/关闭域名校验、本地登录与 401 行为、环境切换、合法域名配置与 API 适配清单。
 
 ### 移动端布局约定［已实现·T-124］
 - 断点：`<768px`（Tailwind `md` 以下）为手机端，验收基线 360×800 / 390×844 / 430×932；`md` 及以上保留桌面侧栏、固定高度与双栏交互。手机端按移动端交互重新组织，不是桌面版缩小：
@@ -935,7 +947,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 ### 复盘
 - GET /api/notes/:date ［已实现］　不存在返回 200 + 空 content
 - PUT /api/notes/:date ［已实现］　upsert
-- GET /api/notes ［待实现］　复盘记录列表（date、摘要、updated_at），date 倒序
+- GET /api/notes ［已实现］　复盘记录列表（date、摘要截断至 50 字、updated_at），date 倒序
 
 ### 日历
 - GET /api/calendar?from=&to= ［已实现］　返回 `{date, is_trading_day}` 列表；from/to 缺省为 2020-01-01 / 2028-12-31；非法日期 400
@@ -962,7 +974,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/register ［已实现·T-129］　公开（无需登录）；body `{username, password, name?}`；仅当开放自助注册时可用，创建普通用户（role=user、status=active）并自动初始化独立 `user_<id>` schema 与业务表，成功 201 返回 `{id, username, name, role, status}`（不返回密码哈希）；关闭时 403 `registration_disabled`；用户名重复 409 `username_conflict`；非法/缺失参数 400 `invalid_params`
 - GET  /api/admin/registration ［已实现·T-129］　需管理员；返回 `{enabled: boolean}`
 - PUT  /api/admin/registration ［已实现·T-129］　需管理员；body `{enabled: boolean}`；更新开放自助注册开关并立即生效，返回 `{enabled}`
-- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
+- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register`、`GET /api/version/check` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
 
 ### 导出
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）
@@ -1049,6 +1061,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 #### 大盘全景（Go，`/api/market/*`）［已实现］
 主应用直接只读 `datasource` schema 聚合，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
 - GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, limit_down_from_pool, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}], limit_up_stocks:[{code,name,board,pct_chg,consecutive_count,industry,reason,limit_type}], limit_down_stocks:[...], coverage:{bars,expected,bars_ratio,limit_pool_rows,limit_pool_ready,suspension_rows,bars_fetched_at,pool_fetched_at,complete}}`；`coverage` 用于前端提示数据是否完整（日线覆盖不足或池未采集时只统计已采集个股）；无当日 `daily_bars` 返回 422 `no_data`
+- GET /api/miniprogram/overview ［已实现·T-132］　需登录；小程序首页精简聚合 `{date, market:{date,up,down,flat,suspended,limit_up,limit_down,limit_down_from_pool,coverage_complete,bars_ratio}, metrics_date, metrics:[StrategyMetric]}`；`date` 可选（缺省最新交易日），无当日 `daily_bars` 返回 422 `no_data`，`date` 非法 400 `invalid_params`
   - 涨跌停清单与计数同源：清单由统计涨跌停的同一根 `daily_bars` 循环产出，`limit_up_stocks.length === limit_up`、`limit_down_stocks.length === limit_down`；排序：涨跌幅档位（北交所 30% > 创业板/科创板 20% > 主板 10%）优先，同档位内按 `consecutive_count` 降序，最后才比精确涨跌幅（涨停降序、跌停升序）；`consecutive_count` 仅在涨停池/跌停池提供该行时有值，价格推算的跌停为 `null`；`industry` 优先取 `limit_pool.industry`（上游池自带），为空时回退 `securities_industry`；`reason` / `limit_type` 来自 `limit_reason`（无采集或上游无原因时为空串）
   - 涨跌家数：按 `daily_bars.pct_chg` 正/负/零统计；停牌股当日无行情，计入 `flat`，并单独计入 `suspended`
   - 涨停家数：取 `limit_pool.status='limit_up'` 的代码集合（只统计当日有 `daily_bars` 的代码；日线未齐时 `coverage.complete=false`，前端提示涨跌停名单少于全市场）

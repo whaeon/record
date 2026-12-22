@@ -1,0 +1,74 @@
+/* 观澜小程序设计 tokens：映射自 docs/DESIGN.md 与 Web tokens。
+   页面 WXSS 只引用 var(--gl-*)，不硬编码主题色/阴影。 */
+page {
+  --gl-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --gl-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+
+  --gl-brand: #0a0a0b;
+  --gl-brand-fg: #f5f5f7;
+  --gl-bg: #e9edf3;
+  --gl-surface: rgba(255, 255, 255, 0.86);
+  --gl-surface-raised: rgba(255, 255, 255, 0.96);
+  --gl-surface-subtle: rgba(15, 23, 42, 0.04);
+  --gl-surface-hover: rgba(15, 23, 42, 0.07);
+
+  --gl-text: #0a0a0b;
+  --gl-text-secondary: #52525b;
+  --gl-text-muted: #8e8e93;
+
+  --gl-border: rgba(15, 23, 42, 0.12);
+  --gl-border-strong: rgba(15, 23, 42, 0.24);
+
+  --gl-success: #059669;
+  --gl-success-soft: rgba(5, 150, 105, 0.13);
+  --gl-warning: #d97706;
+  --gl-warning-soft: rgba(217, 119, 6, 0.14);
+  --gl-error: #dc2626;
+  --gl-error-soft: rgba(220, 38, 38, 0.12);
+  --gl-info: #2563eb;
+  --gl-info-soft: rgba(37, 99, 235, 0.12);
+
+  --gl-radius-sm: 20rpx;
+  --gl-radius: 28rpx;
+  --gl-radius-lg: 40rpx;
+  --gl-shadow-sm: 0 12rpx 40rpx rgba(15, 23, 42, 0.09);
+  --gl-shadow: 0 24rpx 70rpx rgba(15, 23, 42, 0.13);
+  --gl-motion-fast: 0.14s;
+
+  background: var(--gl-bg);
+  color: var(--gl-text);
+  font-family: var(--gl-font-sans);
+  font-size: 28rpx;
+  line-height: 1.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  page {
+    --gl-brand: #f5f5f7;
+    --gl-brand-fg: #0a0a0b;
+    --gl-bg: #030304;
+    --gl-surface: rgba(14, 14, 17, 0.86);
+    --gl-surface-raised: rgba(15, 15, 18, 0.96);
+    --gl-surface-subtle: rgba(255, 255, 255, 0.035);
+    --gl-surface-hover: rgba(255, 255, 255, 0.08);
+
+    --gl-text: #f5f5f7;
+    --gl-text-secondary: #b4b4b9;
+    --gl-text-muted: #8e8e93;
+
+    --gl-border: rgba(255, 255, 255, 0.1);
+    --gl-border-strong: rgba(255, 255, 255, 0.22);
+
+    --gl-success: #34d399;
+    --gl-success-soft: rgba(52, 211, 153, 0.14);
+    --gl-warning: #fbbf24;
+    --gl-warning-soft: rgba(251, 191, 36, 0.14);
+    --gl-error: #f87171;
+    --gl-error-soft: rgba(248, 113, 113, 0.14);
+    --gl-info: #60a5fa;
+    --gl-info-soft: rgba(96, 165, 250, 0.14);
+
+    --gl-shadow-sm: 0 12rpx 40rpx rgba(0, 0, 0, 0.35);
+    --gl-shadow: 0 24rpx 70rpx rgba(0, 0, 0, 0.5);
+  }
+}

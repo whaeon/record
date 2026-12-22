@@ -73,6 +73,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 
 	h.registerUsers(api)
 	h.registerVersions(api)
+	h.registerMiniProgram(api)
 	h.registerDatasource(api)
 	h.registerStocks(api)
 	h.registerMarket(api)

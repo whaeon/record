@@ -1,0 +1,102 @@
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  padding: 16rpx 6rpx 32rpx;
+}
+
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  min-width: 0;
+}
+
+.brand-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 68rpx;
+  height: 68rpx;
+  flex-shrink: 0;
+  border-radius: 999rpx;
+  background: var(--gl-brand);
+  color: var(--gl-brand-fg);
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.brand-copy {
+  min-width: 0;
+}
+
+.brand-name {
+  font-size: 36rpx;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.brand-sub {
+  margin-top: 4rpx;
+  color: var(--gl-text-muted);
+  font-size: 18rpx;
+  letter-spacing: 0.1em;
+}
+
+.avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 78rpx;
+  height: 78rpx;
+  flex-shrink: 0;
+  border: 1rpx solid var(--gl-border);
+  border-radius: 999rpx;
+  background: var(--gl-surface-subtle);
+  font-size: 30rpx;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+  margin-top: 22rpx;
+}
+
+.notes {
+  margin-top: 18rpx;
+  padding: 18rpx 22rpx;
+  border-radius: var(--gl-radius-sm);
+  background: var(--gl-surface-subtle);
+  color: var(--gl-text-secondary);
+  font-size: 24rpx;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.nav-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16rpx;
+  margin-top: 24rpx;
+}
+
+.nav-item {
+  padding: 22rpx;
+  border: 1rpx solid var(--gl-border);
+  border-radius: var(--gl-radius-sm);
+  background: var(--gl-surface-subtle);
+}
+
+.nav-name {
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.nav-desc {
+  margin-top: 8rpx;
+  font-size: 21rpx;
+  line-height: 1.45;
+}
