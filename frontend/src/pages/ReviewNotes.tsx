@@ -57,7 +57,7 @@ import { Label } from "@/components/ui/label"
 
 const markdownPlugins = [remarkGfm, remarkBreaks]
 const SYNC_KEY = "notes.previewSync"
-const SYNC_CLASS = ["rounded-sm", "bg-muted/70"] as const
+const SYNC_CLASS = ["rounded-sm", "bg-[var(--ui-surface-hover)]"] as const
 
 function sourceLineFromNode(node: unknown): number | undefined {
   if (!node || typeof node !== "object" || !("position" in node)) return undefined
@@ -378,8 +378,8 @@ export default function ReviewNotes() {
 
   function renderEditor() {
     return (
-      <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border">
-        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-muted/40 px-2 py-1.5">
+      <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-[16px] border border-border bg-[var(--ui-surface-subtle)]">
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-[var(--ui-surface-subtle)] px-2 py-1.5">
           <Button
             type="button"
             variant="ghost"
@@ -451,8 +451,8 @@ export default function ReviewNotes() {
             className={[
               "ml-auto hidden h-6 items-center rounded-md px-2 text-xs md:inline-flex",
               syncPreview
-                ? "bg-muted font-medium text-foreground"
-                : "text-muted-foreground hover:bg-muted/60",
+                ? "bg-[var(--ui-surface-hover)] font-medium text-foreground"
+                : "text-muted-foreground hover:bg-[var(--ui-surface-hover)]",
             ].join(" ")}
           >
             同步预览
@@ -460,7 +460,7 @@ export default function ReviewNotes() {
         </div>
         <textarea
           ref={editorRef}
-          className="min-h-0 w-full flex-1 resize-none overflow-auto bg-transparent p-3 font-sans text-sm leading-7 text-foreground outline-none placeholder:text-muted-foreground dark:bg-input/30"
+          className="min-h-0 w-full flex-1 resize-none overflow-auto bg-transparent p-3 font-sans text-sm leading-7 text-foreground outline-none placeholder:text-muted-foreground "
           value={content}
           onChange={(e) => {
             setContent(e.target.value)
@@ -490,7 +490,7 @@ export default function ReviewNotes() {
 
   function renderPreview() {
     return (
-      <div ref={previewRef} className="h-full min-h-0 overflow-auto rounded-lg border bg-background p-3">
+      <div ref={previewRef} className="h-full min-h-0 overflow-auto rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-4">
         <div className="prose prose-neutral dark:prose-invert max-w-none text-sm leading-7 [&_p]:my-2 [&_p:first-child]:mt-0 [&_li_p]:my-0">
           <Markdown
             remarkPlugins={markdownPlugins}
@@ -540,7 +540,7 @@ export default function ReviewNotes() {
         className="shrink-0"
       />
       <div className="grid min-h-0 flex-1 overflow-hidden gap-3 md:grid-cols-[18rem_minmax(0,1fr)] md:gap-4 max-md:flex-none max-md:overflow-visible">
-        <aside className="hidden min-h-0 rounded-xl border border-border/60 bg-card text-card-foreground md:flex md:flex-col">
+        <aside className="hidden min-h-0 rounded-[20px] border border-border bg-card backdrop-blur-xl text-card-foreground md:flex md:flex-col">
           {listPanel}
         </aside>
 
@@ -565,7 +565,7 @@ export default function ReviewNotes() {
           <button
             type="button"
             onClick={goToChart}
-            className="mb-3 grid w-full min-h-11 shrink-0 gap-1 rounded-lg border p-3 text-left hover:bg-muted/50"
+            className="mb-3 grid w-full min-h-11 shrink-0 gap-1 rounded-lg border p-3 text-left hover:bg-[var(--ui-surface-hover)]"
           >
             {summary ? (
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm md:grid-cols-4">
@@ -609,7 +609,7 @@ export default function ReviewNotes() {
                     className={[
                       "inline-flex min-h-11 items-center justify-center rounded-md text-sm",
                       mobilePane === key
-                        ? "bg-muted font-medium text-foreground"
+                        ? "bg-[var(--ui-surface-hover)] font-medium text-foreground"
                         : "text-muted-foreground",
                     ].join(" ")}
                   >
@@ -762,7 +762,7 @@ function NoteList({
         ) : (
           groups.map(([month, items]) => (
             <li key={month} className="mb-2">
-              <div className="sticky top-0 z-10 bg-card px-2 py-1.5 text-xs font-medium text-muted-foreground">
+              <div className="sticky top-0 z-10 bg-[var(--ui-bg)]/90 px-2 py-1.5 font-mono text-[10px] tracking-[0.12em] text-muted-foreground uppercase backdrop-blur-xl">
                 {monthTitle(`${month}-01`)}
               </div>
               <ul>
@@ -778,8 +778,8 @@ function NoteList({
                         className={[
                           "mb-1 flex min-h-11 w-full flex-col justify-center rounded-lg border px-3 py-2 text-left",
                           active
-                            ? "border-ring bg-muted text-foreground"
-                            : "border-transparent hover:bg-muted/60",
+                            ? "border-border bg-[var(--ui-surface-hover)] text-foreground shadow-[var(--gx-shadow-xs)]"
+                            : "border-transparent hover:bg-[var(--ui-surface-hover)]",
                         ].join(" ")}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -790,7 +790,7 @@ function NoteList({
                             className={[
                               "rounded-md px-1.5 py-0.5 text-[11px] leading-none",
                               weekend
-                                ? "bg-muted text-muted-foreground"
+                                ? "bg-[var(--ui-surface-subtle)] text-muted-foreground"
                                 : "bg-primary/10 text-foreground",
                             ].join(" ")}
                           >

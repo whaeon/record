@@ -339,7 +339,7 @@ export function StrategyIREditor({
             : [meta, ...fields]
           const opOptions = meta.ops.map((op) => ({ value: op, label: SELECTION_OP_LABELS[op] ?? op }))
           return (
-            <div key={i} className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/20 px-2 py-1.5">
+            <div key={i} className="flex flex-wrap items-center gap-2 rounded-md border bg-[var(--ui-surface-subtle)] px-2 py-1.5">
               <Select
                 size="sm"
                 width="auto"
@@ -392,14 +392,14 @@ export function StrategyIREditor({
         (() => {
           const picks = preview.picks ?? []
           return (
-            <div className="rounded-md border bg-muted/30 px-2.5 py-2 text-xs">
+            <div className="rounded-md border bg-[var(--ui-surface-subtle)] px-2.5 py-2 text-xs">
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-muted-foreground">预览 {preview.date}</span>
                 <span>
                   命中 <span className="font-semibold tabular-nums">{preview.total_picks}</span> 只
                 </span>
-                <span className="text-red-600 dark:text-red-400">涨停 {preview.limit_up_count}</span>
-                <span className="text-amber-600 dark:text-amber-400">炸板 {preview.failed_limit_count}</span>
+                <span className="text-error">涨停 {preview.limit_up_count}</span>
+                <span className="text-warning">炸板 {preview.failed_limit_count}</span>
               </div>
               {picks.length > 0 ? (
                 <p className="mt-1 text-muted-foreground">

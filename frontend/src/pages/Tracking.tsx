@@ -102,8 +102,8 @@ function criteria(p: StrategyParams): string[] {
 }
 
 function pctTone(pct: number): string {
-  if (pct > 0) return "text-red-600 dark:text-red-400"
-  if (pct < 0) return "text-green-600 dark:text-green-400"
+  if (pct > 0) return "text-error"
+  if (pct < 0) return "text-success"
   return "text-muted-foreground"
 }
 
@@ -352,7 +352,7 @@ export default function TrackingPage() {
         className="shrink-0"
       />
 
-      <p className="hidden shrink-0 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-[13px] text-muted-foreground md:block">
+      <p className="hidden shrink-0 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-2 text-[13px] text-muted-foreground md:block">
         {strategy ? (
           <>
             <span className="font-medium text-foreground">{strategy.name}</span>
@@ -368,7 +368,7 @@ export default function TrackingPage() {
       </p>
 
       {data && (data.has_snapshot || data.total > 0) ? (
-        <div className="shrink-0 rounded-lg border bg-card px-3 py-2.5 max-md:px-2.5 max-md:py-2">
+        <div className="shrink-0 rounded-[18px] border border-border bg-[var(--gx-glass-soft-bg)] px-3 py-2.5 backdrop-blur-xl max-md:px-2.5 max-md:py-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium">筛选依据</span>
             <span className="text-[11px] text-muted-foreground">
@@ -378,12 +378,12 @@ export default function TrackingPage() {
                 : ""}
             </span>
             {snapshotStale ? (
-              <span className="text-[11px] text-amber-600 dark:text-amber-400">
+              <span className="text-[11px] text-warning">
                 当前策略已更新到修订 #{data.latest_revision_id || 0}，该日仍是旧版本快照（修订 #
                 {data.strategy_revision_id || 0}）；点「重算当日」或「补齐历史」重算
               </span>
             ) : data.has_snapshot ? (
-              <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+              <span className="text-[11px] text-success">
                 当前版本快照
               </span>
             ) : null}
@@ -403,7 +403,7 @@ export default function TrackingPage() {
               ? data.funnel.map((step, i) => (
                   <span
                     key={`${step.field}-${i}`}
-                    className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground"
+                    className="inline-flex items-center gap-1 rounded border bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 text-[11px] text-foreground"
                   >
                     {step.explain || conditionText(step, irSchema)}
                     <span className="font-semibold tabular-nums">{step.count}</span>
@@ -411,7 +411,7 @@ export default function TrackingPage() {
                   </span>
                 ))
               : (data.ir?.conditions?.length ? explainIR(data.ir, irSchema) : criteria(data.params)).map((c) => (
-                  <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground">
+                  <span key={c} className="rounded border bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 text-[11px] text-foreground">
                     {c}
                   </span>
                 ))}
@@ -428,7 +428,7 @@ export default function TrackingPage() {
         </div>
       ) : null}
 
-      <div className="space-y-2 rounded-xl border border-border/60 bg-card p-2.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)] md:hidden">
+      <div className="space-y-2 rounded-[20px] border border-border bg-card backdrop-blur-xl p-2.5 text-sm shadow-[var(--gx-shadow-xs)] md:hidden">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
           <Select
             size="sm"
@@ -446,17 +446,17 @@ export default function TrackingPage() {
             mode="entry"
             tradingOnly
             compact
-            className="bg-muted/60"
+            className="bg-[var(--ui-surface-subtle)]"
           />
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span>
             命中 <span className="font-semibold tabular-nums">{data?.total ?? 0}</span> 只
           </span>
-          <span className="text-red-600 dark:text-red-400">
+          <span className="text-error">
             涨停 <span className="font-semibold tabular-nums">{data?.limit_up ?? 0}</span>
           </span>
-          <span className="text-amber-600 dark:text-amber-400">
+          <span className="text-warning">
             炸板 <span className="font-semibold tabular-nums">{data?.failed_limit ?? 0}</span>
           </span>
           <span className="ml-auto text-[11px] text-muted-foreground">
@@ -468,7 +468,7 @@ export default function TrackingPage() {
           </span>
         </div>
         <div className="flex items-center gap-1.5">
-          <div className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg border border-border bg-background p-0.5">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5 rounded-full border border-border bg-[var(--ui-surface-subtle)] p-0.5">
             <span className="shrink-0 px-1 text-[11px] text-muted-foreground">后续</span>
             {[1, 2, 3].map((n) => (
               <Button
@@ -521,16 +521,16 @@ export default function TrackingPage() {
         </div>
       </div>
 
-      <div className="hidden shrink-0 rounded-xl border border-border/60 bg-card px-3 py-2.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)] md:block">
+      <div className="hidden shrink-0 rounded-[20px] border border-border bg-card backdrop-blur-xl px-3 py-2.5 text-sm shadow-[var(--gx-shadow-xs)] md:block">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span>
               命中 <span className="font-semibold tabular-nums">{data?.total ?? 0}</span> 只
             </span>
-            <span className="text-red-600 dark:text-red-400">
+            <span className="text-error">
               涨停 <span className="font-semibold tabular-nums">{data?.limit_up ?? 0}</span>
             </span>
-            <span className="text-amber-600 dark:text-amber-400">
+            <span className="text-warning">
               炸板 <span className="font-semibold tabular-nums">{data?.failed_limit ?? 0}</span>
             </span>
           </div>
@@ -564,7 +564,7 @@ export default function TrackingPage() {
             {data ? (
               <>
                 {data.metric_source === "manual" && data.total > 0 && data.metric_total !== data.total ? (
-                  <span className="mr-2 text-amber-600 dark:text-amber-400">
+                  <span className="mr-2 text-warning">
                     手动指标 {data.metric_total} 只（引擎快照 {data.total} 只）
                   </span>
                 ) : null}
@@ -587,9 +587,9 @@ export default function TrackingPage() {
             mode="entry"
             tradingOnly
             compact
-            className="bg-muted/60 hover:bg-muted"
+            className="bg-[var(--ui-surface-subtle)] hover:bg-[var(--ui-surface-hover)]"
           />
-          <div className="flex items-center gap-0.5 rounded-lg border border-border bg-background p-0.5">
+          <div className="flex items-center gap-0.5 rounded-full border border-border bg-[var(--ui-surface-subtle)] p-0.5">
             <span className="px-1 text-[11px] text-muted-foreground">后续</span>
             {[1, 2, 3].map((n) => (
               <Button
@@ -623,7 +623,7 @@ export default function TrackingPage() {
                       "rounded-md border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors",
                       d.date === date
                         ? "border-primary bg-primary/10 font-medium text-foreground"
-                        : "border-border text-muted-foreground hover:bg-muted"
+                        : "border-border text-muted-foreground hover:bg-[var(--ui-surface-hover)]"
                     )}
                     title={`${d.date} · 命中 ${d.total} 只`}
                   >
@@ -638,7 +638,7 @@ export default function TrackingPage() {
         </div>
       </div>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/60 bg-card text-sm shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:flex-none max-md:overflow-visible">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[20px] border border-border bg-card backdrop-blur-xl text-sm shadow-[var(--gx-shadow-xs)] max-md:flex-none max-md:overflow-visible">
         {loadingPicks ? (
           <div className="min-h-0 flex-1 overflow-auto p-3">
             <ListSkeleton rows={8} />
@@ -647,7 +647,7 @@ export default function TrackingPage() {
           <>
           <div className="hidden min-h-0 min-w-0 flex-1 overflow-auto md:block">
             <table className="w-full min-w-[760px] text-sm">
-              <thead className="sticky top-0 z-10 bg-muted">
+              <thead className="sticky top-0 z-10 border-b border-border bg-[var(--ui-bg)]/90 backdrop-blur-xl">
                 <tr className="border-b text-left text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
                   <th className="px-3 py-2 font-medium whitespace-nowrap">代码</th>
                   <th className="px-3 py-2 font-medium whitespace-nowrap">名称</th>
@@ -679,7 +679,7 @@ export default function TrackingPage() {
                         setStock({ code: p.code, date: data.date })
                       }
                     }}
-                    className="cursor-pointer border-b transition-colors last:border-0 hover:bg-muted/35 focus-visible:bg-muted/50 focus-visible:outline-none"
+                    className="cursor-pointer border-b transition-colors last:border-0 hover:bg-[var(--ui-surface-hover)] focus-visible:bg-[var(--ui-surface-hover)] focus-visible:outline-none"
                   >
                     <td className="px-3 py-2 font-medium tabular-nums text-foreground">{p.code}</td>
                     <td className="px-3 py-2">{p.name}</td>
@@ -715,11 +715,11 @@ export default function TrackingPage() {
                     </td>
                     <td className="px-3 py-2">
                       {p.is_limit_up ? (
-                        <span className="rounded bg-red-600/10 px-1.5 py-0.5 text-xs text-red-600 dark:text-red-400">
+                        <span className="rounded bg-error/10 px-1.5 py-0.5 text-xs text-error">
                           涨停
                         </span>
                       ) : p.is_failed_limit ? (
-                        <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">
+                        <span className="rounded bg-warning/10 px-1.5 py-0.5 text-xs text-warning">
                           炸板
                         </span>
                       ) : (
@@ -746,11 +746,11 @@ export default function TrackingPage() {
                         <span className="font-medium tabular-nums text-foreground">{p.code}</span>
                         <span className="truncate text-[13px]">{p.name}</span>
                         {p.is_limit_up ? (
-                          <span className="shrink-0 rounded bg-red-600/10 px-1 py-0.5 text-[10px] text-red-600 dark:text-red-400">
+                          <span className="shrink-0 rounded bg-error/10 px-1 py-0.5 text-[10px] text-error">
                             涨停
                           </span>
                         ) : p.is_failed_limit ? (
-                          <span className="shrink-0 rounded bg-amber-500/10 px-1 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+                          <span className="shrink-0 rounded bg-warning/10 px-1 py-0.5 text-[10px] text-warning">
                             炸板
                           </span>
                         ) : null}
@@ -766,14 +766,14 @@ export default function TrackingPage() {
                   <button
                     type="button"
                     onClick={() => setExpandedPick(expanded ? null : p.code)}
-                    className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground active:bg-muted/60"
+                    className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground active:bg-[var(--ui-surface-hover)]"
                     aria-label={expanded ? `收起 ${p.name} 详情` : `展开 ${p.name} 详情`}
                     aria-expanded={expanded}
                   >
                     <ChevronDown className={cn("size-4 transition-transform", expanded && "rotate-180")} />
                   </button>
                   {expanded ? (
-                    <div className="order-last mt-1 grid w-full grid-cols-3 gap-1.5 rounded-lg bg-muted/35 p-2 text-[11px] basis-full">
+                    <div className="order-last mt-1 grid w-full grid-cols-3 gap-1.5 rounded-lg bg-[var(--ui-surface-subtle)] p-2 text-[11px] basis-full">
                       <div>
                         <div className="text-muted-foreground">板块</div>
                         <div className="text-foreground">{BOARD_LABEL[p.board] ?? (p.board || "—")}</div>
@@ -883,15 +883,15 @@ export default function TrackingPage() {
           {historyDays.length > 0 ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <span>当前版本 {historySummary.current} 天</span>
-              <span className="text-amber-600 dark:text-amber-400">
+              <span className="text-warning">
                 旧版本/待重算 {historySummary.stale} 天
               </span>
               <span>未计算 {historySummary.missing} 天</span>
             </div>
           ) : null}
-          <div className="max-h-80 overflow-auto rounded-lg border border-border/60">
+          <div className="max-h-80 overflow-auto rounded-[16px] border border-border">
             <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-muted text-[11px] text-muted-foreground">
+              <thead className="sticky top-0 border-b border-border bg-[var(--ui-bg)]/90 text-[11px] text-muted-foreground backdrop-blur-xl">
                 <tr>
                   <th className="px-3 py-1.5 text-left font-medium">日期</th>
                   <th className="px-3 py-1.5 text-right font-medium">命中</th>
@@ -912,7 +912,7 @@ export default function TrackingPage() {
                     return (
                       <tr
                         key={day}
-                        className="cursor-pointer border-t border-border/40 hover:bg-muted/40"
+                        className="cursor-pointer border-t border-border/40 hover:bg-[var(--ui-surface-subtle)]"
                         onClick={() => {
                           setDate(day)
                           setHistoryOpen(false)
@@ -922,17 +922,17 @@ export default function TrackingPage() {
                         <td className="px-3 py-1.5 text-right tabular-nums">
                           {stat ? stat.total : "—"}
                         </td>
-                        <td className="px-3 py-1.5 text-right tabular-nums text-red-600 dark:text-red-400">
+                        <td className="px-3 py-1.5 text-right tabular-nums text-error">
                           {stat ? stat.limit_up : "—"}
                         </td>
                         <td className="px-3 py-1.5 text-right text-[11px]">
                           {stat ? (
                             stat.stale ? (
-                              <span className="text-amber-600 dark:text-amber-400">
+                              <span className="text-warning">
                                 旧版本 #{stat.strategy_revision_id || 0}（当前 #{stat.latest_revision_id || 0}）
                               </span>
                             ) : (
-                              <span className="text-emerald-600 dark:text-emerald-400">
+                              <span className="text-success">
                                 当前版本 #{stat.strategy_revision_id || 0}
                               </span>
                             )

@@ -64,158 +64,15 @@
    浅/深色只覆盖 token，组件不再各自硬编码主题色。 */
 :root {
     color-scheme: light;
-    --ui-brand: #5b6ee1;
-    --ui-brand-hover: #6c7ce7;
-    --ui-brand-active: #4657c7;
-    --ui-brand-soft: rgba(91, 110, 225, 0.1);
-    --ui-brand-softer: rgba(91, 110, 225, 0.055);
-    --ui-bg: #f5f6fa;
-    --ui-surface: #ffffff;
-    --ui-surface-raised: #ffffff;
-    --ui-shell: #ffffff;
-    --ui-surface-subtle: #f8f9fc;
-    --ui-surface-hover: #f2f4f8;
-    --ui-text: #182033;
-    --ui-text-secondary: #667085;
-    --ui-text-muted: #8a94a6;
-    --ui-border: #e9ecf2;
-    --ui-border-strong: #dfe3eb;
-    --ui-success: #20a779;
-    --ui-success-soft: rgba(32, 167, 121, 0.11);
-    --ui-warning: #d88a2d;
-    --ui-warning-soft: rgba(216, 138, 45, 0.11);
-    --ui-error: #df5966;
-    --ui-error-soft: rgba(223, 89, 102, 0.11);
-    --ui-info: #4e80df;
-    --ui-info-soft: rgba(78, 128, 223, 0.11);
-    --ui-shadow-sm: 0 2px 8px rgba(24, 32, 51, 0.045);
-    --ui-shadow-md: 0 10px 30px rgba(24, 32, 51, 0.075);
-    --ui-shadow-lg: 0 18px 48px rgba(24, 32, 51, 0.1);
-    --ui-radius-sm: 8px;
-    --ui-radius: 10px;
-    --ui-radius-lg: 14px;
-    --ui-radius-xl: 18px;
-    --ui-focus: 0 0 0 3px rgba(91, 110, 225, 0.18);
-    --ui-motion-instant: 0.1s;
-    --ui-motion-fast: 0.14s;
-    --ui-motion-base: 0.2s;
-    --ui-motion-slow: 0.32s;
-    --ui-motion-page: 0.36s;
-    --ui-ease-standard: cubic-bezier(0.2, 0, 0, 1);
-    --ui-ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
-    --ui-ease-exit: cubic-bezier(0.4, 0, 1, 1);
-
-    --background: var(--ui-bg);
-    --foreground: var(--ui-text);
-    --card: var(--ui-surface);
-    --card-foreground: var(--ui-text);
-    --popover: var(--ui-surface-raised);
-    --popover-foreground: var(--ui-text);
-    --primary: var(--ui-brand);
-    --primary-foreground: #ffffff;
-    --secondary: #eef1f7;
-    --secondary-foreground: #25304a;
-    --muted: #eef1f7;
-    --muted-foreground: var(--ui-text-secondary);
-    --accent: var(--ui-brand-soft);
-    --accent-foreground: var(--ui-brand-active);
-    --destructive: var(--ui-error);
-    --border: var(--ui-border);
-    --input: var(--ui-border-strong);
-    --ring: var(--ui-brand);
-    --chart-1: #5b6ee1;
-    --chart-2: #20a779;
-    --chart-3: #d88a2d;
-    --chart-4: #8b5cf6;
-    --chart-5: #df5966;
-    --radius: 10px;
-    --sidebar: var(--ui-shell);
-    --sidebar-foreground: #344054;
-    --sidebar-primary: var(--ui-brand);
-    --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: var(--ui-brand-softer);
-    --sidebar-accent-foreground: var(--ui-text);
-    --sidebar-border: var(--ui-border);
-    --sidebar-ring: var(--ui-brand);
-}
-
-.dark {
-    color-scheme: dark;
-    --ui-brand: #7c8cf0;
-    --ui-brand-hover: #8e9cf4;
-    --ui-brand-active: #6c7ce7;
-    --ui-brand-soft: rgba(124, 140, 240, 0.16);
-    --ui-brand-softer: rgba(124, 140, 240, 0.09);
-    --ui-bg: #0e1219;
-    --ui-surface: #151b25;
-    --ui-surface-raised: #19202c;
-    --ui-shell: #121722;
-    --ui-surface-subtle: #171e29;
-    --ui-surface-hover: #1e2735;
-    --ui-text: #eef2f8;
-    --ui-text-secondary: #a3aec2;
-    --ui-text-muted: #7c889d;
-    --ui-border: rgba(255, 255, 255, 0.085);
-    --ui-border-strong: rgba(255, 255, 255, 0.15);
-    --ui-success: #3ecf9a;
-    --ui-success-soft: rgba(62, 207, 154, 0.13);
-    --ui-warning: #e8a657;
-    --ui-warning-soft: rgba(232, 166, 87, 0.14);
-    --ui-error: #f07a84;
-    --ui-error-soft: rgba(240, 122, 132, 0.14);
-    --ui-info: #7ba6f2;
-    --ui-info-soft: rgba(123, 166, 242, 0.14);
-    --ui-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.25);
-    --ui-shadow-md: 0 10px 30px rgba(0, 0, 0, 0.35);
-    --ui-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.45);
-    --ui-focus: 0 0 0 3px rgba(124, 140, 240, 0.28);
-
-    --background: var(--ui-bg);
-    --foreground: var(--ui-text);
-    --card: var(--ui-surface);
-    --card-foreground: var(--ui-text);
-    --popover: var(--ui-surface-raised);
-    --popover-foreground: var(--ui-text);
-    --primary: var(--ui-brand);
-    --primary-foreground: #0c1220;
-    --secondary: #1e2634;
-    --secondary-foreground: var(--ui-text);
-    --muted: #1c2431;
-    --muted-foreground: var(--ui-text-secondary);
-    --accent: var(--ui-brand-soft);
-    --accent-foreground: #dbe2ff;
-    --destructive: var(--ui-error);
-    --border: var(--ui-border);
-    --input: var(--ui-border-strong);
-    --ring: var(--ui-brand);
-    --chart-1: #8e9cf4;
-    --chart-2: #3ecf9a;
-    --chart-3: #e8a657;
-    --chart-4: #a78bfa;
-    --chart-5: #f07a84;
-    --sidebar: var(--ui-shell);
-    --sidebar-foreground: #c7d0de;
-    --sidebar-primary: var(--ui-brand);
-    --sidebar-primary-foreground: #0c1220;
-    --sidebar-accent: var(--ui-brand-soft);
-    --sidebar-accent-foreground: var(--ui-text);
-    --sidebar-border: var(--ui-border);
-    --sidebar-ring: var(--ui-brand);
-}
-
-/* 官网/登录页科技主题：星空底、玻璃面板、胶囊控件与大号渐变标题。
-   默认浅色，html.dark 切换深色；两套主题共用同一视觉语言，只覆盖 token。 */
-.site-shell {
-    color-scheme: light;
     --ui-brand: #0a0a0b;
     --ui-brand-hover: #27272a;
     --ui-brand-active: #18181b;
     --ui-brand-soft: rgba(10, 10, 12, 0.06);
     --ui-brand-softer: rgba(10, 10, 12, 0.035);
     --ui-bg: #e9edf3;
-    --ui-surface: rgba(255, 255, 255, 0.82);
+    --ui-surface: rgba(255, 255, 255, 0.86);
     --ui-surface-raised: rgba(255, 255, 255, 0.96);
-    --ui-shell: rgba(255, 255, 255, 0.8);
+    --ui-shell: rgba(255, 255, 255, 0.78);
     --ui-surface-subtle: rgba(15, 23, 42, 0.04);
     --ui-surface-hover: rgba(15, 23, 42, 0.07);
     --ui-text: #0a0a0b;
@@ -231,21 +88,23 @@
     --ui-error-soft: rgba(217, 70, 82, 0.11);
     --ui-info: #3b6fd4;
     --ui-info-soft: rgba(59, 111, 212, 0.11);
-    --ui-shadow-sm: 0 12px 40px rgba(15, 23, 42, 0.09);
+    --ui-shadow-sm: 0 12px 40px rgba(15, 23, 42, 0.09), 0 2px 8px rgba(15, 23, 42, 0.04);
     --ui-shadow-md: 0 24px 70px rgba(15, 23, 42, 0.13);
     --ui-shadow-lg: 0 40px 120px rgba(15, 23, 42, 0.18);
     --ui-radius-sm: 10px;
-    --ui-radius: 16px;
-    --ui-radius-lg: 24px;
-    --ui-radius-xl: 32px;
+    --ui-radius: 14px;
+    --ui-radius-lg: 20px;
+    --ui-radius-xl: 28px;
     --ui-focus: 0 0 0 3px rgba(10, 10, 12, 0.12);
-    --radius-sm: 10px;
-    --radius-md: 14px;
-    --radius-lg: 16px;
-    --radius-xl: 24px;
-    --radius-2xl: 32px;
-    --radius-3xl: 40px;
-    --radius-4xl: 48px;
+    --ui-motion-instant: 0.1s;
+    --ui-motion-fast: 0.14s;
+    --ui-motion-base: 0.2s;
+    --ui-motion-slow: 0.32s;
+    --ui-motion-page: 0.36s;
+    --ui-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ui-ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+    --ui-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
     --gx-void: #e9edf3;
     --gx-glass: rgba(255, 255, 255, 0.78);
     --gx-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.72) 100%);
@@ -280,6 +139,9 @@
     --gx-atmo-bottom: radial-gradient(52% 60% at 50% 100%, rgba(15, 23, 42, 0.07), transparent 70%);
     --gx-stage-glow: radial-gradient(50% 50% at 50% 50%, rgba(15, 23, 42, 0.16), rgba(15, 23, 42, 0.05) 44%, transparent 74%);
     --gx-card-glow: radial-gradient(50% 100% at 50% 0%, rgba(15, 23, 42, 0.08), transparent 75%);
+    --gx-panel-bg: rgba(255, 255, 255, 0.82);
+    --gx-card-bg: rgba(255, 255, 255, 0.9);
+
     --background: var(--ui-bg);
     --foreground: var(--ui-text);
     --card: var(--ui-surface);
@@ -290,7 +152,7 @@
     --primary-foreground: #f5f5f7;
     --secondary: rgba(10, 10, 12, 0.05);
     --secondary-foreground: var(--ui-text);
-    --muted: rgba(10, 10, 12, 0.05);
+    --muted: rgba(15, 23, 42, 0.05);
     --muted-foreground: var(--ui-text-secondary);
     --accent: rgba(10, 10, 12, 0.06);
     --accent-foreground: var(--ui-text);
@@ -298,6 +160,12 @@
     --border: var(--ui-border);
     --input: var(--ui-border-strong);
     --ring: rgba(10, 10, 12, 0.28);
+    --chart-1: #18181b;
+    --chart-2: #52525b;
+    --chart-3: #71717a;
+    --chart-4: #a1a1aa;
+    --chart-5: #d4d4d8;
+    --radius: 14px;
     --sidebar: var(--ui-shell);
     --sidebar-foreground: var(--ui-text-secondary);
     --sidebar-primary: var(--ui-brand);
@@ -308,7 +176,7 @@
     --sidebar-ring: rgba(10, 10, 12, 0.28);
 }
 
-.dark .site-shell {
+.dark {
     color-scheme: dark;
     --ui-brand: #f5f5f7;
     --ui-brand-hover: #ffffff;
@@ -316,11 +184,11 @@
     --ui-brand-soft: rgba(255, 255, 255, 0.075);
     --ui-brand-softer: rgba(255, 255, 255, 0.045);
     --ui-bg: #030304;
-    --ui-surface: rgba(255, 255, 255, 0.045);
-    --ui-surface-raised: rgba(18, 18, 22, 0.86);
-    --ui-shell: rgba(8, 8, 10, 0.55);
-    --ui-surface-subtle: rgba(255, 255, 255, 0.03);
-    --ui-surface-hover: rgba(255, 255, 255, 0.1);
+    --ui-surface: rgba(14, 14, 17, 0.84);
+    --ui-surface-raised: rgba(15, 15, 18, 0.96);
+    --ui-shell: rgba(8, 8, 10, 0.62);
+    --ui-surface-subtle: rgba(255, 255, 255, 0.035);
+    --ui-surface-hover: rgba(255, 255, 255, 0.08);
     --ui-text: #f5f5f7;
     --ui-text-secondary: #b4b4b9;
     --ui-text-muted: #8e8e93;
@@ -334,25 +202,29 @@
     --ui-error-soft: rgba(255, 143, 152, 0.12);
     --ui-info: #b8c4ff;
     --ui-info-soft: rgba(184, 196, 255, 0.12);
-    --ui-shadow-sm: 0 12px 40px rgba(0, 0, 0, 0.35);
+    --ui-shadow-sm: 0 12px 40px rgba(0, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.22);
     --ui-shadow-md: 0 24px 70px rgba(0, 0, 0, 0.5);
     --ui-shadow-lg: 0 40px 120px rgba(0, 0, 0, 0.65);
     --ui-focus: 0 0 0 3px rgba(255, 255, 255, 0.18);
+
     --gx-void: #030304;
-    --gx-glass: rgba(255, 255, 255, 0.045);
-    --gx-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.025) 100%);
-    --gx-glass-soft-bg: rgba(255, 255, 255, 0.035);
-    --gx-glass-raised: rgba(255, 255, 255, 0.075);
-    --gx-glass-hover: rgba(255, 255, 255, 0.1);
-    --gx-edge: rgba(255, 255, 255, 0.1);
-    --gx-edge-strong: rgba(255, 255, 255, 0.22);
-    --gx-sheen: rgba(255, 255, 255, 0.12);
+    --gx-glass: rgba(255, 255, 255, 0.035);
+    --gx-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.012) 100%);
+    --gx-glass-soft-bg: rgba(255, 255, 255, 0.02);
+    --gx-glass-raised: rgba(255, 255, 255, 0.06);
+    --gx-glass-hover: rgba(255, 255, 255, 0.08);
+    --gx-edge: rgba(255, 255, 255, 0.09);
+    --gx-edge-strong: rgba(255, 255, 255, 0.18);
+    --gx-sheen: rgba(255, 255, 255, 0.06);
+    --gx-blur: blur(24px) saturate(115%);
+    --gx-blur-soft: blur(12px) saturate(110%);
     --gx-shadow: 0 40px 120px rgba(0, 0, 0, 0.65);
     --gx-shadow-xs: 0 6px 20px rgba(0, 0, 0, 0.22);
-    --gx-shadow-soft: 0 12px 40px rgba(0, 0, 0, 0.35);
+    --gx-shadow-soft: 0 12px 40px rgba(0, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.22);
     --gx-inset: rgba(0, 0, 0, 0.25);
     --gx-horizon: rgba(255, 255, 255, 0.35);
     --gx-star-rgb: 255, 255, 255;
+    --gx-star-strength: 1;
     --gx-grid-line: rgba(255, 255, 255, 0.045);
     --gx-hero-spot: radial-gradient(closest-side, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04) 52%, transparent 72%);
     --gx-canvas:
@@ -361,7 +233,6 @@
         linear-gradient(180deg, #060607 0%, #030304 46%, #050506 100%);
     --gx-ring: rgba(255, 255, 255, 0.09);
     --gx-ring-dashed: rgba(255, 255, 255, 0.13);
-    --gx-star-strength: 1;
     --gx-heading-1: #ffffff;
     --gx-heading-2: #dcdce0;
     --gx-heading-3: #8e8e93;
@@ -370,13 +241,39 @@
     --gx-atmo-bottom: radial-gradient(50% 60% at 50% 100%, rgba(255, 255, 255, 0.045), transparent 70%);
     --gx-stage-glow: radial-gradient(50% 50% at 50% 50%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04) 42%, transparent 72%);
     --gx-card-glow: radial-gradient(50% 100% at 50% 0%, rgba(255, 255, 255, 0.09), transparent 75%);
+    --gx-panel-bg: rgba(10, 10, 12, 0.9);
+    --gx-card-bg: rgba(18, 18, 21, 0.84);
+
+    --background: var(--ui-bg);
+    --foreground: var(--ui-text);
+    --card: var(--ui-surface);
+    --card-foreground: var(--ui-text);
+    --popover: var(--ui-surface-raised);
+    --popover-foreground: var(--ui-text);
+    --primary: var(--ui-brand);
     --primary-foreground: #0a0a0b;
     --secondary: rgba(255, 255, 255, 0.075);
+    --secondary-foreground: var(--ui-text);
     --muted: rgba(255, 255, 255, 0.06);
+    --muted-foreground: var(--ui-text-secondary);
     --accent: rgba(255, 255, 255, 0.075);
+    --accent-foreground: var(--ui-text);
+    --destructive: var(--ui-error);
+    --border: var(--ui-border);
+    --input: var(--ui-border-strong);
     --ring: rgba(255, 255, 255, 0.35);
+    --chart-1: #f5f5f7;
+    --chart-2: #d4d4d8;
+    --chart-3: #a1a1aa;
+    --chart-4: #71717a;
+    --chart-5: #52525b;
+    --sidebar: var(--ui-shell);
+    --sidebar-foreground: var(--ui-text-secondary);
+    --sidebar-primary: var(--ui-brand);
     --sidebar-primary-foreground: #0a0a0b;
     --sidebar-accent: rgba(255, 255, 255, 0.075);
+    --sidebar-accent-foreground: var(--ui-text);
+    --sidebar-border: var(--ui-border);
     --sidebar-ring: rgba(255, 255, 255, 0.35);
 }
 
@@ -480,6 +377,28 @@
       linear-gradient(color-mix(in oklch, var(--ui-text) 5%, transparent) 1px, transparent 1px),
       linear-gradient(90deg, color-mix(in oklch, var(--ui-text) 5%, transparent) 1px, transparent 1px);
     background-size: 48px 48px;
+  }
+  .workbench-frame {
+    background: transparent;
+  }
+  @media (min-width: 768px) {
+    .workbench-frame {
+      border: 1px solid var(--gx-edge);
+      border-radius: 24px;
+      background: var(--gx-panel-bg);
+      -webkit-backdrop-filter: var(--gx-blur);
+      backdrop-filter: var(--gx-blur);
+      box-shadow:
+        inset 0 1px 0 color-mix(in srgb, var(--gx-sheen) 55%, transparent),
+        var(--gx-shadow-soft);
+    }
+  }
+  /* 工作台使用纯色半透明表面，不用官网那种从上到下的白色渐变，避免大面积顶部发亮。 */
+  .workbench-shell .site-glass {
+    background: var(--gx-card-bg);
+  }
+  .workbench-shell .workbench-sidebar {
+    background: var(--gx-panel-bg);
   }
   .site-glass {
     border: 1px solid var(--gx-edge);

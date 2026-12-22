@@ -417,7 +417,7 @@ export function StrategyManageDialog({
           </DialogHeader>
 
           <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
-            <div className={`${editorOpen ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col gap-3 bg-muted/20 p-4 max-md:p-3 md:border-r`}>
+            <div className={`${editorOpen ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col gap-3 bg-[var(--ui-surface-subtle)] p-4 max-md:p-3 md:border-r`}>
 
               <div className="flex shrink-0 items-center gap-2">
                 <div className="relative min-w-0 flex-1">
@@ -466,7 +466,7 @@ export function StrategyManageDialog({
                           onDragOver={onDragOver}
                           onDrop={(e) => onDrop(e, index)}
                           className={`flex items-start gap-2 rounded-lg border p-2.5 transition-colors ${
-                            active ? "border-primary/60 bg-primary/5" : "hover:bg-muted/50"
+                            active ? "border-primary/60 bg-primary/5" : "hover:bg-[var(--ui-surface-hover)]"
                           }`}
                         >
                           {canDrag ? (
@@ -492,7 +492,7 @@ export function StrategyManageDialog({
                           >
                             <span className="flex items-center gap-1.5">
                               <span className="min-w-0 wrap-anywhere font-medium">{s.name}</span>
-                              <span className={`shrink-0 rounded px-1 py-0.5 text-[10px] ${s.is_active ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
+                              <span className={`shrink-0 rounded px-1 py-0.5 text-[10px] ${s.is_active ? "bg-success/10 text-success" : "bg-muted text-muted-foreground"}`}>
                                 {s.is_active ? "已启用" : "已停用"}
                               </span>
                             </span>
@@ -511,7 +511,7 @@ export function StrategyManageDialog({
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
                               <DropdownMenuItem disabled={toggling} onSelect={() => (s.is_active ? setPendingDeactivate(s) : void onActivate(s))}>
-                                <span className={`size-2 rounded-full ${s.is_active ? "bg-emerald-500" : "bg-muted-foreground/40"}`} />
+                                <span className={`size-2 rounded-full ${s.is_active ? "bg-success" : "bg-muted-foreground/40"}`} />
                                 {s.is_active ? "停用策略" : "启用策略"}
                               </DropdownMenuItem>
                               <DropdownMenuItem onSelect={() => void openHistory(s)}><History />改动记录</DropdownMenuItem>
@@ -614,7 +614,7 @@ export function StrategyManageDialog({
                               ? parsed.preview.funnel.map((step, i) => (
                                   <span
                                     key={`${step.field}-${i}`}
-                                    className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]"
+                                    className="inline-flex items-center gap-1 rounded border bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 text-[11px]"
                                   >
                                     {step.explain || parsed.explanation[i] || conditionText(step, irSchema)}
                                     <span className="font-semibold tabular-nums">{step.count}</span>
@@ -622,19 +622,19 @@ export function StrategyManageDialog({
                                   </span>
                                 ))
                               : parsed.explanation.map((c) => (
-                                  <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
+                                  <span key={c} className="rounded border bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 text-[11px]">
                                     {c}
                                   </span>
                                 ))}
                           </div>
                           {parsed.warnings.length > 0 ? (
-                            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                            <p className="text-[11px] text-warning">
                               未识别：{parsed.warnings.map((w) => w.replace(/^未识别：/, "")).join("；")}
                               （仅提示，保存时记录，不影响保存）
                             </p>
                           ) : null}
                           {parsed.explanation.length === 0 ? (
-                            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                            <p className="text-[11px] text-warning">
                               未识别出任何条件，保存后该策略不会选出股票；可改写内容或展开高级条件编辑。
                             </p>
                           ) : null}
@@ -644,10 +644,10 @@ export function StrategyManageDialog({
                                 <span>
                                   命中 <span className="font-semibold tabular-nums">{parsed.preview.total_picks}</span> 只
                                 </span>
-                                <span className="text-red-600 dark:text-red-400">
+                                <span className="text-error">
                                   涨停 {parsed.preview.limit_up_count}
                                 </span>
-                                <span className="text-amber-600 dark:text-amber-400">
+                                <span className="text-warning">
                                   炸板 {parsed.preview.failed_limit_count}
                                 </span>
                               </div>
@@ -673,21 +673,21 @@ export function StrategyManageDialog({
                             <p className="text-[11px] text-muted-foreground">已保存的条件</p>
                             <div className="flex flex-wrap gap-1.5">
                               {explainIR(ir, irSchema).map((c) => (
-                                <span key={c} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
+                                <span key={c} className="rounded border bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 text-[11px]">
                                   {c}
                                 </span>
                               ))}
                             </div>
                           </div>
                           {activeSavedWarnings.length > 0 ? (
-                            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                            <p className="text-[11px] text-warning">
                               保存时未识别：{activeSavedWarnings.map((w) => w.replace(/^未识别：/, "")).join("；")}
                               （已记录，不影响保存）
                             </p>
                           ) : null}
                         </div>
                       ) : activeSavedWarnings.length > 0 ? (
-                        <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                        <p className="text-[11px] text-warning">
                           保存时未识别：{activeSavedWarnings.map((w) => w.replace(/^未识别：/, "")).join("；")}
                           （已记录；未识别出任何条件，保存后该策略不会选出股票）
                         </p>
@@ -697,7 +697,7 @@ export function StrategyManageDialog({
                         </p>
                       )}
 
-                      <details className="rounded-md border bg-muted/10 px-2 py-1.5">
+                      <details className="rounded-md border bg-[var(--ui-surface-subtle)] px-2 py-1.5">
                         <summary className="cursor-pointer text-[11px] text-muted-foreground">
                           高级：手动调整条件
                         </summary>
@@ -727,7 +727,7 @@ export function StrategyManageDialog({
                     ) : null}
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3 max-md:flex-col max-md:items-stretch max-md:px-3">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-[var(--ui-surface-subtle)] px-5 py-3 max-md:flex-col max-md:items-stretch max-md:px-3">
                   <span className="text-xs text-muted-foreground">
                     {formMode === "create" ? "创建后自动出现在录入选项" : "修改内容会在改动记录中留痕"}
                   </span>
@@ -835,7 +835,7 @@ export function StrategyManageDialog({
                 <li key={rev.id} className="grid gap-1">
                   <div className="text-sm font-medium">{formatDateTime(rev.changed_at)}</div>
                   {rev.note ? <p className="text-sm text-muted-foreground">{rev.note}</p> : null}
-                  <details className="rounded-lg border bg-muted/30 p-2">
+                  <details className="rounded-lg border bg-[var(--ui-surface-subtle)] p-2">
                     <summary className="cursor-pointer text-sm text-muted-foreground">
                       查看内容快照
                     </summary>

@@ -58,7 +58,7 @@ export function ParseConfigExample() {
 
   return (
     <div className="space-y-2" data-guide="config-example">
-      <div className="flex gap-1 rounded-md border bg-muted/40 p-1">
+      <div className="flex gap-1 rounded-md border bg-[var(--ui-surface-subtle)] p-1">
         <button
           type="button"
           aria-pressed={isFirst}
@@ -83,10 +83,10 @@ export function ParseConfigExample() {
         </button>
       </div>
 
-      <div className="rounded-md border border-sky-500/20 bg-background/70 p-2.5">
+      <div className="rounded-md border border-sky-500/20 bg-[var(--ui-surface-subtle)] p-2.5">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <span className="text-[11px] font-medium text-foreground">{isFirst ? "首板（今日首板）" : "昨日首板"}</span>
-          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+          <span className="rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-medium text-success">
             现在就能配：只加模板
           </span>
         </div>
@@ -95,7 +95,7 @@ export function ParseConfigExample() {
         </p>
 
         {isFirst ? (
-          <dl className="mt-2 space-y-1.5 rounded border bg-muted/20 p-2 text-[11px] leading-5">
+          <dl className="mt-2 space-y-1.5 rounded border bg-[var(--ui-surface-subtle)] p-2 text-[11px] leading-5">
             <ParamRow label="模板 ID">
               <code>shouban_first_board</code>
             </ParamRow>
@@ -115,7 +115,7 @@ export function ParseConfigExample() {
               窗口留空 / 值转换选「无」
             </ParamRow>
             <ParamRow label="emit JSON">
-              <code className="block rounded bg-background/70 px-1.5 py-1 break-all">{'{"field":"consecutive_count","op":"eq","value":1}'}</code>
+              <code className="block rounded bg-[var(--ui-surface-subtle)] px-1.5 py-1 break-all">{'{"field":"consecutive_count","op":"eq","value":1}'}</code>
             </ParamRow>
             <ParamRow label="示例">
               <code>首板</code>；<code>首板，非ST，股价低于25</code>
@@ -123,7 +123,7 @@ export function ParseConfigExample() {
           </dl>
         ) : (
           <>
-            <dl className="mt-2 space-y-1.5 rounded border bg-muted/20 p-2 text-[11px] leading-5">
+            <dl className="mt-2 space-y-1.5 rounded border bg-[var(--ui-surface-subtle)] p-2 text-[11px] leading-5">
               <ParamRow label="模板 ID">
                 <code>zuori_shouban</code>
               </ParamRow>
@@ -143,7 +143,7 @@ export function ParseConfigExample() {
                 窗口留空 / 值转换选「无」
               </ParamRow>
               <ParamRow label="emit JSON">
-                <code className="block rounded bg-background/70 px-1.5 py-1 break-all">{'{"field":"prev_consecutive_count","op":"eq","value":1}'}</code>
+                <code className="block rounded bg-[var(--ui-surface-subtle)] px-1.5 py-1 break-all">{'{"field":"prev_consecutive_count","op":"eq","value":1}'}</code>
               </ParamRow>
               <ParamRow label="示例">
                 <code>昨日首板</code>；<code>昨日首板，非ST</code>
@@ -163,10 +163,10 @@ export function ParseConfigExample() {
             输入：<span className="font-mono text-foreground">首板，非ST，股价低于25</span>
           </div>
           <div className="mt-1">
-            配之前：<span className="text-amber-600 dark:text-amber-400">未识别 1 处（首板）</span>；ST = 否、股价(元) ≤ 25 仍能识别
+            配之前：<span className="text-warning">未识别 1 处（首板）</span>；ST = 否、股价(元) ≤ 25 仍能识别
           </div>
           <div>
-            配之后：<span className="text-emerald-600 dark:text-emerald-400">全部识别</span> →{" "}
+            配之后：<span className="text-success">全部识别</span> →{" "}
             <span className="font-mono text-foreground">连板数 = 1</span>、
             <span className="font-mono text-foreground">ST = 否</span>、
             <span className="font-mono text-foreground">股价(元) ≤ 25</span>
@@ -179,10 +179,10 @@ export function ParseConfigExample() {
             输入：<span className="font-mono text-foreground">昨日首板，非ST</span>
           </div>
           <div className="mt-1">
-            配之前：<span className="text-amber-600 dark:text-amber-400">未识别 1 处（昨日首板）</span>；ST = 否仍能识别
+            配之前：<span className="text-warning">未识别 1 处（昨日首板）</span>；ST = 否仍能识别
           </div>
           <div>
-            配之后：<span className="text-emerald-600 dark:text-emerald-400">全部识别</span> →{" "}
+            配之后：<span className="text-success">全部识别</span> →{" "}
             <span className="font-mono text-foreground">昨日连板数 = 1</span>、
             <span className="font-mono text-foreground">ST = 否</span>
           </div>
@@ -446,7 +446,7 @@ export function ParseGuideTour({
       >
         <div className="flex shrink-0 items-start justify-between gap-3 px-4 pt-4 pb-2">
           <div className="min-w-0">
-            <div className="text-[11px] font-medium tracking-wide text-sky-600 dark:text-sky-400">
+            <div className="text-[11px] font-medium tracking-wide text-info">
               新手教程 · 第 {index + 1} / {steps.length} 步
             </div>
             <h2 className="mt-0.5 text-sm font-semibold leading-5">{step.title}</h2>
@@ -483,7 +483,7 @@ export function ParseGuideTour({
           ) : null}
 
           {missing && step.target ? (
-            <div className="mt-3 rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-2 text-[11px] leading-5 text-amber-700 dark:text-amber-400">
+            <div className="mt-3 rounded-md border border-warning/30 bg-amber-500/5 px-2.5 py-2 text-[11px] leading-5 text-warning">
               当前页面没有找到这个区域（可能还没创建草稿或列表为空），按上面的文字说明操作即可。
             </div>
           ) : null}

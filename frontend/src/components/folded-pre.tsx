@@ -31,7 +31,7 @@ export function FoldedPre({
       <div className="mt-1 flex items-start gap-2">
         <pre
           className={cn(
-            "max-h-64 flex-1 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/60 p-2 text-[11px] leading-relaxed",
+            "max-h-64 flex-1 overflow-auto whitespace-pre-wrap break-all rounded-[10px] bg-[var(--ui-surface-subtle)] p-2 text-[11px] leading-relaxed",
             tone
           )}
         >

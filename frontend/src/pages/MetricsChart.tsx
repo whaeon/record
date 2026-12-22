@@ -633,7 +633,7 @@ export default function MetricsChart() {
             ))}
           </div>
           <div
-            className="inline-flex h-7 shrink-0 items-center rounded-lg border border-border bg-background px-0.5 dark:border-input dark:bg-input/30"
+            className="inline-flex h-7 shrink-0 items-center rounded-full border border-border bg-[var(--ui-surface-subtle)] px-0.5"
             role="group"
             aria-label="日期范围"
           >
@@ -733,7 +733,7 @@ export default function MetricsChart() {
             <span className="text-xs text-muted-foreground">%</span>
           </div>
           <div className="ml-auto flex items-center gap-2 max-md:col-span-2 max-md:ml-0 max-md:flex-wrap">
-            <div className="inline-flex h-7 items-center rounded-lg border border-border bg-background p-0.5">
+            <div className="inline-flex h-7 items-center rounded-full border border-border bg-[var(--ui-surface-subtle)] p-0.5">
               <Button
                 type="button"
                 size="xs"
@@ -796,7 +796,7 @@ export default function MetricsChart() {
           ))}
           <span className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden />
           <div
-            className="inline-flex h-8 shrink-0 items-center rounded-full border border-border bg-background px-0.5 dark:border-input dark:bg-input/30"
+            className="inline-flex h-8 shrink-0 items-center rounded-full border border-border bg-[var(--ui-surface-subtle)] px-0.5"
             role="group"
             aria-label="日期范围"
           >
@@ -835,7 +835,7 @@ export default function MetricsChart() {
           <button
             type="button"
             onClick={() => setMobileFilterOpen(true)}
-            className="flex h-9 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-left text-xs shadow-[0_1px_2px_rgb(0_0_0/0.03)]"
+            className="flex h-9 min-w-0 items-center gap-1.5 rounded-full border border-border bg-[var(--gx-glass-soft-bg)] px-3 text-left text-xs shadow-[var(--gx-shadow-xs)] backdrop-blur-xl"
           >
             <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate">
@@ -1061,7 +1061,7 @@ export default function MetricsChart() {
             </div>
             <div className="space-y-2">
               <div className="text-xs font-medium text-muted-foreground">指标来源</div>
-              <div className="inline-flex h-9 items-center rounded-lg border border-border bg-background p-0.5">
+              <div className="inline-flex h-9 items-center rounded-full border border-border bg-[var(--ui-surface-subtle)] p-0.5">
                 <Button
                   type="button"
                   size="sm"
@@ -1158,8 +1158,8 @@ function barDateLabel(iso: string): string {
 function SealTrend({ mean, latest }: { mean: number | null; latest: number | null }) {
   if (mean === null || latest === null) return null
   const diff = Math.round((mean - latest) * 10) / 10
-  if (diff > 0) return <ArrowUp className="size-3 text-[#dc2626]" aria-label="均值高于今日" />
-  if (diff < 0) return <ArrowDown className="size-3 text-[#16a34a]" aria-label="均值低于今日" />
+  if (diff > 0) return <ArrowUp className="size-3 text-error" aria-label="均值高于今日" />
+  if (diff < 0) return <ArrowDown className="size-3 text-success" aria-label="均值低于今日" />
   return <Minus className="size-3 text-muted-foreground" aria-label="均值等于今日" />
 }
 
@@ -1289,7 +1289,7 @@ function ChartGroup({
   const dash = "—"
   return (
     <section
-      className="grid h-fit min-w-0 content-start gap-1 self-start"
+      className="site-glass-soft grid h-fit min-w-0 content-start gap-1 self-start rounded-[20px] p-3 sm:p-4"
       onMouseLeave={() => setHoverDate(null)}
     >
       <h3 className="flex min-h-5 min-w-0 items-start gap-1 md:items-center">
@@ -1316,9 +1316,9 @@ function ChartGroup({
             <span>{`封板率 ${row ? formatChartPercent(row.seal_rate) : dash}·均 ${mean === null ? dash : formatChartPercent(mean)}`}</span>
             <SealTrend mean={mean} latest={latestRow ? latestRow.seal_rate : null} />
           </span>
-          <span className="text-[#dc2626]" title="高于阈值天数">{`${days.above}天`}</span>
+          <span className="text-error" title="高于阈值天数">{`${days.above}天`}</span>
           <span className="text-muted-foreground/70" title="等于阈值天数">{`${days.equal}天`}</span>
-          <span className="text-[#16a34a]" title="低于阈值天数">{`${days.below}天`}</span>
+          <span className="text-success" title="低于阈值天数">{`${days.below}天`}</span>
           <span className="text-foreground" title="区间内有记录的天数">{`共${totalDays}天`}</span>
         </div>
       </div>
@@ -1414,7 +1414,7 @@ function MiniChart({
               <ReferenceArea
                 y1={0}
                 y2={sealThreshold}
-                fill="#16a34a"
+                fill="var(--ui-success)"
                 fillOpacity={isMobile ? 0.12 : 0.08}
                 strokeOpacity={0}
                 ifOverflow="visible"
@@ -1422,14 +1422,14 @@ function MiniChart({
               <ReferenceArea
                 y1={sealThreshold}
                 y2={100}
-                fill="#dc2626"
+                fill="var(--ui-error)"
                 fillOpacity={isMobile ? 0.12 : 0.08}
                 strokeOpacity={0}
                 ifOverflow="visible"
               />
               <ReferenceLine
                 y={sealThreshold}
-                stroke="#dc2626"
+                stroke="var(--ui-error)"
                 strokeDasharray="6 4"
                 strokeWidth={isMobile ? 1.5 : 1}
                 ifOverflow="visible"
@@ -1532,7 +1532,7 @@ function SingleTooltip({
   const cfg = chartConfig[key as keyof typeof chartConfig]
   const text = isRate ? `${Number(item.value).toFixed(1)}%` : String(item.value ?? "")
   return (
-    <div className="max-w-[min(100vw-2rem,16rem)] rounded-lg border bg-background px-3 py-2 text-xs shadow-sm">
+    <div className="max-w-[min(100vw-2rem,16rem)] rounded-[14px] border border-border bg-popover px-3 py-2 text-xs shadow-[var(--ui-shadow-md)] backdrop-blur-xl">
       <div className="mb-1 flex items-center gap-1.5 font-medium">
         <span>{label}</span>
         <SourceBadge source={source} />

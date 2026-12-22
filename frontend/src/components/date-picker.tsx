@@ -232,7 +232,7 @@ export function DatePicker({
                 type="button"
                 onClick={() => pickYear(y)}
                 className={cn(
-                  "h-9 rounded-md text-sm tabular-nums hover:bg-muted",
+                  "h-9 rounded-full text-sm tabular-nums hover:bg-[var(--ui-surface-hover)]",
                   y === viewY && "bg-primary text-primary-foreground hover:bg-primary"
                 )}
               >
@@ -249,7 +249,7 @@ export function DatePicker({
                 type="button"
                 onClick={() => pickMonth(m)}
                 className={cn(
-                  "h-9 rounded-md text-sm tabular-nums hover:bg-muted",
+                  "h-9 rounded-full text-sm tabular-nums hover:bg-[var(--ui-surface-hover)]",
                   m === viewM && "bg-primary text-primary-foreground hover:bg-primary"
                 )}
               >
@@ -281,9 +281,9 @@ export function DatePicker({
                     disabled={!can}
                     onClick={() => select(iso)}
                     className={cn(
-                      "relative h-8 rounded-md text-sm tabular-nums",
+                      "relative h-8 rounded-full text-sm tabular-nums",
                       selected && "bg-primary text-primary-foreground",
-                      !selected && can && "hover:bg-muted",
+                      !selected && can && "hover:bg-[var(--ui-surface-hover)]",
                       !can && "cursor-not-allowed text-muted-foreground/40"
                     )}
                   >

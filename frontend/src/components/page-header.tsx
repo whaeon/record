@@ -22,19 +22,23 @@ export function PageHeader({
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-3 md:pb-1",
+        "flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4 md:pb-0.5",
         (!actions || hideOnMobile) && "max-md:hidden",
         className
       )}
     >
-      <div className="hidden min-w-0 items-start gap-3 md:flex">
-        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl border border-border/70 bg-card text-muted-foreground shadow-[0_1px_2px_rgb(0_0_0/0.04)] md:size-9">
-          <Icon className="size-4 md:size-4.5" />
+      <div className="hidden min-w-0 flex-1 items-center gap-3 md:flex">
+        <span className="site-glass-soft grid size-9 shrink-0 place-items-center rounded-[12px] text-foreground">
+          <Icon className="size-4" />
         </span>
-        <div className="min-w-0 space-y-0.5 md:space-y-1">
-          <h1 className="font-heading text-lg leading-tight font-semibold tracking-tight md:text-xl">{title}</h1>
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="shrink-0 font-heading text-[20px] leading-tight font-semibold tracking-[-0.03em] text-foreground md:text-[22px]">
+            {title}
+          </h1>
           {description ? (
-            <div className="max-w-3xl space-y-1 text-xs leading-5 text-muted-foreground md:text-[13px]">{description}</div>
+            <div className="min-w-0 flex-1 space-y-1 text-xs leading-5 text-muted-foreground md:text-[12.5px]">
+              {description}
+            </div>
           ) : null}
         </div>
       </div>

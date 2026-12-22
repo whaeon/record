@@ -58,9 +58,9 @@ export function Select({
         id={id}
         aria-label={ariaLabel}
         className={cn(
-          "flex min-w-0 items-center justify-between border border-input bg-background text-foreground shadow-none outline-none transition-colors",
+          "flex min-w-0 items-center justify-between border border-input bg-[var(--ui-surface-subtle)] text-foreground shadow-none outline-none transition-colors",
           width === "full" ? "w-full" : "w-auto",
-          "hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30",
+          "hover:bg-[var(--ui-surface-hover)] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30",
           "data-[state=open]:border-ring disabled:cursor-not-allowed disabled:opacity-60",
           SIZES[size],
           className
@@ -78,7 +78,7 @@ export function Select({
           position="popper"
           sideOffset={4}
           className={cn(
-            "z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-[var(--ui-radius)] border border-border bg-popover text-popover-foreground shadow-[var(--ui-shadow-md)]",
+            "z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-[var(--ui-radius)] border border-border bg-popover text-popover-foreground shadow-[var(--ui-shadow-md)] backdrop-blur-xl",
             "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
           )}
         >

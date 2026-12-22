@@ -349,7 +349,7 @@ export function MetricsEntryDialog({
           </DialogHeader>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-4 max-md:px-3 max-md:pt-3">
-            <div className="inline-flex rounded-lg border p-0.5">
+            <div className="inline-flex rounded-full border border-border bg-[var(--ui-surface-subtle)] p-0.5">
               <Button
                 type="button"
                 size="sm"
@@ -404,7 +404,7 @@ export function MetricsEntryDialog({
                 {/* 桌面：表格 */}
                 <div className="hidden overflow-hidden rounded-lg border md:block">
                   <Table>
-                    <TableHeader className="sticky top-0 z-10 bg-muted/60">
+                    <TableHeader className="sticky top-0 z-10 border-b border-border bg-[var(--ui-bg)]/90 backdrop-blur-xl">
                       <TableRow>
                         <TableHead className="w-[38%]">交易策略</TableHead>
                         <TableHead>筛出票数</TableHead>
@@ -531,7 +531,7 @@ export function MetricsEntryDialog({
                 </ul>
               </div>
 
-              <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3 max-md:flex-col max-md:items-stretch max-md:px-3">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-[var(--ui-surface-subtle)] px-5 py-3 max-md:flex-col max-md:items-stretch max-md:px-3">
                 <span className="text-xs text-muted-foreground">留空的策略会跳过，不写入数据</span>
                 <Button type="submit" disabled={batchSubmitting}>
                   {batchSubmitting ? "提交中..." : "提交已填项"}
@@ -626,7 +626,7 @@ export function MetricsEntryDialog({
                   </div>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3 max-md:flex-col max-md:items-stretch max-md:px-3">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-[var(--ui-surface-subtle)] px-5 py-3 max-md:flex-col max-md:items-stretch max-md:px-3">
                 <span className="text-xs text-muted-foreground">同日期同策略已有记录时会提示覆盖</span>
                 <Button type="submit" disabled={submitting || strategyId <= 0}>
                   {submitting ? "提交中..." : "提交"}

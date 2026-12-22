@@ -110,13 +110,13 @@ export function describeErrorText(text: string | undefined | null): ErrorKind | 
 
 export function toneClass(tone: ErrorTone): string {
   if (tone === "destructive") return "text-destructive"
-  if (tone === "amber") return "text-amber-600 dark:text-amber-400"
+  if (tone === "amber") return "text-warning"
   return "text-muted-foreground"
 }
 
 export function toneChipClass(tone: ErrorTone): string {
   if (tone === "destructive") return "bg-destructive/10 text-destructive"
-  if (tone === "amber") return "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+  if (tone === "amber") return "bg-warning/10 text-warning"
   return "bg-muted text-muted-foreground"
 }
 

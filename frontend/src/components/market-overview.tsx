@@ -39,9 +39,9 @@ function SummaryCell({
 }) {
   const toneClass =
     tone === "up"
-      ? "text-red-600 dark:text-red-400"
+      ? "text-error"
       : tone === "down"
-        ? "text-green-600 dark:text-green-400"
+        ? "text-success"
         : tone === "flat"
           ? "text-muted-foreground"
           : "text-foreground"
@@ -59,7 +59,7 @@ function SummaryCell({
   )
   if (!onClick) {
     return (
-      <div title={title} className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5 max-md:p-2">
+      <div title={title} className="grid min-w-0 gap-0.5 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-2.5 max-md:p-2">
         {body}
       </div>
     )
@@ -70,7 +70,7 @@ function SummaryCell({
       onClick={onClick}
       disabled={value === 0}
       title={title}
-      className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5 text-left transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-background/45 max-md:p-2"
+      className="grid min-w-0 gap-0.5 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-2.5 text-left transition-colors hover:bg-[var(--ui-surface-hover)] disabled:cursor-default disabled:hover:bg-[var(--ui-surface-subtle)] max-md:p-2"
     >
       {body}
     </button>
@@ -105,7 +105,7 @@ function LimitListDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        {note ? <p className="-mt-1 text-xs text-amber-600 dark:text-amber-400">{note}</p> : null}
+        {note ? <p className="-mt-1 text-xs text-warning">{note}</p> : null}
         <div className="max-h-[60vh] overflow-y-auto max-md:max-h-[calc(100dvh-8rem)]">
           {stocks.length > 0 ? (
             <div className="grid gap-1">
@@ -114,14 +114,14 @@ function LimitListDialog({
                   key={s.code}
                   type="button"
                   onClick={() => onSelect(s.code)}
-                  className="flex flex-col gap-0.5 rounded-md border px-2.5 py-1 text-left text-xs transition-colors hover:bg-muted/60"
+                  className="flex flex-col gap-0.5 rounded-md border px-2.5 py-1 text-left text-xs transition-colors hover:bg-[var(--ui-surface-hover)]"
                 >
                   <span className="flex flex-wrap items-baseline gap-x-2">
                     <span className="font-medium tabular-nums">{s.code}</span>
                     <span>{s.name}</span>
                     <span className="text-muted-foreground">{BOARD_LABELS[s.board] ?? s.board}</span>
                     {s.industry ? (
-                      <span className="rounded bg-muted/60 px-1 text-[11px] text-muted-foreground">
+                      <span className="rounded bg-[var(--ui-surface-hover)] px-1 text-[11px] text-muted-foreground">
                         {s.industry}
                       </span>
                     ) : null}
@@ -134,9 +134,9 @@ function LimitListDialog({
                     <span
                       className={`ml-auto tabular-nums ${
                         s.pct_chg > 0
-                          ? "text-red-600 dark:text-red-400"
+                          ? "text-error"
                           : s.pct_chg < 0
-                            ? "text-green-600 dark:text-green-400"
+                            ? "text-success"
                             : "text-muted-foreground"
                       }`}
                     >
@@ -171,11 +171,11 @@ function BucketBars({ up, down, flat }: { up: MarketBucket[]; down: MarketBucket
     return [...upSeries, { label: "平", count: flat, tone: "flat" as const }, ...downSeries]
   }, [up, down, flat])
   const max = useMemo(() => items.reduce((m, b) => Math.max(m, b.count), 0), [items])
-  const barTone = { up: "bg-red-500/80", flat: "bg-muted-foreground/50", down: "bg-green-500/80" }
+  const barTone = { up: "bg-error/80", flat: "bg-muted-foreground/50", down: "bg-success/80" }
   const textTone = {
-    up: "text-red-600 dark:text-red-400",
+    up: "text-error",
     flat: "text-muted-foreground",
-    down: "text-green-600 dark:text-green-400",
+    down: "text-success",
   }
   return (
     <div className="grid min-w-0 gap-2">
@@ -269,7 +269,7 @@ export function MarketOverviewPanel() {
       <CardContent className="grid gap-3 max-md:gap-2.5">
         <div className="flex flex-wrap items-center gap-2 max-md:gap-x-1.5 max-md:gap-y-2">
           <span className="flex items-center gap-2 text-sm font-semibold tracking-tight">
-            <span className="grid size-6 place-items-center rounded-md bg-muted text-muted-foreground">
+            <span className="grid size-7 place-items-center rounded-full border border-border bg-[var(--ui-surface-subtle)] text-muted-foreground">
               <Activity className="size-3.5" />
             </span>
             大盘全景
@@ -299,7 +299,7 @@ export function MarketOverviewPanel() {
         </div>
 
         {data && data.coverage && !data.coverage.complete ? (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-warning">
             <AlertTriangle className="size-3.5 shrink-0" />
             <span>
               该日数据不完整：日线 {data.coverage.bars}/{data.coverage.expected || "?"}
@@ -359,7 +359,7 @@ export function MarketOverviewPanel() {
                 type="button"
                 onClick={() => setSuspendedOpen(true)}
                 disabled={data.suspended === 0}
-                className="grid min-w-0 gap-0.5 rounded-lg border border-border/55 bg-background/45 p-2.5 text-left transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-background/45"
+                className="grid min-w-0 gap-0.5 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-2.5 text-left transition-colors hover:bg-[var(--ui-surface-hover)] disabled:cursor-default disabled:hover:bg-[var(--ui-surface-subtle)]"
               >
                 <span className="text-[11px] text-muted-foreground">停牌</span>
                 <span className="flex items-baseline gap-1">
@@ -376,7 +376,7 @@ export function MarketOverviewPanel() {
             <div className="hidden md:block">
               <BucketBars up={data.up_buckets} down={data.down_buckets} flat={data.flat} />
             </div>
-            <details className="rounded-lg border border-border/50 bg-background/40 px-2.5 py-2 md:hidden">
+            <details className="rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-2.5 py-2 md:hidden">
               <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground">
                 查看涨跌分布
               </summary>

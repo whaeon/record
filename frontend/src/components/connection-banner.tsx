@@ -15,7 +15,7 @@ export function ConnectionBanner() {
   return (
     <div
       role="status"
-      className="border-b bg-destructive/10 px-4 py-2 text-center text-sm text-destructive"
+      className="border-b border-error/25 bg-error/10 px-4 py-2 text-center text-xs font-medium text-error"
     >
       服务未连接
     </div>

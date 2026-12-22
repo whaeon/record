@@ -452,7 +452,7 @@ export function StockKline({
         ) : null}
       </div>
 
-      <div className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/50 bg-muted/20 px-2 py-1 text-[11px] tabular-nums">
+      <div className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/50 bg-[var(--ui-surface-subtle)] px-2 py-1 text-[11px] tabular-nums">
         {hover ? (
           <>
             <span className="text-muted-foreground">{hover.bar.date}</span>
@@ -486,7 +486,7 @@ export function StockKline({
       <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground")}>
         {coverage ? <span>{coverage}</span> : null}
         {from && bars.length > 0 && bars[0].date > from ? (
-          <span className="text-amber-600 dark:text-amber-400">
+          <span className="text-warning">
             请求区间早于数据覆盖，已从 {bars[0].date} 开始
           </span>
         ) : null}
@@ -502,9 +502,9 @@ export function StockKline({
         </span>
         {markers && markers.length > 0 ? (
           <span className="inline-flex items-center gap-1">
-            <span className="font-medium text-red-500">B</span> 买入
-            <span className="ml-2 font-medium text-green-500">S</span> 卖出
-            <span className="ml-2 font-medium text-purple-500">T</span> 同日买卖
+            <span className="font-medium text-error">B</span> 买入
+            <span className="ml-2 font-medium text-success">S</span> 卖出
+            <span className="ml-2 font-medium text-foreground">T</span> 同日买卖
           </span>
         ) : null}
         <span className="ml-auto">普通K线红涨绿跌 · 成交量在下</span>

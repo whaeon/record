@@ -162,7 +162,7 @@ function RuleEditor({
   const { schema, loading, error, reload } = useIRSchema()
   if (!schema) {
     return (
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-muted/10 p-2.5 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-2.5 text-[11px] text-muted-foreground">
         <span>{loading ? "加载条件字段…" : `条件字段加载失败：${error || "未知错误"}`}</span>
         {!loading ? (
           <Button type="button" variant="outline" size="xs" onClick={() => void reload()}>
@@ -195,7 +195,7 @@ function RuleEditor({
     onChange({ ...value, conditions: [...value.conditions, cond] })
   }
   return (
-    <div className="rounded-lg border border-border/60 bg-muted/10 p-2">
+    <div className="rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-2">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium">{title}</span>
         {actions ? <div className="ml-auto flex items-center gap-0.5">{actions}</div> : null}
@@ -494,7 +494,7 @@ function RuleList({
     onChange(next)
   }
   return (
-    <div className="space-y-2 rounded-lg border border-border/60 bg-muted/10 p-2.5">
+    <div className="space-y-2 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-2.5">
       <div className="flex items-center gap-2">
         <span className="shrink-0 text-xs font-semibold">{title}</span>
         {hint ? (
@@ -740,11 +740,11 @@ const SIDE_LABEL: Record<string, string> = {
 }
 
 const SIDE_TONE: Record<string, string> = {
-  buy: "bg-red-500/10 text-red-600 dark:text-red-400",
-  add: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
-  reduce: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  clear: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
-  sell: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
+  buy: "bg-error/10 text-error",
+  add: "bg-info/10 text-info",
+  reduce: "bg-warning/10 text-warning",
+  clear: "bg-[var(--ui-surface-hover)] text-foreground",
+  sell: "bg-[var(--ui-surface-hover)] text-foreground",
 }
 
 function defaultDateRange() {
@@ -871,21 +871,21 @@ function fieldValueLabel(meta: IRFieldMeta): string {
 }
 
 function toneClass(v: number): string {
-  if (v > 0) return "text-red-600 dark:text-red-400"
-  if (v < 0) return "text-green-600 dark:text-green-400"
+  if (v > 0) return "text-error"
+  if (v < 0) return "text-success"
   return "text-foreground"
 }
 
 function statusClass(status: BacktestRun["status"]): string {
   switch (status) {
     case "success":
-      return "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+      return "bg-success/10 text-success"
     case "failed":
       return "bg-destructive/10 text-destructive"
     case "cancelled":
       return "bg-muted text-muted-foreground"
     default:
-      return "bg-sky-500/10 text-sky-600 dark:text-sky-400"
+      return "bg-info/10 text-info"
   }
 }
 
@@ -901,7 +901,7 @@ function Metric({
   className?: string
 }) {
   return (
-    <div className="rounded-lg border border-border/60 bg-muted/15 px-2.5 py-1.5 md:px-3 md:py-2.5">
+    <div className="rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-2.5 py-1.5 md:px-3 md:py-2.5">
       <div className="text-[10px] text-muted-foreground md:text-[11px]">{label}</div>
       <div className={cn("mt-0.5 text-base font-semibold tabular-nums tracking-tight md:text-lg", className)}>
         {value}
@@ -1322,7 +1322,7 @@ export default function BacktestPage() {
           <div
             className={cn(
               mobilePanel === "config"
-                ? "max-md:fixed max-md:inset-0 max-md:z-30 max-md:block max-md:h-dvh max-md:overflow-y-auto max-md:bg-background max-md:p-3 max-md:pb-[calc(env(safe-area-inset-bottom)+1rem)]"
+                ? "max-md:fixed max-md:inset-0 max-md:z-30 max-md:block max-md:h-dvh max-md:overflow-y-auto max-md:bg-[var(--ui-bg)] max-md:p-3 max-md:pb-[calc(env(safe-area-inset-bottom)+1rem)]"
                 : "max-md:hidden"
             )}
           >
@@ -1332,9 +1332,9 @@ export default function BacktestPage() {
                 关闭
               </Button>
             </div>
-          <div className="rounded-xl border border-border/60 bg-card p-3 shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:shadow-none">
+          <div className="rounded-[20px] border border-border bg-card backdrop-blur-xl p-3 shadow-[var(--gx-shadow-xs)] max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:shadow-none">
             <div className="mb-3 hidden items-center gap-2 md:flex">
-              <span className="grid size-7 place-items-center rounded-lg bg-muted text-muted-foreground">
+              <span className="grid size-7 place-items-center rounded-full border border-border bg-[var(--ui-surface-subtle)] text-muted-foreground">
                 <ChartNoAxesCombined className="size-3.5 max-md:size-5" />
               </span>
               <div>
@@ -1379,7 +1379,7 @@ export default function BacktestPage() {
               <div className="grid gap-1.5">
                 <Label className="text-xs">回测区间</Label>
                 <div
-                  className="flex h-8 max-md:h-9 w-full items-center rounded-lg border border-border bg-background px-0.5 dark:border-input dark:bg-input/30"
+                  className="flex h-8 max-md:h-9 w-full items-center rounded-full border border-border bg-[var(--ui-surface-subtle)] px-0.5"
                   role="group"
                   aria-label="回测日期范围"
                 >
@@ -1411,7 +1411,7 @@ export default function BacktestPage() {
                 </div>
               </div>
 
-              <div className="space-y-2 rounded-lg border border-border/60 bg-muted/10 p-2.5">
+              <div className="space-y-2 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-2.5">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-semibold">买卖引擎</span>
                   <span className="text-[10px] text-muted-foreground">条件可组合</span>
@@ -1510,7 +1510,7 @@ export default function BacktestPage() {
                 </p>
               </div>
 
-              <div className="space-y-2 rounded-lg border border-border/60 bg-muted/10 p-2.5">
+              <div className="space-y-2 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-xs font-semibold">日内风控：打板炸板熔断</div>
@@ -1544,7 +1544,7 @@ export default function BacktestPage() {
                 </div>
               </div>
 
-              <details className="rounded-lg border border-border/60 bg-muted/10 px-3 py-2">
+              <details className="rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-2">
                 <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
                   资金、仓位与费用
                 </summary>
@@ -1740,7 +1740,7 @@ export default function BacktestPage() {
                 </div>
               </details>
 
-              <div className="rounded-lg border border-border/60 bg-muted/15 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+              <div className="rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-2 text-[11px] leading-5 text-muted-foreground">
                 触板且非一字/开盘涨停才成交；T+1 才能卖；跌停或停牌卖不出顺延。
                 每次买入按当时权益的 {equityPct}% ，最多 {maxTranches} 笔。
               </div>
@@ -1761,7 +1761,7 @@ export default function BacktestPage() {
           <div
             className={cn(
               mobilePanel === "history"
-                ? "max-md:fixed max-md:inset-0 max-md:z-30 max-md:block max-md:h-dvh max-md:overflow-y-auto max-md:bg-background max-md:p-3 max-md:pb-[calc(env(safe-area-inset-bottom)+1rem)]"
+                ? "max-md:fixed max-md:inset-0 max-md:z-30 max-md:block max-md:h-dvh max-md:overflow-y-auto max-md:bg-[var(--ui-bg)] max-md:p-3 max-md:pb-[calc(env(safe-area-inset-bottom)+1rem)]"
                 : "max-md:hidden"
             )}
           >
@@ -1771,7 +1771,7 @@ export default function BacktestPage() {
                 关闭
               </Button>
             </div>
-          <div className="rounded-xl border border-border/60 bg-card p-3 shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:shadow-none">
+          <div className="rounded-[20px] border border-border bg-card backdrop-blur-xl p-3 shadow-[var(--gx-shadow-xs)] max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:shadow-none">
             <div className="mb-2 hidden items-center gap-2 text-xs font-medium md:flex">
               <History className="size-3.5 text-muted-foreground" />
               运行记录
@@ -1787,8 +1787,8 @@ export default function BacktestPage() {
                     className={cn(
                       "group flex items-center gap-2 rounded-lg border px-2.5 py-2 transition-colors max-md:px-3 max-md:py-3",
                       selectedID === item.id
-                        ? "border-primary/25 bg-primary/5"
-                        : "border-transparent hover:bg-muted/40 max-md:border-border/60"
+                        ? "border-border bg-[var(--ui-surface-hover)]"
+                        : "border-transparent hover:bg-[var(--ui-surface-subtle)] max-md:border-border"
                     )}
                   >
                     <button
@@ -1812,9 +1812,9 @@ export default function BacktestPage() {
                     <button
                       type="button"
                       className={cn(
-                        "rounded p-2 transition-colors hover:bg-muted disabled:opacity-50 md:p-1",
+                        "rounded p-2 transition-colors hover:bg-[var(--ui-surface-hover)] disabled:opacity-50 md:p-1",
                         item.starred
-                          ? "text-amber-500"
+                          ? "text-warning"
                           : "text-muted-foreground opacity-60 group-hover:opacity-100"
                       )}
                       aria-label={item.starred ? `取消收藏回测 #${item.id}` : `收藏回测 #${item.id}`}
@@ -1826,7 +1826,7 @@ export default function BacktestPage() {
                     </button>
                     <button
                       type="button"
-                      className="rounded p-2 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-destructive group-hover:opacity-100 max-md:opacity-100 md:p-1"
+                      className="rounded p-2 text-muted-foreground opacity-0 transition-opacity hover:bg-[var(--ui-surface-hover)] hover:text-destructive group-hover:opacity-100 max-md:opacity-100 md:p-1"
                       aria-label={`删除回测 #${item.id}`}
                       onClick={() => setDeleteTarget(item)}
                     >
@@ -1842,7 +1842,7 @@ export default function BacktestPage() {
 
         <div className="flex min-h-0 min-w-0 flex-col gap-4 xl:overflow-y-auto xl:pr-1">
           {!run ? (
-            <div className="rounded-xl border border-border/60 bg-card py-16">
+            <div className="rounded-[20px] border border-border bg-card backdrop-blur-xl py-16">
               <EmptyState
                 icon={FlaskConical}
                 title="选择或开始一次回测"
@@ -1851,7 +1851,7 @@ export default function BacktestPage() {
             </div>
           ) : (
             <>
-              <div className="shrink-0 rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:p-3">
+              <div className="shrink-0 rounded-[20px] border border-border bg-card backdrop-blur-xl p-4 shadow-[var(--gx-shadow-xs)] max-md:p-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1879,7 +1879,7 @@ export default function BacktestPage() {
                       type="button"
                       variant="outline"
                       size="sm"
-                      className={run.starred ? "text-amber-600 dark:text-amber-400" : undefined}
+                      className={run.starred ? "text-warning" : undefined}
                       onClick={() => void toggleStar(run)}
                       disabled={starringRunID === run.id}
                       title={run.starred ? "取消收藏" : "收藏该回测记录"}
@@ -1908,7 +1908,7 @@ export default function BacktestPage() {
                         {run.progress_done}/{run.progress_total || "—"}
                       </span>
                     </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[var(--ui-surface-hover)]">
                       <div
                         className="h-full rounded-full bg-primary transition-all"
                         style={{
@@ -1931,12 +1931,12 @@ export default function BacktestPage() {
                 ) : null}
                 {summary?.warnings?.length ? (
                   <>
-                    <div className="mt-3 hidden rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400 md:block">
+                    <div className="mt-3 hidden rounded-lg border border-warning/25 bg-warning/10 px-3 py-2 text-xs text-warning md:block">
                       {summary.warnings.map((w) => (
                         <div key={w}>{w}</div>
                       ))}
                     </div>
-                    <details className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-400 md:hidden">
+                    <details className="mt-2 rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning md:hidden">
                       <summary className="cursor-pointer font-medium">
                         数据提示（{summary.warnings.length}）
                       </summary>
@@ -1958,7 +1958,7 @@ export default function BacktestPage() {
                   <Metric
                     label="最大回撤"
                     value={summary ? `${(summary.max_drawdown * 100).toFixed(2)}%` : "—"}
-                    className="text-amber-600 dark:text-amber-400"
+                    className="text-warning"
                   />
                   <Metric
                     label="胜率"
@@ -1983,7 +1983,7 @@ export default function BacktestPage() {
                 </div>
 
                 {run ? (
-                  <details className="mt-2 rounded-lg border border-border/60 bg-muted/10 px-3 py-1.5 md:mt-3 md:py-2">
+                  <details className="mt-2 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-1.5 md:mt-3 md:py-2">
                     <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
                       本次配置（可回溯）
                     </summary>
@@ -2045,12 +2045,12 @@ export default function BacktestPage() {
                 ) : null}
               </div>
 
-              <div className="shrink-0 rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:p-3">
+              <div className="shrink-0 rounded-[20px] border border-border bg-card backdrop-blur-xl p-4 shadow-[var(--gx-shadow-xs)] max-md:p-3">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <div className="text-sm font-semibold">收益曲线</div>
                     <div
-                      className="inline-flex h-6 items-center rounded-lg border border-border bg-background p-0.5"
+                      className="inline-flex h-6 items-center rounded-full border border-border bg-[var(--ui-surface-subtle)] p-0.5"
                       role="group"
                       aria-label="曲线口径"
                     >
@@ -2141,7 +2141,7 @@ export default function BacktestPage() {
                 )}
               </div>
 
-              <div className="flex shrink-0 flex-col rounded-xl border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)] max-md:p-3 xl:h-[420px]">
+              <div className="flex shrink-0 flex-col rounded-[20px] border border-border bg-card backdrop-blur-xl p-4 shadow-[var(--gx-shadow-xs)] max-md:p-3 xl:h-[420px]">
                 <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
                   <div className="text-sm font-semibold">成交明细</div>
                   <div className="text-[11px] text-muted-foreground">{orders.length} 条</div>
@@ -2154,7 +2154,7 @@ export default function BacktestPage() {
                   <>
                   <div className="hidden min-h-0 flex-1 overflow-auto max-xl:max-h-[60vh] md:block">
                     <table className="w-full min-w-[900px] text-xs">
-                      <thead className="sticky top-0 z-10 bg-muted text-left text-[11px] uppercase text-muted-foreground">
+                      <thead className="sticky top-0 z-10 border-b border-border bg-[var(--ui-bg)]/90 text-left font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground backdrop-blur-xl">
                         <tr>
                           <th className="whitespace-nowrap px-2 py-2 font-medium">日期</th>
                           <th
@@ -2186,7 +2186,7 @@ export default function BacktestPage() {
                         {orders.map((o) => (
                           <tr
                             key={o.id}
-                            className="cursor-pointer border-b border-border/40 transition-colors last:border-0 hover:bg-muted/40"
+                            className="cursor-pointer border-b border-border/50 transition-colors last:border-0 hover:bg-[var(--ui-surface-hover)]"
                             onClick={() => setStock({ code: o.code, date: o.date })}
                             title="点击查看该日 K 线"
                           >
@@ -2237,7 +2237,7 @@ export default function BacktestPage() {
                       </tbody>
                     </table>
                   </div>
-                  <div className="divide-y divide-border/50 rounded-lg border border-border/60 md:hidden">
+                  <div className="divide-y divide-border rounded-[16px] border border-border md:hidden">
                     {orders.slice(0, mobileOrderLimit).map((o) => {
                       const expanded = expandedOrderId === o.id
                       const sellSide = o.side === "sell" || o.side === "reduce" || o.side === "clear"
@@ -2286,14 +2286,14 @@ export default function BacktestPage() {
                           <button
                             type="button"
                             onClick={() => setExpandedOrderId(expanded ? null : o.id)}
-                            className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground active:bg-muted/60"
+                            className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground active:bg-[var(--ui-surface-hover)]"
                             aria-label={expanded ? `收起 ${o.name} 成交详情` : `展开 ${o.name} 成交详情`}
                             aria-expanded={expanded}
                           >
                             <ChevronDown className={cn("size-4 transition-transform", expanded && "rotate-180")} />
                           </button>
                           {expanded ? (
-                            <div className="order-last mt-1 w-full basis-full space-y-1.5 rounded-lg bg-muted/35 p-2 text-[11px]">
+                            <div className="order-last mt-1 w-full basis-full space-y-1.5 rounded-lg bg-[var(--ui-surface-subtle)] p-2 text-[11px]">
                               <div className="grid grid-cols-3 gap-1.5">
                                 <div>
                                   <div className="text-muted-foreground">金额</div>

@@ -10,15 +10,15 @@ export type HealthState = "attention" | "missing" | "collecting" | "ok"
 const META: Record<HealthState, { label: string; className: string }> = {
   ok: {
     label: "正常",
-    className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    className: "bg-success/10 text-success",
   },
   missing: {
     label: "缺失",
-    className: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+    className: "bg-warning/10 text-warning",
   },
   collecting: {
     label: "采集中",
-    className: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
+    className: "bg-info/10 text-info",
   },
   attention: {
     label: "需关注",

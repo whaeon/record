@@ -162,7 +162,7 @@ export function DataBrowser({ dataset, summary, initialDate }: DataBrowserProps)
         <ListSkeleton rows={8} />
       ) : result && columns.length > 0 ? (
         <>
-          <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          <div className="rounded-lg border bg-[var(--ui-surface-subtle)] px-3 py-2 text-xs text-muted-foreground">
             本结果来自：{datasetLabel(dataset)}
             {hasDate && date ? ` ｜ 这是截至 ${date} 的数据` : ""}
           </div>

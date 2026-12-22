@@ -20,9 +20,9 @@ type TagTone = "red" | "green" | "muted"
 function Tag({ children, tone = "muted" }: { children: ReactNode; tone?: TagTone }) {
   const cls =
     tone === "red"
-      ? "border-red-600/30 bg-red-600/10 text-red-600 dark:text-red-400"
+      ? "border-error/30 bg-error/10 text-error"
       : tone === "green"
-        ? "border-green-600/30 bg-green-600/10 text-green-600 dark:text-green-400"
+        ? "border-success/30 bg-green-600/10 text-success"
         : "border-border bg-muted text-muted-foreground"
   return (
     <span className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs ${cls}`}>
@@ -82,7 +82,7 @@ function DetailBody({ detail }: { detail: StockDetail }) {
       </dl>
 
       {suspended && detail.suspension ? (
-        <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+        <div className="rounded-lg border bg-[var(--ui-surface-subtle)] px-3 py-2 text-xs text-muted-foreground">
           停牌中：{detail.suspension.suspend_duration || "停牌"}
           {detail.suspension.reason ? ` ｜ 原因：${detail.suspension.reason}` : ""}
           {detail.suspension.suspend_start ? ` ｜ 自 ${detail.suspension.suspend_start}` : ""}

@@ -36,15 +36,15 @@ const JOB_STATUS_LABEL: Record<string, string> = {
 function statusTone(status: string): string {
   switch (status) {
     case "success":
-      return "text-emerald-600 dark:text-emerald-400"
+      return "text-success"
     case "partial":
-      return "text-amber-600 dark:text-amber-400"
+      return "text-warning"
     case "failed":
       return "text-destructive"
     case "cancelled":
       return "text-muted-foreground"
     default:
-      return "text-sky-600 dark:text-sky-400"
+      return "text-info"
   }
 }
 
