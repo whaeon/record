@@ -177,6 +177,23 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - updated_at TEXT NOT NULL DEFAULT ''（ISO8601）
 - 规则：当前使用 `registration_enabled`（`true`/`false`，缺省关闭）；开放自助注册开关由管理员修改，立即生效
 
+### app_versions（客户端版本管理，public schema）［已实现·T-131］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+- app TEXT NOT NULL　—— `web` / `miniprogram`；CHECK 约束
+- platform TEXT NOT NULL　—— `web` / `wechat`；CHECK 约束
+- version TEXT NOT NULL　—— 语义化版本 `X.Y.Z`（数字主/次/修订号，不允许前导零）
+- build INTEGER NOT NULL DEFAULT 0　—— 客户端构建号（非负整数）
+- min_supported_version TEXT NOT NULL DEFAULT ''　—— 最低兼容版本（语义化版本；空表示不限制）
+- api_compat_version INTEGER NOT NULL DEFAULT 0　—— API 兼容版本（非负整数）
+- status TEXT NOT NULL DEFAULT 'draft'　—— `draft` / `active` / `archived`；CHECK 约束
+- force_update BOOLEAN NOT NULL DEFAULT FALSE　—— 是否强制更新
+- release_notes TEXT NOT NULL DEFAULT ''　—— 发布说明
+- published_at TEXT NOT NULL DEFAULT ''　—— 发布/回滚生效时间（ISO8601；草稿为空）
+- created_at TEXT NOT NULL（ISO8601）
+- created_by INTEGER NOT NULL DEFAULT 0　—— 创建者 `public.users.id`（不设级联删除）
+- UNIQUE(app, platform, version)；部分唯一索引 `idx_app_versions_one_active ON (app, platform) WHERE status = 'active'` 保证同一 app/platform 最多一个 active；索引 `(app, platform, status, id DESC)`
+- 规则：平台独立版本表，与 `strategy_revisions` 及 parser `grammar_versions` 完全无关，禁止混用；草稿不对外生效；发布新版本时同一事务内将旧 active 归档；发布 archived 版本即回滚；归档 active 后该 app/platform 可暂无生效版本；版本号/最低兼容版本用语义化 `X.Y.Z` 校验；公开检查只读 active
+
 ### strategies（交易策略，可改名）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - name TEXT NOT NULL UNIQUE
@@ -928,6 +945,13 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/logout ［已实现］　清除 Cookie（API Bearer token 无服务端撤销，按过期/改密失效）
 - GET  /api/me ［已实现·T-128］　返回当前登录用户 `{id, username, name, role, status}`；支持 Cookie 或 Bearer；未登录/失效 401
 - PUT  /api/me ［已实现·T-129］　需登录（Cookie/Bearer）；body `{name}`；修改当前用户自己的显示名，返回 `{id, username, name, role, status}`；显示名为空 400 `invalid_params`，用户不存在 404 `not_found`
+- GET  /api/version/check?app=&platform=&current_version= ［已实现·T-131］　公开（无需登录）；`app=web|miniprogram`、`platform=web|wechat`、`current_version` 为语义化 `X.Y.Z`；返回 `{app, platform, current_version, has_active, latest_version, build, min_supported_version, api_compat_version, force_update, release_notes, published_at, compatible, update_available, update_required}`；只取对应 app/platform 的 `status=active` 版本（草稿/归档不参与）；无 active 时 `has_active=false` 且 `compatible=true`、`update_available=false`、`update_required=false`；`update_available = current < latest`，`compatible = current >= min_supported_version`（未设最低版本视为兼容），`update_required = !compatible || (force_update && update_available)`；参数/版本非法 400 `invalid_params`
+- GET  /api/admin/versions?app=&platform=&status= ［已实现·T-131］　需管理员（`auth.AdminOnly`）；返回版本列表（按 app、platform、active→draft→archived、id 倒序），含上述全部字段；筛选值非法 400 `invalid_params`
+- POST /api/admin/versions ［已实现·T-131］　需管理员；body `{app, platform, version, build?, min_supported_version?, api_compat_version?, force_update?, release_notes?}`；创建 `status=draft` 版本并返回 201；同 app/platform/version 重复 409 `version_conflict`；参数或语义化版本非法 400 `invalid_params`
+- PUT  /api/admin/versions/:id ［已实现·T-131］　需管理员；body 可含 `build` / `min_supported_version` / `api_compat_version` / `force_update` / `release_notes`；编辑版本信息并返回 200；不存在 404 `not_found`；非法值 400 `invalid_params`
+- POST /api/admin/versions/:id/publish ［已实现·T-131］　需管理员；事务内归档同 app/platform 旧 active 并将目标置为 active、写入 `published_at`；draft 发布与 archived 回滚共用该接口；返回 200 更新后的版本；不存在 404
+- POST /api/admin/versions/:id/archive ［已实现·T-131］　需管理员；将版本置为 archived 并返回 200；不存在 404
+- 普通用户访问任一 `/api/admin/versions*` 返回 403 `forbidden`；Web 前端版本号登记于 `frontend/package.json`（当前 `1.0.0`），启动时调用公开检查接口；不兼容或需强制更新时展示阻塞提示，可选更新展示提示条；管理员页面 `/versions`（导航「管理 → 版本管理」）提供草稿创建、编辑、发布/回滚、归档与当前 Web 版本检查状态，普通用户隐藏入口并守卫路由
 - POST /api/me/password ［已实现·T-128］　需登录（Cookie/Bearer）；body `{current_password, new_password}`；校验当前密码后写入新 bcrypt 哈希、更新 `password_changed_at`、`token_version+1` 并清除 Cookie；成功 200 `{ok:true}`；当前密码错误 400 `invalid_current_password`，缺失参数 400 `invalid_params`，禁用/不存在用户拒绝；成功后旧 Cookie 与旧 Bearer token 立即 401，新密码可重新登录
 - POST /api/admin/users ［已实现·T-128/T-129］　需管理员（`auth.AdminOnly`）；body `{username, password, name?, role?}`（`role` 缺省 `user`，只允许 `admin`/`user`）；成功 201 返回 `{id, username, name, role, status}`（不含密码哈希/token_version）；自动创建 `user_<id>` schema 与全部业务表；用户名重复 409 `username_conflict`，非法/缺失参数 400 `invalid_params`，普通用户 403 `forbidden`
 - GET  /api/admin/users?q=&role=&status= ［已实现·T-129］　需管理员；`q` 模糊搜索用户名/显示名，`role=admin|user`、`status=active|disabled` 可筛选；返回用户摘要数组 `[{id, username, name, role, status, last_login_at, password_changed_at, created_at}]`，不返回密码哈希/token_version；非法筛选值 400 `invalid_params`

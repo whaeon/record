@@ -12,6 +12,7 @@ import {
   Terminal,
 } from "lucide-react"
 import { getRegistrationStatus, login, register, type Me } from "@/api/auth"
+import { APP_VERSION } from "@/api/versions"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { Starfield } from "@/components/starfield"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -216,7 +217,7 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
               <span className="size-1.5 rounded-full bg-primary" />
               SELF-HOSTED STRATEGY RESEARCH
               <span className="rounded-full bg-[var(--ui-surface-hover)] px-2 py-0.5 font-mono text-[10px] text-foreground">
-                v1.0
+                v{APP_VERSION}
               </span>
             </div>
 

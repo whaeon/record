@@ -13,8 +13,9 @@ import (
 )
 
 type Handler struct {
-	svc   *service.Service
-	users *service.UserService
+	svc      *service.Service
+	users    *service.UserService
+	versions *service.VersionService
 }
 
 func New(svc *service.Service, users ...*service.UserService) *Handler {
@@ -25,6 +26,12 @@ func New(svc *service.Service, users ...*service.UserService) *Handler {
 	return h
 }
 
+// SetVersionService wires the platform client-version service. It is optional
+// so existing tests that only exercise user/strategy routes keep working.
+func (h *Handler) SetVersionService(versions *service.VersionService) {
+	h.versions = versions
+}
+
 func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
 	api := r.Group("/api")
 	api.POST("/login", a.HandleLogin)
@@ -32,6 +39,7 @@ func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
 	api.GET("/me", a.HandleMe)
 	api.GET("/registration", h.RegistrationStatus)
 	api.POST("/register", h.RegisterAccount)
+	api.GET("/version/check", h.CheckVersion)
 }
 
 func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
@@ -64,6 +72,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	api.GET("/ir/schema", h.IRSchema)
 
 	h.registerUsers(api)
+	h.registerVersions(api)
 	h.registerDatasource(api)
 	h.registerStocks(api)
 	h.registerMarket(api)

@@ -8,6 +8,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { changePassword, getMe, updateMe, type Me } from "@/api/auth"
+import { APP_VERSION } from "@/api/versions"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -180,6 +181,10 @@ export default function ProfilePage({
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-xs text-muted-foreground">角色</dt>
                 <dd className="text-xs">{me.role === "admin" ? "管理员" : "普通用户"}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-xs text-muted-foreground">前端版本</dt>
+                <dd className="font-mono text-xs tabular-nums">v{APP_VERSION}</dd>
               </div>
             </dl>
           </section>

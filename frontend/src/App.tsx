@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { BookMarked, CircleUserRound, Database, FlaskConical, History, LineChart, LogOut, Menu, NotebookPen, Target, Upload, UserCog } from "lucide-react"
+import { BookMarked, CircleUserRound, Database, FlaskConical, History, Layers, LineChart, LogOut, Menu, NotebookPen, Target, Upload, UserCog } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
+import { APP_VERSION, checkVersion, type VersionCheckResult } from "@/api/versions"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { Starfield } from "@/components/starfield"
 import { ExportMenu } from "@/components/export-menu"
@@ -30,6 +31,8 @@ import ImportPage from "@/pages/Import"
 import ParseAdminPage from "@/pages/ParseAdmin"
 import ProfilePage from "@/pages/Profile"
 import UsersPage from "@/pages/Users"
+import VersionsPage from "@/pages/Versions"
+import { VersionUpdateBanner, VersionUpdateDialog } from "@/components/version-update-dialog"
 
 const mobileNavItems = [
   { to: "/", label: "回顾", icon: LineChart },
@@ -51,6 +54,7 @@ function mobilePageTitle(pathname: string): string {
   if (pathname === "/import") return "数据导入"
   if (pathname === "/parse-admin") return "解析维护"
   if (pathname === "/users") return "用户管理"
+  if (pathname === "/versions") return "版本管理"
   if (pathname === "/profile") return "个人中心"
   return "观澜"
 }
@@ -78,7 +82,10 @@ const navGroups = [
 
 const adminNavGroup = {
   title: "管理",
-  items: [{ to: "/users", label: "用户管理", icon: UserCog, end: true }],
+  items: [
+    { to: "/users", label: "用户管理", icon: UserCog, end: true },
+    { to: "/versions", label: "版本管理", icon: Layers, end: true },
+  ],
 } as const
 
 function ChartRedirect() {
@@ -100,6 +107,8 @@ function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [authReady, setAuthReady] = useState(false)
   const [calReady, setCalReady] = useState(false)
+  const [versionCheck, setVersionCheck] = useState<VersionCheckResult | null>(null)
+  const [versionBannerDismissed, setVersionBannerDismissed] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -119,6 +128,21 @@ function App() {
   }, [])
 
   useEffect(() => subscribeUnauthorized(() => setMe(null)), [])
+
+  useEffect(() => {
+    let cancelled = false
+    checkVersion("web", "web", APP_VERSION)
+      .then((res) => {
+        if (!cancelled) setVersionCheck(res)
+      })
+      .catch(() => {
+        // Version check is advisory at startup; connectivity is handled by the
+        // connection banner.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     if (!me) return
@@ -159,6 +183,7 @@ function App() {
           <Route path="/login" element={<Login onSuccess={setMe} />} />
           <Route path="*" element={<LoginRedirect />} />
         </Routes>
+        <VersionUpdateDialog check={versionCheck} />
         <Toaster />
       </>
     )
@@ -202,7 +227,7 @@ function App() {
             <div className="min-w-0">
               <div className="font-heading text-[15px] leading-tight font-semibold tracking-tight">观澜</div>
               <div className="mt-0.5 truncate font-mono text-[9px] tracking-[0.18em] text-muted-foreground uppercase">
-                Strategy OS
+                Strategy OS · v{APP_VERSION}
               </div>
             </div>
           </div>
@@ -270,6 +295,12 @@ function App() {
               <span className="truncate text-xs font-medium text-muted-foreground">{pageTitle}</span>
             </span>
           </header>
+          {!versionBannerDismissed ? (
+            <VersionUpdateBanner
+              check={versionCheck}
+              onDismiss={() => setVersionBannerDismissed(true)}
+            />
+          ) : null}
           <ConnectionBanner />
           <main className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-4 md:px-7 md:py-6 max-md:overflow-x-hidden max-md:overflow-y-auto max-md:px-3 max-md:py-3 max-md:pb-4 max-md:overscroll-contain">
             <div className="mx-auto flex min-h-0 w-full max-w-7xl min-w-0 flex-1 flex-col max-md:min-h-full max-md:flex-none">
@@ -285,6 +316,7 @@ function App() {
                 <Route path="/import" element={isAdmin ? <ImportPage /> : <Navigate to="/" replace />} />
                 <Route path="/parse-admin" element={isAdmin ? <ParseAdminPage /> : <Navigate to="/" replace />} />
                 <Route path="/users" element={isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
+                <Route path="/versions" element={isAdmin ? <VersionsPage /> : <Navigate to="/" replace />} />
                 <Route path="/datasource/data" element={isAdmin ? <Navigate to="/datasource" replace /> : <Navigate to="/" replace />} />
                 <Route path="/datasource/:dataset" element={isAdmin ? <DatasetDetailPage /> : <Navigate to="/" replace />} />
                 <Route path="/schedule" element={isAdmin ? <Navigate to="/datasource/runs" replace /> : <Navigate to="/" replace />} />
@@ -396,6 +428,10 @@ function App() {
               <ThemeToggle />
             </div>
             <div className="flex items-center justify-between gap-3">
+              <span className="text-sm text-muted-foreground">当前前端版本</span>
+              <span className="font-mono text-xs text-muted-foreground">v{APP_VERSION}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
               <span className="text-sm text-muted-foreground">账号</span>
               <div className="flex items-center gap-2">
                 <Link
@@ -415,6 +451,7 @@ function App() {
           </div>
         </SheetContent>
       </Sheet>
+      <VersionUpdateDialog check={versionCheck} />
       <Toaster />
     </div>
   )

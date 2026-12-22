@@ -9,33 +9,13 @@
 
 | ID | 任务 | 类别 | 难度 | 依赖 |
 |---|---|---|---|---|
-| T-131 | 平台级版本管理 | 功能 | M | — |
-| T-132 | 小程序工程骨架与 API 适配层 | 小程序 | M | T-131 |
+| T-132 | 小程序工程骨架与 API 适配层 | 小程序 | M | — |
 | T-133 | 小程序基础壳与只读核心功能 | 小程序 | L | T-132 |
 | T-134 | 小程序写操作与 DevTools 联调验收 | 小程序 | M | T-133 |
 
 > 数据源服务职责、数据集边界与维护约定见 `docs/DATASOURCE.md`。
 
 ## 任务简报
-
-### T-131 平台级版本管理
-- **目标**：新增平台级客户端版本管理（Web / 小程序 / API 兼容），支持版本登记、发布、归档、回滚与启动更新检查；同步 SPEC 数据模型与 API 契约。
-- **范围边界**：
-  - 允许修改：`internal/model/*`、`internal/db/schema.sql`、`internal/repository/*`、`internal/service/*`、`internal/handler/*`、`main.go`、`frontend/src/{App.tsx,pages/*,api/*,components/*}`、`frontend/package.json`（仅版本号）、`docs/SPEC.md`、`docs/QUEUE.md`。
-  - 禁止修改：策略修订 `strategy_revisions` 与 parser `grammar_versions` 语义；选股/回测业务逻辑。
-  - 禁止操作：把策略修订或语法版本混入客户端版本表；未发布草稿对外生效。
-- **关键约束**：
-  1. 新增 `public.app_versions`（或等价表）：`app`（web/miniprogram）、`platform`（web/wechat）、语义化 `version`、`build`、`min_supported_version`、`api_compat_version`、`status`（draft/active/archived）、`force_update`、`release_notes`、`published_at`、`created_at`、`created_by`；同一 app/platform 仅一个 active。
-  2. 公开版本检查接口：客户端上报 app/platform/当前版本，返回最新版本、最低兼容版本、是否强制更新、发布说明与兼容状态；未登录也可调用。
-  3. 管理员 API 与页面：新建草稿、发布（可回滚旧版本为 active）、归档、编辑发布说明/最低版本/强制更新；普通用户不可写。
-  4. Web 端展示当前前端版本并在不兼容时提示；提供版本管理页面入口（管理员）。
-  5. 测试覆盖版本发布/归档/唯一 active 约束与检查接口。
-- **验收标准**：
-  1. 管理员可创建草稿并发布，版本检查接口按当前版本返回正确升级/强制更新/兼容结果。
-  2. 同一 app/platform 仅一个 active；回滚后旧版本重新成为 active；草稿不影响检查结果。
-  3. 普通用户写接口返回 403；公开检查接口无需登录可用。
-  4. `go test ./...` 与前端构建通过；SPEC 同步表结构与 API 契约。
-- **完成后**：停止等待验收。清理只在人工「T-131 验收通过」后按 WORKFLOW 执行。
 
 ### T-132 小程序工程骨架与 API 适配层
 - **目标**：建立原生 TypeScript 微信小程序工程骨架与本地 DevTools 开发配置，封装认证/请求/版本检查与必要 API 适配；同步 SPEC 技术栈登记与小程序目录约定。

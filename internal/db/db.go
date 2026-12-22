@@ -71,6 +71,29 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
 );
 `
 
+const appVersionsDDL = `
+CREATE TABLE IF NOT EXISTS public.app_versions (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	app TEXT NOT NULL CHECK (app IN ('web', 'miniprogram')),
+	platform TEXT NOT NULL CHECK (platform IN ('web', 'wechat')),
+	version TEXT NOT NULL,
+	build INTEGER NOT NULL DEFAULT 0,
+	min_supported_version TEXT NOT NULL DEFAULT '',
+	api_compat_version INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'archived')),
+	force_update BOOLEAN NOT NULL DEFAULT FALSE,
+	release_notes TEXT NOT NULL DEFAULT '',
+	published_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	created_by INTEGER NOT NULL DEFAULT 0,
+	UNIQUE (app, platform, version)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_app_versions_one_active
+	ON public.app_versions (app, platform) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_app_versions_lookup
+	ON public.app_versions (app, platform, status, id DESC);
+`
+
 func Open(dsn string) (*sql.DB, error) {
 	var lastErr error
 	for attempt := 1; attempt <= maxConnectAttempts; attempt++ {
@@ -181,6 +204,9 @@ func EnsureAuthSchema(ctx context.Context, database *sql.DB) error {
 	}
 	if _, err := conn.ExecContext(ctx, appSettingsDDL); err != nil {
 		return fmt.Errorf("create app_settings table: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, appVersionsDDL); err != nil {
+		return fmt.Errorf("create app_versions table: %w", err)
 	}
 	return nil
 }
