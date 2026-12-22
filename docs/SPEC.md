@@ -127,10 +127,11 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - 显式例外：`datasource.minute_bars.ts` 用 `TIMESTAMPTZ`（分钟开始时间，`Asia/Shanghai`）。这是 TimescaleDB 按时间分块/压缩的硬要求，也避免字符串时间参与分区裁剪；该表 `date TEXT` 仍作交易日台账键
 - 外键、UNIQUE、索引定义与字段语义见各表
 
-## 多用户架构［已实现·T-128］
+## 多用户架构［已实现·T-128/T-129/T-130］
 - 每个用户对应一个独立 PostgreSQL schema，命名规则 `user_<id>`（例如 `user_1`）；业务表（strategies / strategy_revisions / strategy_metrics / selection_picks / review_notes / schedule_* / backtest_* / backfill_jobs / screening_jobs 等）全部建在该用户 schema 内。
+- 平台任务记录锚点：`schedule_runs` / `schedule_sessions` / `backfill_jobs` 属于公共数据采集与回填台账，只在默认用户 schema（`DEFAULT_USER_ID`，缺省 `user_1`）保存一份并由管理员接口读写；其他用户 schema 中的同名表不承载平台任务，也不随用户数重复执行公共采集。
 - `public.users` 存用户元数据、角色/状态、登录凭证与 token 版本；`public.user_identities` 预留外部身份绑定（provider/openid/unionid/user_id），本期不实现微信登录流程。
-- 建表脚本参数化：传入 schema 名执行，repository 不硬编码 schema 名；请求级 `search_path` 指向当前用户 schema，数据访问走当前请求绑定的连接。
+- 建表脚本参数化：传入 schema 名执行，repository 不硬编码 schema 名；请求级 `search_path` 指向当前登录用户的 `user_<id>` schema，数据访问走当前请求绑定的连接，跨用户 id 查询不可见（返回 404/空结果）。后台用户任务使用独立任务上下文（不继承 HTTP 请求上下文）显式绑定目标用户 schema。
 - 启动引导与迁移：`Bootstrap` 创建/迁移 `public.users` 与 `public.user_identities`；旧单用户库中已有用户升级为 `admin`；遍历全部用户创建/补齐 `user_<id>` schema 与全部业务表；策略 IR 迁移、快照版本迁移与 IR 修复同样遍历全部用户 schema 并保持幂等。默认管理员缺失时由 `INITIAL_USERNAME` / `INITIAL_PASSWORD` 创建，`password_hash` 为空时写入 bcrypt。
 - 认证中间件：除 `POST /api/login` 外全部 `/api/*` 需登录；支持 Web Cookie `sid` 与 API `Authorization: Bearer <token>`；禁用用户、删除用户、token 过期或 `token_version` 不匹配均立即拒绝（401）。密码修改成功后递增 `token_version` 并清除 Cookie，旧 Cookie/token 立即失效。handler / service 业务逻辑不感知认证方式。
 - 权限矩阵与统一权限中间件：
@@ -140,7 +141,9 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - 用户创建：管理员通过 `POST /api/admin/users` 创建用户（默认 `role=user`），成功插入 `public.users`（bcrypt 密码哈希）、自动创建 `user_<id>` schema 与全部业务表；schema 初始化失败时清理用户行与半成品 schema。当前不开放自助注册接口。
 - `GET /api/me` 返回当前登录用户 `{id, username, name, role, status}`；未登录 401。
 - 用户管理与注册策略（T-129）：管理员在 `/users` 页面与 `/api/admin/*` API 管理用户（列表搜索/筛选、创建、改名/角色、启停、重置密码、删除保护）；默认不开放注册，`public.app_settings.registration_enabled` 控制开放自助注册开关，开放时 `POST /api/register` 创建普通用户并自动初始化独立 schema。所有登录用户可访问 `/profile` 个人中心查看账号/权限、修改自己的显示名与登录密码；前端导航侧栏提供个人入口与账号快捷区，手机端「更多」菜单提供个人中心入口；按角色隐藏「数据」「管理」分组，普通用户直接访问管理员路由重定向首页。
-- 任务边界：T-128 完成认证升级、角色/权限中间件、管理员创建用户、修改密码与全部用户 schema 幂等迁移；T-129 完成用户管理后台、注册开关与权限矩阵前端入口；多用户下的后台调度与筛选隔离由 T-130 落地。
+- 平台/用户任务边界（T-130）：公共行情数据集采集、齐全判定、数据健康/覆盖台账自愈、公共数据回填与自动补齐均为平台任务，只执行一次；自动选股、指标与命中池快照、策略筛选历史补齐（screening jobs）与回测为用户任务，按 `user_<id>` schema 隔离执行。
+- 调度遍历与容错（T-130）：每日采集会话在公共数据齐全后遍历 `public.users` 中 `status=active` 的账号，逐用户绑定 schema 执行自动选股，候选/指标/漏斗/命中快照只写该用户 schema；无启用策略的用户记为成功空操作，单用户失败只记录该用户失败并继续其余用户。`schedule_runs.steps` 为每个用户输出 `selection:user_<id>` 步骤，失败日志带 `user_id` 与 `task=selection`；任一用户失败时会话 `selection_done=false`、状态 `needs_attention`，但其他成功用户的结果保留。筛选补齐 worker 与启动自愈同样遍历活跃用户 schema，各用户队列独立，单用户失败日志带 `user_id` 与任务名；回测后台任务按创建者 `user_id` 显式绑定 schema 执行并记录带 `user_id` 的失败日志。
+- 任务边界历史：T-128 完成认证升级、角色/权限中间件、管理员创建用户、修改密码与全部用户 schema 幂等迁移；T-129 完成用户管理后台、注册开关与权限矩阵前端入口；T-130 完成多用户下的后台调度、公共数据单次采集与筛选/回测隔离。
 
 ## 数据模型
 
@@ -285,13 +288,14 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 版本化快照规则：每个策略/交易日快照携带 `strategy_revision_id` + `ir_hash`；0 命中日也通过 `selection_funnels` 行保留版本元数据并视为有效快照。读取 `picks` / `pick-days` 时与策略最新修订及当前 IR 指纹比对，返回 `strategy_revision_id / ir_hash / snapshot_at / has_snapshot / latest_revision_id / stale`（未知或版本不一致即 `stale=true`）。启动迁移 `MigrateSelectionSnapshots` 为旧行回填可从 picks/修订确认的元数据，无法确认的旧 0 命中行保持空版本并视为过期；追踪页展示当前版本/旧版本状态，历史弹窗汇总当前/旧版本/未计算天数并允许补齐历史（只重算缺失或旧版本日期）。
 
 ### backtest_runs / backtest_orders / backtest_daily（策略回测）［已实现·T-88］
-- 回测是可选功能，只由用户显式创建；**不写 strategy_metrics / selection_picks**，不参与定时调度、自动选股和导出指标聚合。
+- 回测是可选功能，只由用户显式创建；**不写 strategy_metrics / selection_picks**，不参与定时调度、自动选股和导出指标聚合。回测表与执行结果位于当前用户 schema，后台执行使用任务上下文显式绑定创建者 `user_id`，不依赖 HTTP 请求上下文；不同用户互不可见。
 - `backtest_runs`：id、strategy_id、strategy_name（快照）、revision_id、from_date / to_date、status（pending/running/success/failed/cancelled）、config（交易剧本 JSON）、ir（策略条件树快照）、summary（汇总 JSON）、data_versions（数据完整性快照）、progress_done / progress_total / current_step、error、starred（收藏星标，默认 false）、created_at / started_at / finished_at。
 - `backtest_orders`：run_id、date、code、name、side（buy/add/reduce/clear）、tranche、price、shares、amount、fee、pnl、minute（分钟撮合成交分钟，日线路径为空）、free_float_turnover（成交时点累计实际换手率%，旧记录/无自由流通股本为空）、reason、created_at；只记录实际成交，跳过原因按日汇总在 daily.skips 与 summary.skipped。
 - `backtest_daily`：run_id + date 主键，equity / cash / market_value / positions / signals / buys / adds / sells / drawdown / skips（JSON）。
 - 规则：run 创建后异步执行，逐日更新进度；取消后保留已完成的 orders/daily，并写取消说明；同一用户同时只允许一个 pending/running run。执行超时（30 分钟）或其他失败时保留失败前最后一次 `progress_done / progress_total / current_step`，不重置为 `0/0`；超时错误文本明确标注执行超时。
 
 ### schedule_runs（定时调度执行记录）［已实现］
+平台采集记录，锚定默认用户 schema（见「多用户架构」）。
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - date TEXT NOT NULL（YYYY-MM-DD，本次执行针对的交易日）
 - trigger TEXT NOT NULL DEFAULT 'auto'　—— auto / manual / retry
@@ -307,6 +311,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 变更（T-59）：移除 `idx_schedule_runs_auto_once` 部分唯一索引（原「每个交易日最多一次自动执行」模型），改由 `schedule_sessions` 承载「一次当日采集会话 + 多轮尝试」的可持久化状态
 
 ### schedule_sessions（当日采集会话状态）［已实现］
+平台采集会话，锚定默认用户 schema（见「多用户架构」）。
 - date TEXT PRIMARY KEY（YYYY-MM-DD，交易日）
 - status TEXT NOT NULL DEFAULT 'pending'　—— pending / running / success / needs_attention
 - round INTEGER NOT NULL DEFAULT 0　—— 已执行轮次
@@ -343,7 +348,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - error TEXT NOT NULL DEFAULT ''　—— 最近一次失败摘要（截断）
 - created_at / started_at / finished_at / updated_at TEXT（ISO8601）
 - 索引：idx_backfill_jobs_status (status, id DESC)
-- 规则：作业表放用户 schema，不写 `datasource` schema；同一时刻只允许一个 pending/running 作业；每完成一个单元持久化进度；单 worker 串行执行，与自动采集共享进程内互斥，绝不并发压上游；取消在单元边界生效，已写数据保留；重启时把遗留 running 作业复位为 pending 并续跑（按主键幂等，不产生重复行）；数据源不可达时作业置 failed，不卡 running
+- 规则：作业表放默认用户 schema（平台公共数据回填锚点，所有管理员共享同一队列），不写 `datasource` schema；同一时刻只允许一个 pending/running 作业；每完成一个单元持久化进度；单 worker 串行执行，与自动采集共享进程内互斥，绝不并发压上游；取消在单元边界生效，已写数据保留；重启时把遗留 running 作业复位为 pending 并续跑（按主键幂等，不产生重复行）；数据源不可达时作业置 failed，不卡 running
 - 单元：`daily_bars` 以「区间 + 代码批」为单元（默认每批 60 只，可经 `params.batch_size` 限定在 10–100），其余数据集以自然日为单元
 - 变更（T-70）：替代原同步阻塞的 `POST /api/datasource/backfill` 逐日回填
 - 变更（T-71）：新增 `failed_unit_keys`，失败批次可单独重试；`daily_bars` 改为区间代码批单元
@@ -867,11 +872,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/backtests/:id/star　［已实现·本次］　切换运行记录星标，body `{starred: boolean}`；返回更新后的完整 run；run 不存在 404，body 缺少 starred 或非法 400 `invalid_params`。星标不改变运行状态或结果，列表按收藏优先排序。
 - DELETE /api/backtests/:id　［已实现·T-88］　删除 run 及其 orders/daily；不存在 404。
 
-### 策略筛选历史回填（screening jobs，T-99）［已实现］
-按交易日区间逐日运行现有筛选引擎（`RunAutoMetrics`），把 `selection_picks` 快照历史补齐；单 worker 串行、可续跑、可在日期边界取消。补齐只计算当前修订快照缺失或 `stale` 的日期，已有当前版本快照（含 0 命中日）跳过并在 `skipped_detail` 记「快照已是最新版本」，不重复计算。
+### 策略筛选历史回填（screening jobs，T-99/T-130）［已实现］
+按交易日区间逐日运行现有筛选引擎（`RunAutoMetrics`），把当前用户 `selection_picks` 快照历史补齐；接口读写当前请求用户的 schema，后台单 worker 遍历活跃用户 schema 依次处理各自队列，单用户失败记录日志并继续其余用户；可续跑、可在日期边界取消。补齐只计算当前修订快照缺失或 `stale` 的日期，已有当前版本快照（含 0 命中日）跳过并在 `skipped_detail` 记「快照已是最新版本」，不重复计算。
 - `screening_jobs`（用户 schema）：`id / trigger / status(pending|running|success|partial|failed|cancelled) / from_date / to_date / strategy_ids(JSON) / total_days / done_days / skipped_days / failed_days / current_day / skipped_detail(JSON) / error / created_at / started_at / finished_at / updated_at`
 - 规则：只处理「数据齐全」的交易日（按契约判定），不齐的日子跳过并记 `skipped_detail`（如 `2026-12-08: data incomplete (daily_bars)`）；不伪造快照。缺失或旧版本快照按当前策略修订重算覆盖该日快照及版本元数据，幂等；已有当前版本快照（含 0 命中日）跳过。同一时刻只允许一个 pending/running 作业；重启把遗留 running 复位为 pending 并从 `done_days` 继续。
-- 自愈：进程启动时检查最近 3 个交易日，任一启用策略缺少当前修订快照（含版本过期）且数据齐全则补算一次；每日会话成功后的当日筛选保持原有逻辑。
+- 自愈：进程启动时按活跃用户 schema 检查最近 3 个交易日，任一启用策略缺少当前修订快照（含版本过期）且数据齐全则补算一次；每日会话成功后的当日筛选按活跃用户逐一执行。
 - API：`POST /api/screening/jobs {from,to,strategy_ids?}`（202；区间无交易日/非法 400，已有作业 409 `screening_in_progress`）、`GET /api/screening/jobs?limit=`、`GET /api/screening/jobs/:id`、`POST /api/screening/jobs/:id/cancel`
 
 ### 定时调度（schedule）［已实现］
@@ -884,10 +889,10 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 配置校验（T-120）：非法布尔/整数/时间窗环境变量在启动日志输出 WARNING 并回退缺省值，不再静默忽略；`SCHEDULE_DATASETS` / `AUTO_BACKFILL_DATASETS` 的未知数据集在启动日志与对应状态接口可见
 - 数据集契约：采集集合与齐全判据唯一来源为数据源服务 `GET /contract`（见「数据源服务」），主应用不得再内置数据集清单或按名称硬编码齐全阈值；契约不可用时本轮记 `skipped`，不写指标、不误判齐全
 - 休市短路：手动/重试/自动运行统一先判断交易日；非交易日直接记录 `skipped`（原因「非交易日，跳过采集」），不创建采集会话、不调用数据源。自动 tick 原本已跳过休市，本规则补齐手动与重试入口。
-- 执行流程：每轮只采集「当日未齐」的数据集（依赖 T-58 增量，已齐不重复抓）→ 重新判定各数据集是否齐全 → 全部齐全才调选股引擎写 `source='auto'` 指标；数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
+- 执行流程：每轮只采集「当日未齐」的数据集（依赖 T-58 增量，已齐不重复抓）→ 重新判定各数据集是否齐全 → 全部齐全后按活跃用户逐 schema 执行自动选股写各自 `source='auto'` 指标与命中池快照（见「多用户架构」）；公共数据采集全程只执行一次，数据源服务不可用（`DATASOURCE_URL` 空或不可达）时整轮标记 `skipped`，不写指标、不阻塞主应用
 - 客户端超时：主应用调用数据源服务普通请求 600s、回填请求 600s；全市场快照/长批次在数据源服务单锁后排队时，不再因 120s 被误报为 `datasource_unavailable`；大文件上传转发使用独立 client，不设总超时（浏览器断开/请求上下文取消时中止，允许慢链路上持续传输完成），nginx 上传相关空闲读写超时放宽到 4 小时（`client_body_timeout` 1 小时）。
 - 齐全判据：按契约逐数据集计算，`rows >= min_rows`，若声明 `coverage_of` 还要求覆盖被引用数据集行数的 `coverage_ratio`；被引用数据集为快照（`securities`）时按活跃票数（`retired_date IS NULL`）计算；`empty_ok=true` 的数据集（如 `suspension`）必须有当日成功采集记录，空结果才合法，「从未采集」不算齐全；当前契约值以数据源服务 `GET /contract` 为准，本文不抄录
-- 状态：会话 `pending`（等待下一轮）/ `running` / `success`（全部齐全且选股成功）/ `needs_attention`（截止仍不齐或选股失败，需人工关注，不阻塞其它流程）；单轮 run 仍为 success / failed / skipped / running
+- 状态：会话 `pending`（等待下一轮）/ `running` / `success`（全部齐全且全部活跃用户选股成功或无启用策略）/ `needs_attention`（截止仍不齐或任一用户选股失败，需人工关注，不阻塞其它流程）；`selection_done` 仅在所有活跃用户选股步骤成功时为 true；单轮 run 仍为 success / failed / skipped / running，`steps` 可含每用户 `selection:user_<id>` 步骤
 - 互斥与幂等：单进程内互斥，自动/手动/重试不并发；会话按 date 持久化，重启后读回状态，不重复全量重跑；手动与重试强制全量采集，不受「已齐跳过」限制，但仍受互斥保护
 - GET  /api/schedule/config　［已实现］　返回 `{enabled, time, deadline, retry_interval_seconds, datasets, default_datasets, excluded_datasets, unknown_override, explicit_override, contract:{status, error, fetched_at}}`；`datasets` 为当前生效采集集合，`contract.status` 为 `ok` / `unavailable`
 - GET  /api/schedule/session?date=　［已实现］　返回当日（省略取今日）会话进度 `ScheduleSession`：status、round、datasets、complete_datasets、incomplete_datasets、selection_done、next_retry_at、started_at、updated_at、finished_at；无会话返回 200 + `null`；date 非法 400

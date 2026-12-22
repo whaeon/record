@@ -24,7 +24,9 @@ import (
 var ErrInvalidScreening = errors.New("invalid screening request")
 
 // CreateScreeningJob validates the range and queues a job. An active job blocks
-// a second one so the worker never runs two ranges at once.
+// a second one so the worker never runs two ranges at once. Request handlers
+// call this with the caller's schema-bound connection; the queued job lives in
+// that user's schema only.
 func (s *SchedulerService) CreateScreeningJob(
 	ctx context.Context, from, to string, strategyIDs []int64, trigger string,
 ) (*model.ScreeningJob, error) {
@@ -47,28 +49,24 @@ func (s *SchedulerService) CreateScreeningJob(
 		return nil, fmt.Errorf("%w: no trading days in range", ErrInvalidScreening)
 	}
 	now := nowISO()
-	var job *model.ScreeningJob
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
-		active, aerr := s.screening.Active(ctx)
-		if aerr != nil {
-			return aerr
-		}
-		if active != nil {
-			return repository.ErrScreeningActive
-		}
-		job = &model.ScreeningJob{
-			Trigger:     trigger,
-			Status:      "pending",
-			From:        days[0],
-			To:          days[len(days)-1],
-			StrategyIDs: strategyIDs,
-			TotalDays:   len(days),
-			CreatedAt:   now,
-			UpdatedAt:   now,
-		}
-		return s.screening.Create(ctx, job)
-	})
-	if err != nil {
+	active, aerr := s.screening.Active(ctx)
+	if aerr != nil {
+		return nil, aerr
+	}
+	if active != nil {
+		return nil, repository.ErrScreeningActive
+	}
+	job := &model.ScreeningJob{
+		Trigger:     trigger,
+		Status:      "pending",
+		From:        days[0],
+		To:          days[len(days)-1],
+		StrategyIDs: strategyIDs,
+		TotalDays:   len(days),
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := s.screening.Create(ctx, job); err != nil {
 		return nil, err
 	}
 	select {
@@ -78,25 +76,14 @@ func (s *SchedulerService) CreateScreeningJob(
 	return job, nil
 }
 
-// ListScreeningJobs returns recent jobs, newest first.
+// ListScreeningJobs returns the current user's recent jobs, newest first.
 func (s *SchedulerService) ListScreeningJobs(ctx context.Context, limit int) ([]model.ScreeningJob, error) {
-	var out []model.ScreeningJob
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
-		list, err := s.screening.List(ctx, limit)
-		out = list
-		return err
-	})
-	return out, err
+	return s.screening.List(ctx, limit)
 }
 
-// GetScreeningJob returns one job.
+// GetScreeningJob returns one job from the current user's schema.
 func (s *SchedulerService) GetScreeningJob(ctx context.Context, id int64) (*model.ScreeningJob, error) {
-	var job *model.ScreeningJob
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
-		got, err := s.screening.Get(ctx, id)
-		job = got
-		return err
-	})
+	job, err := s.screening.Get(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -105,15 +92,10 @@ func (s *SchedulerService) GetScreeningJob(ctx context.Context, id int64) (*mode
 
 // CancelScreeningJob stops a pending/running job at the next day boundary.
 func (s *SchedulerService) CancelScreeningJob(ctx context.Context, id int64) (*model.ScreeningJob, error) {
-	var job *model.ScreeningJob
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
-		if err := s.screening.Cancel(ctx, id, nowISO()); err != nil {
-			return err
-		}
-		got, err := s.screening.Get(ctx, id)
-		job = got
-		return err
-	})
+	if err := s.screening.Cancel(ctx, id, nowISO()); err != nil {
+		return nil, err
+	}
+	job, err := s.screening.Get(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -121,16 +103,26 @@ func (s *SchedulerService) CancelScreeningJob(ctx context.Context, id int64) (*m
 }
 
 // screeningLoop is the single worker that walks queued jobs one day at a time.
+// Each active user has an independent queue in their own schema; a failure for
+// one user is logged and skipped so the other users' queues keep moving.
 func (s *SchedulerService) screeningLoop() {
-	// Resume a job interrupted by a restart; progress is per-day and idempotent.
-	if err := s.withUserSchema(context.Background(), func(ctx context.Context) error {
-		n, rerr := s.screening.ResetStaleRunning(ctx, nowISO())
-		if rerr == nil && n > 0 {
-			log.Printf("screening: resumed %d interrupted job(s)", n)
+	// Resume jobs interrupted by a restart; progress is per-day and idempotent.
+	ctx := context.Background()
+	ids, err := s.activeUserIDs(ctx)
+	if err != nil {
+		log.Printf("scheduler: task=screening list_active_users: %v", err)
+	}
+	for _, uid := range ids {
+		err := s.withUserSchema(ctx, uid, func(ctx context.Context) error {
+			n, rerr := s.screening.ResetStaleRunning(ctx, nowISO())
+			if rerr == nil && n > 0 {
+				log.Printf("scheduler: user_id=%d task=screening resumed %d interrupted job(s)", uid, n)
+			}
+			return rerr
+		})
+		if err != nil {
+			log.Printf("scheduler: user_id=%d task=screening_reset: %v", uid, err)
 		}
-		return rerr
-	}); err != nil {
-		log.Printf("screening: reset stale jobs: %v", err)
 	}
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
@@ -144,15 +136,22 @@ func (s *SchedulerService) screeningLoop() {
 }
 
 func (s *SchedulerService) runNextScreening() {
-	err := s.withUserSchema(context.Background(), func(ctx context.Context) error {
-		job, aerr := s.screening.Active(ctx)
-		if aerr != nil || job == nil {
-			return aerr
-		}
-		return s.executeScreeningJob(ctx, job)
-	})
+	ctx := context.Background()
+	ids, err := s.activeUserIDs(ctx)
 	if err != nil {
-		log.Printf("screening: %v", err)
+		log.Printf("scheduler: task=screening list_active_users: %v", err)
+		return
+	}
+	for _, uid := range ids {
+		if err := s.withUserSchema(ctx, uid, func(ctx context.Context) error {
+			job, aerr := s.screening.Active(ctx)
+			if aerr != nil || job == nil {
+				return aerr
+			}
+			return s.executeScreeningJob(ctx, job)
+		}); err != nil {
+			log.Printf("scheduler: user_id=%d task=screening: %v", uid, err)
+		}
 	}
 }
 
@@ -241,19 +240,18 @@ func (s *SchedulerService) executeScreeningJob(ctx context.Context, job *model.S
 }
 
 // screenOneDay runs the existing engine for one date (all active strategies, or
-// the requested subset), under the user's schema.
+// the requested subset). The caller must pass a context already bound to the
+// target user's schema.
 func (s *SchedulerService) screenOneDay(ctx context.Context, date string, strategyIDs []int64) error {
 	if !s.acquire() {
 		return ErrSchedulerBusy
 	}
 	defer s.release()
-	return s.withUserSchema(ctx, func(ctx context.Context) error {
-		_, err := s.selection.RunAutoMetrics(ctx, AutoMetricsRequest{
-			Date:        date,
-			StrategyIDs: strategyIDs,
-		}, s.strategies.List)
-		return err
-	})
+	_, err := s.selection.RunAutoMetrics(ctx, AutoMetricsRequest{
+		Date:        date,
+		StrategyIDs: strategyIDs,
+	}, s.strategies.List)
+	return err
 }
 
 // screeningSnapshotsCurrent reports whether every target strategy already has
@@ -307,8 +305,9 @@ func (s *SchedulerService) screeningSnapshotsCurrent(
 }
 
 // EnsureRecentScreening fills snapshots for the most recent trading days that
-// have complete data but no picks yet. It runs at startup and after a session,
-// so a missed evening heals itself instead of leaving a hole in the history.
+// have data but no picks yet. It runs at startup and after a session, once per
+// active user schema, so a missed evening heals itself without letting one
+// broken user schema stop the others.
 func (s *SchedulerService) EnsureRecentScreening(ctx context.Context, days int) {
 	if days <= 0 {
 		return
@@ -318,25 +317,40 @@ func (s *SchedulerService) EnsureRecentScreening(ctx context.Context, days int) 
 	}
 	now := time.Now().In(marketLocation)
 	recent := lastTradingDays(now, days)
-	for _, day := range recent {
-		var current bool
-		err := s.withUserSchema(ctx, func(ctx context.Context) error {
-			ok, _, herr := s.screeningSnapshotsCurrent(ctx, day, nil)
-			current = ok
-			return herr
-		})
-		if err != nil || current {
-			continue
+	ids, err := s.activeUserIDs(ctx)
+	if err != nil {
+		log.Printf("scheduler: task=screening_catchup list_active_users: %v", err)
+		return
+	}
+	for _, uid := range ids {
+		if err := s.withUserSchema(ctx, uid, func(ctx context.Context) error {
+			for _, day := range recent {
+				current, hasTargets, herr := s.screeningSnapshotsCurrent(ctx, day, nil)
+				if herr != nil {
+					log.Printf("scheduler: user_id=%d task=screening_catchup day=%s snapshot_check: %v", uid, day, herr)
+					continue
+				}
+				if !hasTargets || current {
+					continue
+				}
+				ready, cerr := s.hasScreeningInput(ctx, day)
+				if cerr != nil {
+					log.Printf("scheduler: user_id=%d task=screening_catchup day=%s input_check: %v", uid, day, cerr)
+					continue
+				}
+				if !ready {
+					continue
+				}
+				if serr := s.screenOneDay(ctx, day, nil); serr != nil {
+					log.Printf("scheduler: user_id=%d task=screening_catchup day=%s: %v", uid, day, serr)
+					continue
+				}
+				log.Printf("scheduler: user_id=%d task=screening_catchup day=%s computed", uid, day)
+			}
+			return nil
+		}); err != nil {
+			log.Printf("scheduler: user_id=%d task=screening_catchup: %v", uid, err)
 		}
-		ready, cerr := s.hasScreeningInput(ctx, day)
-		if cerr != nil || !ready {
-			continue
-		}
-		if serr := s.screenOneDay(ctx, day, nil); serr != nil {
-			log.Printf("screening: catch-up %s: %v", day, serr)
-			continue
-		}
-		log.Printf("screening: catch-up computed %s", day)
 	}
 }
 

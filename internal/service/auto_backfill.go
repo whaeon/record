@@ -98,7 +98,7 @@ func (s *SchedulerService) maybeAutoBackfill(ctx context.Context, force bool) {
 
 	// One job at a time; manual jobs take precedence naturally.
 	var active *model.BackfillJob
-	if err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	if err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		job, err := s.backfill.Active(ctx)
 		active = job
 		return err
@@ -186,7 +186,7 @@ func (s *SchedulerService) retryAutoJob(ctx context.Context, day string, jobs []
 // recentBackfillJobs returns the job history the planner reasons about.
 func (s *SchedulerService) recentBackfillJobs(ctx context.Context) ([]model.BackfillJob, error) {
 	var jobs []model.BackfillJob
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		list, err := s.backfill.List(ctx, 200)
 		jobs = list
 		return err
@@ -375,7 +375,7 @@ func (s *SchedulerService) AutoBackfillStatus(ctx context.Context) model.AutoBac
 	}
 	s.autoMu.Unlock()
 
-	_ = s.withUserSchema(ctx, func(ctx context.Context) error {
+	_ = s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		if jobs, err := s.backfill.List(ctx, 200); err == nil {
 			used := 0
 			for i := range jobs {

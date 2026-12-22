@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/whaeon/record/internal/calendar"
-	appdb "github.com/whaeon/record/internal/db"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
 )
@@ -46,8 +45,9 @@ var ErrBackfillActive = fmt.Errorf("a backfill job is already in progress")
 var ErrInvalidBackfill = fmt.Errorf("invalid backfill request")
 
 // SchedulerService runs the post-close collection + selection pass on a timer
-// and records every execution. All writes go through the default user schema;
-// it never writes the datasource schema directly.
+// and records every execution. Public collection/backfill records are anchored
+// to the platform schema (default user id); user-level tasks (auto selection,
+// screening history) run in each active user's own schema.
 //
 // A trading day is modeled as one collection session (schedule_sessions) that
 // spans multiple retry rounds. Each round only collects the datasets still
@@ -55,12 +55,15 @@ var ErrInvalidBackfill = fmt.Errorf("invalid backfill request")
 // schedules the next round. If the deadline passes while data is still missing,
 // the session is flagged needs_attention and retries stop for the night.
 type SchedulerService struct {
-	db         *sql.DB
-	ds         *DatasourceService
-	selection  *SelectionService
-	runs       *repository.ScheduleRepository
-	strategies *repository.StrategyRepository
-	userID     int64
+	db             *sql.DB
+	ds             *DatasourceService
+	selection      *SelectionService
+	runs           *repository.ScheduleRepository
+	strategies     *repository.StrategyRepository
+	platformUserID int64
+	// activeUsersFn is an optional test seam; production lists active rows in
+	// public.users directly.
+	activeUsersFn func(context.Context) ([]int64, error)
 
 	enabled       bool
 	atTime        string
@@ -166,7 +169,7 @@ func NewSchedulerService(
 		selection:        selection,
 		runs:             runs,
 		strategies:       strategies,
-		userID:           userID,
+		platformUserID:   userID,
 		enabled:          enabled,
 		atTime:           at,
 		deadline:         deadline,
@@ -640,7 +643,7 @@ func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, re
 		RetryOf:   retryOf,
 		Round:     round,
 	}
-	if err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	if err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		return s.runs.Create(ctx, run)
 	}); err != nil {
 		return nil, err
@@ -651,7 +654,7 @@ func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, re
 	sess.Status = "running"
 	sess.Round = round
 	sess.UpdatedAt = nowISO()
-	if err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	if err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		return s.runs.UpsertSession(ctx, sess)
 	}); err != nil {
 		return nil, err
@@ -674,8 +677,8 @@ func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, re
 	var runErr error
 	if len(incomplete) == 0 {
 		if !sess.SelectionDone {
-			selStep, selErr := s.runSelection(ctx, date)
-			steps = append(steps, selStep)
+			selSteps, selErr := s.runSelectionAllUsers(ctx, date)
+			steps = append(steps, selSteps...)
 			if selErr == nil {
 				sess.SelectionDone = true
 			} else {
@@ -717,12 +720,12 @@ func (s *SchedulerService) Execute(ctx context.Context, date, trigger string, re
 		run.Status = "success"
 	}
 
-	if uerr := s.withUserSchema(ctx, func(ctx context.Context) error {
+	if uerr := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		return s.runs.Update(ctx, run)
 	}); uerr != nil {
 		return run, uerr
 	}
-	if serr := s.withUserSchema(ctx, func(ctx context.Context) error {
+	if serr := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		return s.runs.UpsertSession(ctx, sess)
 	}); serr != nil {
 		return run, serr
@@ -746,13 +749,13 @@ func (s *SchedulerService) skipRun(ctx context.Context, date, trigger string, re
 			Detail: reason,
 		}},
 	}
-	if err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	if err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		return s.runs.Create(ctx, run)
 	}); err != nil {
 		return nil, err
 	}
 	run.FinishedAt = nowISO()
-	if err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	if err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		return s.runs.Update(ctx, run)
 	}); err != nil {
 		return run, err
@@ -820,26 +823,68 @@ func (s *SchedulerService) collectDatasets(ctx context.Context, date string, dat
 	return steps
 }
 
-// runSelection computes auto metrics once every dataset is complete for the day.
-func (s *SchedulerService) runSelection(ctx context.Context, date string) (model.ScheduleStep, error) {
-	sel := model.ScheduleStep{Name: "selection"}
-	var results []model.SelectionResult
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
-		res, err := s.selection.RunAutoMetrics(ctx, AutoMetricsRequest{Date: date}, s.strategies.List)
-		results = res
-		return err
-	})
+// runSelectionAllUsers computes auto metrics in every active user schema once
+// the platform-level collection is complete. Public market data is fetched
+// only once by Execute; this fan-out only reads it and writes user-scoped data.
+func (s *SchedulerService) runSelectionAllUsers(ctx context.Context, date string) ([]model.ScheduleStep, error) {
+	userIDs, err := s.activeUserIDs(ctx)
 	if err != nil {
-		sel.Status = "failed"
-		sel.Error = err.Error()
-		if err == ErrNoSelectionData {
-			return sel, fmt.Errorf("selection: no data for %s", date)
-		}
-		return sel, fmt.Errorf("selection: %w", err)
+		log.Printf("scheduler: task=selection date=%s list_active_users: %v", date, err)
+		return []model.ScheduleStep{{
+			Name:   "selection",
+			Status: "failed",
+			Error:  err.Error(),
+		}}, fmt.Errorf("selection: list active users: %w", err)
 	}
-	sel.Status = "success"
-	sel.Rows = len(results)
-	return sel, nil
+	return s.runSelectionForUsers(ctx, date, userIDs)
+}
+
+// runSelectionForUsers runs auto selection independently per user schema. One
+// user's failure is logged and recorded but never stops the remaining users.
+func (s *SchedulerService) runSelectionForUsers(ctx context.Context, date string, userIDs []int64) ([]model.ScheduleStep, error) {
+	if len(userIDs) == 0 {
+		return []model.ScheduleStep{{
+			Name:   "selection",
+			Status: "success",
+			Detail: "no active users",
+		}}, nil
+	}
+	steps := make([]model.ScheduleStep, 0, len(userIDs))
+	var errs []error
+	for _, uid := range userIDs {
+		sel := model.ScheduleStep{Name: fmt.Sprintf("selection:user_%d", uid)}
+		var results []model.SelectionResult
+		err := s.withUserSchema(ctx, uid, func(ctx context.Context) error {
+			res, rerr := s.selection.RunAutoMetrics(ctx, AutoMetricsRequest{Date: date}, s.strategies.List)
+			results = res
+			return rerr
+		})
+		if err != nil {
+			if errors.Is(err, ErrNoActiveStrategies) {
+				// A user with no enabled strategies has nothing to screen; this
+				// is a normal no-op, not a failure of the platform session.
+				sel.Status = "success"
+				sel.Detail = fmt.Sprintf("user_id=%d no active strategies", uid)
+				steps = append(steps, sel)
+				continue
+			}
+			sel.Status = "failed"
+			sel.Error = err.Error()
+			sel.Detail = fmt.Sprintf("user_id=%d", uid)
+			log.Printf("scheduler: user_id=%d task=selection date=%s: %v", uid, date, err)
+			errs = append(errs, fmt.Errorf("user %d selection: %w", uid, err))
+			steps = append(steps, sel)
+			continue
+		}
+		sel.Status = "success"
+		sel.Rows = len(results)
+		sel.Detail = fmt.Sprintf("user_id=%d", uid)
+		steps = append(steps, sel)
+	}
+	if len(errs) > 0 {
+		return steps, fmt.Errorf("selection: %w", errors.Join(errs...))
+	}
+	return steps, nil
 }
 
 // completeness reports which datasets have enough canonical rows for the day.
@@ -925,7 +970,7 @@ func (s *SchedulerService) finalizeNeedsAttention(ctx context.Context, sess *mod
 	sess.FinishedAt = nowISO()
 	sess.NextRetryAt = ""
 	sess.UpdatedAt = nowISO()
-	if err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	if err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		return s.runs.UpsertSession(ctx, sess)
 	}); err != nil {
 		log.Printf("scheduler: finalize %s: %v", sess.Date, err)
@@ -934,7 +979,7 @@ func (s *SchedulerService) finalizeNeedsAttention(ctx context.Context, sess *mod
 
 func (s *SchedulerService) loadSession(ctx context.Context, date string) (*model.ScheduleSession, error) {
 	var sess *model.ScheduleSession
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		got, err := s.runs.GetSession(ctx, date)
 		sess = got
 		return err
@@ -954,7 +999,7 @@ func (s *SchedulerService) Session(ctx context.Context, date string) (*model.Sch
 // ListRuns returns recent runs (newest first) from the default user schema.
 func (s *SchedulerService) ListRuns(ctx context.Context, limit int) ([]model.ScheduleRun, error) {
 	var out []model.ScheduleRun
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		list, err := s.runs.List(ctx, limit)
 		out = list
 		return err
@@ -966,7 +1011,7 @@ func (s *SchedulerService) ListRuns(ctx context.Context, limit int) ([]model.Sch
 // the original run's date is reused. The new run links back via retry_of.
 func (s *SchedulerService) Retry(ctx context.Context, id int64, dateOverride string) (*model.ScheduleRun, error) {
 	var original *model.ScheduleRun
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		run, err := s.runs.Get(ctx, id)
 		original = run
 		return err
@@ -1003,22 +1048,39 @@ func firstError(steps []model.ScheduleStep) string {
 	return ""
 }
 
-// withUserSchema runs fn against the default user's schema by pinning a
-// connection's search_path into the context.
-func (s *SchedulerService) withUserSchema(ctx context.Context, fn func(context.Context) error) error {
-	schema := appdb.SchemaName(s.userID)
-	conn, err := s.db.Conn(ctx)
+// withUserSchema runs fn against the explicitly named user's schema.
+func (s *SchedulerService) withUserSchema(ctx context.Context, userID int64, fn func(context.Context) error) error {
+	return withUserSchemaConn(ctx, s.db, userID, fn)
+}
+
+// withPlatformSchema pins platform-level records (public collection runs,
+// sessions, backfill jobs) to the default user schema.
+func (s *SchedulerService) withPlatformSchema(ctx context.Context, fn func(context.Context) error) error {
+	return s.withUserSchema(ctx, s.platformUserID, fn)
+}
+
+// activeUserIDs returns every enabled account. User-level background tasks
+// (selection, screening jobs, catch-up screening) run only for these accounts;
+// disabled accounts keep their data for reactivation but do no work.
+func (s *SchedulerService) activeUserIDs(ctx context.Context) ([]int64, error) {
+	if s.activeUsersFn != nil {
+		return s.activeUsersFn(ctx)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id FROM public.users WHERE status = 'active' ORDER BY id ASC`)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() {
-		_, _ = conn.ExecContext(context.Background(), `SET search_path TO public`)
-		_ = conn.Close()
-	}()
-	if _, err := conn.ExecContext(ctx, `SET search_path TO `+appdb.QuoteIdent(schema)); err != nil {
-		return err
+	defer rows.Close()
+	ids := make([]int64, 0, 8)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
 	}
-	return fn(appdb.ContextWithConn(ctx, conn))
+	return ids, rows.Err()
 }
 
 // --- backfill job engine -------------------------------------------------
@@ -1319,7 +1381,7 @@ func (s *SchedulerService) CreateBackfillJob(ctx context.Context, dataset, from,
 	}
 	autoJob, _ := params["_auto"].(bool)
 	var job *model.BackfillJob
-	err = s.withUserSchema(ctx, func(ctx context.Context) error {
+	err = s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		active, err := s.backfill.Active(ctx)
 		if err != nil {
 			return err
@@ -1365,7 +1427,7 @@ func (s *SchedulerService) CreateBackfillJob(ctx context.Context, dataset, from,
 // GetBackfillJob returns one job by id.
 func (s *SchedulerService) GetBackfillJob(ctx context.Context, id int64) (*model.BackfillJob, error) {
 	var job *model.BackfillJob
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		j, jerr := s.backfill.Get(ctx, id)
 		job = j
 		return jerr
@@ -1379,7 +1441,7 @@ func (s *SchedulerService) GetBackfillJob(ctx context.Context, id int64) (*model
 // ListBackfillJobs returns recent jobs, newest first.
 func (s *SchedulerService) ListBackfillJobs(ctx context.Context, limit int) ([]model.BackfillJob, error) {
 	var list []model.BackfillJob
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		l, lerr := s.backfill.List(ctx, limit)
 		list = l
 		return lerr
@@ -1391,7 +1453,7 @@ func (s *SchedulerService) ListBackfillJobs(ctx context.Context, limit int) ([]m
 // finishes and is persisted; already-written data is kept.
 func (s *SchedulerService) CancelBackfillJob(ctx context.Context, id int64) (*model.BackfillJob, error) {
 	var job *model.BackfillJob
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		ok, cerr := s.backfill.Cancel(ctx, id, nowISO())
 		if cerr != nil {
 			return cerr
@@ -1411,7 +1473,7 @@ func (s *SchedulerService) CancelBackfillJob(ctx context.Context, id int64) (*mo
 // duplicates rows and successful batches are not re-fetched.
 func (s *SchedulerService) RetryBackfillJob(ctx context.Context, id int64) (*model.BackfillJob, error) {
 	var job *model.BackfillJob
-	err := s.withUserSchema(ctx, func(ctx context.Context) error {
+	err := s.withPlatformSchema(ctx, func(ctx context.Context) error {
 		active, aerr := s.backfill.Active(ctx)
 		if aerr != nil {
 			return aerr
@@ -1478,7 +1540,7 @@ func (s *SchedulerService) RetryBackfillJob(ctx context.Context, id int64) (*mod
 func (s *SchedulerService) backfillLoop() {
 	// Resume jobs left running by a crash. Per-unit progress is retained and
 	// upserts are idempotent, so re-running a unit never duplicates rows.
-	if err := s.withUserSchema(context.Background(), func(ctx context.Context) error {
+	if err := s.withPlatformSchema(context.Background(), func(ctx context.Context) error {
 		n, rerr := s.backfill.ResetStaleRunning(ctx, nowISO())
 		if rerr == nil && n > 0 {
 			log.Printf("backfill: resumed %d interrupted job(s)", n)
@@ -1499,7 +1561,7 @@ func (s *SchedulerService) backfillLoop() {
 }
 
 func (s *SchedulerService) runNextBackfill() {
-	err := s.withUserSchema(context.Background(), func(ctx context.Context) error {
+	err := s.withPlatformSchema(context.Background(), func(ctx context.Context) error {
 		job, aerr := s.backfill.Active(ctx)
 		if aerr != nil || job == nil {
 			return aerr

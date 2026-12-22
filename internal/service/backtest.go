@@ -12,7 +12,6 @@ import (
 
 	"github.com/whaeon/record/internal/calendar"
 	"github.com/whaeon/record/internal/condition"
-	appdb "github.com/whaeon/record/internal/db"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
 )
@@ -193,25 +192,11 @@ func (s *BacktestService) Delete(ctx context.Context, id int64) error {
 }
 
 func (s *BacktestService) withUserSchema(ctx context.Context, userID int64, fn func(context.Context) error) error {
-	schema := appdb.SchemaName(userID)
-	if err := appdb.ValidateSchemaName(schema); err != nil {
-		return err
-	}
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_, _ = conn.ExecContext(context.Background(), `SET search_path TO public`)
-		_ = conn.Close()
-	}()
-	if _, err := conn.ExecContext(ctx, `SET search_path TO `+appdb.QuoteIdent(schema)); err != nil {
-		return err
-	}
-	return fn(appdb.ContextWithConn(ctx, conn))
+	return withUserSchemaConn(ctx, s.db, userID, fn)
 }
 
 func (s *BacktestService) execute(strategyID, runID, userID int64) {
+	// Background execution never inherits the creating HTTP request context.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	err := s.withUserSchema(ctx, userID, func(ctx context.Context) error {
@@ -221,7 +206,7 @@ func (s *BacktestService) execute(strategyID, runID, userID int64) {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = fmt.Errorf("回测执行超时（30 分钟）: %w", err)
 		}
-		log.Printf("backtest #%d: %v", runID, err)
+		log.Printf("backtest: user_id=%d task=backtest run=%d: %v", userID, runID, err)
 		_ = s.withUserSchema(context.Background(), userID, func(ctx context.Context) error {
 			// Keep the last reported progress/current_step visible: a failed
 			// run is much easier to diagnose than a reset 0/0 placeholder.
