@@ -1,7 +1,8 @@
 {
-  "description": "观澜小程序（原生 TypeScript，本地开发，不提交上线）",
+  "description": "观澜跨端小程序（Taro React TypeScript）",
   "packOptions": {
-    "ignore": []
+    "ignore": [],
+    "include": []
   },
   "setting": {
     "urlCheck": false,
@@ -23,13 +24,24 @@
     "packNpmRelationList": [],
     "minifyWXSS": true,
     "minifyWXML": true,
-    "useCompilerPlugins": ["typescript"],
-    "ignoreUploadUnusedFiles": true
+    "ignoreUploadUnusedFiles": true,
+    "compileWorklet": false,
+    "uglifyFileName": false,
+    "localPlugins": false,
+    "disableUseStrict": false,
+    "condition": false,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    }
   },
   "compileType": "miniprogram",
   "libVersion": "3.7.12",
-  "appid": "touristappid",
+  "appid": "wx4cabb2ab4e8aa991",
   "projectname": "guanlan-miniprogram",
-  "miniprogramRoot": "src/",
-  "condition": {}
+  "miniprogramRoot": "dist/weapp/",
+  "condition": {},
+  "simulatorPluginLibVersion": {},
+  "editorSetting": {}
 }

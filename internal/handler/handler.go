@@ -13,9 +13,12 @@ import (
 )
 
 type Handler struct {
-	svc      *service.Service
-	users    *service.UserService
-	versions *service.VersionService
+	svc          *service.Service
+	users        *service.UserService
+	versions     *service.VersionService
+	platformAuth *service.PlatformAuthService
+	contact      *service.ContactService
+	authn        *auth.CookieAuth
 }
 
 func New(svc *service.Service, users ...*service.UserService) *Handler {
@@ -32,7 +35,17 @@ func (h *Handler) SetVersionService(versions *service.VersionService) {
 	h.versions = versions
 }
 
+// SetPlatformAuthService wires platform-specific mini-program login providers.
+func (h *Handler) SetPlatformAuthService(platformAuth *service.PlatformAuthService) {
+	h.platformAuth = platformAuth
+}
+
+func (h *Handler) SetContactService(contact *service.ContactService) {
+	h.contact = contact
+}
+
 func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
+	h.authn = a
 	api := r.Group("/api")
 	api.POST("/login", a.HandleLogin)
 	api.POST("/logout", a.HandleLogout)
@@ -40,6 +53,18 @@ func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
 	api.GET("/registration", h.RegistrationStatus)
 	api.POST("/register", h.RegisterAccount)
 	api.GET("/version/check", h.CheckVersion)
+	api.GET("/miniprogram/auth/config", h.PlatformAuthConfig)
+	api.POST("/miniprogram/auth/wechat/login", h.WechatLogin)
+	api.GET("/legal/docs", h.ListLegalDocuments)
+	api.GET("/legal/docs/:key", h.GetLegalDocument)
+	api.POST("/contact/messages", h.CreateContactMessage)
+	// Guest browse endpoints: public market data is readable before login.
+	api.GET("/miniprogram/public/overview", h.GetMiniProgramPublicOverview)
+	api.GET("/miniprogram/public/dates", h.GetMiniProgramAvailableDates)
+	api.GET("/miniprogram/public/market", h.GetMarketOverview)
+	api.GET("/miniprogram/public/stocks/search", h.SearchStocks)
+	api.GET("/miniprogram/public/stocks/:code/bars", h.StockBars)
+	api.GET("/miniprogram/public/stocks/:code", h.GetStock)
 }
 
 func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
@@ -73,6 +98,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 
 	h.registerUsers(api)
 	h.registerVersions(api)
+	h.registerContact(api)
 	h.registerMiniProgram(api)
 	h.registerDatasource(api)
 	h.registerStocks(api)

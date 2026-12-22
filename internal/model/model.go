@@ -637,3 +637,35 @@ type StockDetail struct {
 	ConsecutiveCount  *int             `json:"consecutive_count"`
 	Suspension        *StockSuspension `json:"suspension"`
 }
+
+// DateBarCount is one historical trading day and the number of daily bars
+// stored for it. It powers data-aware date pickers in the mini program.
+type DateBarCount struct {
+	Date string `json:"date"`
+	Bars int    `json:"bars"`
+}
+
+// AvailableDates is the public date availability payload. Dates are ordered
+// newest first and only contain days that actually have daily_bars rows.
+type AvailableDates struct {
+	Dates         []DateBarCount `json:"dates"`
+	Earliest      string         `json:"earliest"`
+	Latest        string         `json:"latest"`
+	Total         int            `json:"total"`
+	ReferenceRows int            `json:"reference_rows"`
+}
+
+// ContactMessage is a user or guest feedback submission.
+type ContactMessage struct {
+	ID        int64  `json:"id"`
+	UserID    int64  `json:"user_id"`
+	Username  string `json:"username"`
+	Name      string `json:"name"`
+	Contact   string `json:"contact"`
+	Category  string `json:"category"`
+	Content   string `json:"content"`
+	Status    string `json:"status"`
+	AdminNote string `json:"admin_note"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}

@@ -1,6 +1,9 @@
-import { MINIPROGRAM_APP, MINIPROGRAM_PLATFORM, MINIPROGRAM_VERSION } from "../config/version"
 import type { VersionCheckResult } from "../types/api"
+import { MINIPROGRAM_VERSION } from "../config/version"
 import { request } from "../utils/request"
+
+const MINIPROGRAM_APP = "miniprogram"
+const MINIPROGRAM_PLATFORM = "wechat"
 
 export function checkMiniProgramVersion(silent = true): Promise<VersionCheckResult> {
   return request<VersionCheckResult>({

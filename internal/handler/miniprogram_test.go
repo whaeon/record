@@ -206,6 +206,65 @@ func TestMiniProgramOverviewCompactPayload(t *testing.T) {
 		t.Fatalf("overview leaked heavy stock lists: %s", raw)
 	}
 
+	// Guest browse endpoints work without a session and omit personal payloads.
+	w = userTestAdminRequest(t, router, http.MethodGet, "/api/miniprogram/public/overview?date="+date, "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("public overview status=%d body=%s", w.Code, w.Body.String())
+	}
+	var publicOverview struct {
+		Date   string `json:"date"`
+		Market struct {
+			Up      int `json:"up"`
+			LimitUp int `json:"limit_up"`
+		} `json:"market"`
+		Metrics []any `json:"metrics"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &publicOverview); err != nil {
+		t.Fatalf("decode public overview: %v", err)
+	}
+	if publicOverview.Date != date || publicOverview.Market.Up != 1 || publicOverview.Market.LimitUp != 1 || len(publicOverview.Metrics) != 0 {
+		t.Fatalf("public overview = %+v", publicOverview)
+	}
+	if strings.Contains(w.Body.String(), "metrics_date") {
+		t.Fatalf("public overview should not include metrics_date: %s", w.Body.String())
+	}
+	w = userTestAdminRequest(t, router, http.MethodGet, "/api/miniprogram/public/market?date="+date, "", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "limit_up_stocks") {
+		t.Fatalf("public market status=%d body=%s", w.Code, w.Body.String())
+	}
+	w = userTestAdminRequest(t, router, http.MethodGet, "/api/miniprogram/public/stocks/search?date="+date+"&q="+code, "", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), code) {
+		t.Fatalf("public stock search status=%d body=%s", w.Code, w.Body.String())
+	}
+	w = userTestAdminRequest(t, router, http.MethodGet, "/api/miniprogram/public/stocks/"+code+"?date="+date, "", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), code) {
+		t.Fatalf("public stock detail status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Data-backed dates endpoint is public and lists only days with daily bars.
+	w = userTestAdminRequest(t, router, http.MethodGet, "/api/miniprogram/public/dates?limit=500", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("public dates status=%d body=%s", w.Code, w.Body.String())
+	}
+	var datesResp model.AvailableDates
+	if err := json.Unmarshal(w.Body.Bytes(), &datesResp); err != nil {
+		t.Fatalf("decode public dates: %v", err)
+	}
+	foundFixture := false
+	for _, d := range datesResp.Dates {
+		if d.Date == date && d.Bars >= 1 {
+			foundFixture = true
+			break
+		}
+	}
+	if !foundFixture || datesResp.Latest == "" || datesResp.Total <= 0 {
+		t.Fatalf("public dates missing fixture %s: %+v", date, datesResp)
+	}
+	w = userTestAdminRequest(t, router, http.MethodGet, "/api/miniprogram/public/dates?limit=0", "", nil)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"invalid_params"`) {
+		t.Fatalf("invalid dates limit status=%d body=%s", w.Code, w.Body.String())
+	}
+
 	// Missing daily bars on an unused valid trading date returns 422 no_data.
 	if emptyDate := findEmptyMiniTradingDay(t, database); emptyDate != "" {
 		w = userTestAdminRequest(t, router, http.MethodGet, "/api/miniprogram/overview?date="+emptyDate, token, nil)

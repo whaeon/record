@@ -41,8 +41,8 @@
 - 编排：Docker Compose（db healthcheck `pg_isready`；api `depends_on: condition: service_healthy`；api 连库 5 次退避重试后退出，不得 panic）
 - 连接预算（T-95）：数据库 `max_connections=100`（HA 镜像默认 25 过紧，已在 compose 显式覆盖）；主应用连接池 `SetMaxOpenConns(40)`/`SetMaxIdleConns(10)`、空闲 5 分钟回收；数据源服务单进程最多 8 条并发连接。**每个已认证请求只允许占用一条连接**：`WithUserSchema` 借出的连接即该请求的唯一连接，仓储层必须用 `repository.q(ctx, ...)` 取连接（请求上下文里有连接就用它），不得在请求内再向池里借第二条，否则并发达到池容量时会互相等待、整站卡死
 - 前端：React 19 + TypeScript + Vite
-- 小程序：原生微信小程序 + TypeScript（独立 `miniprogram/` 工程；DevTools `useCompilerPlugins: ["typescript"]`；仅类型检查依赖 `typescript` + `miniprogram-api-typings`；禁止引入 Taro/uni-app 等跨端框架）
-- 样式：Tailwind CSS（dark mode 使用 class 策略）；设计 tokens 与界面视觉约定见 `docs/DESIGN.md`，Web tokens 实现在 `frontend/src/index.css`，小程序 tokens 映射在 `miniprogram/src/styles/tokens.wxss`
+- 小程序：Taro 4.3 + React 18 + TypeScript（独立跨端 `miniprogram/` 工程；目标平台 `weapp`（微信小程序）、`tt`（抖音小程序）、`h5`；平台差异集中在 `src/platform/*` 适配层；构建产物按目标输出到 `dist/<target>/`；`npm run build:weapp` / `build:tt` / `build:h5`、`npm run typecheck`；禁止引入与活跃技术栈不符的跨端框架或为单一平台复制页面代码）
+- 样式：Tailwind CSS（dark mode 使用 class 策略）；设计 tokens 与界面视觉约定见 `docs/DESIGN.md`，Web tokens 实现在 `frontend/src/index.css`，小程序 tokens 映射在 `miniprogram/src/app.scss`（`--gl-*` 变量，浅/深跟随系统）
 - UI 组件：shadcn/ui（通过 CLI 添加）
 - 图表：优先 @tremor/react；双 Y 轴无法实现时回退 shadcn/ui chart（Recharts）
 - K 线：lightweight-charts（T-79 引入，仅用于个股日 K 线）
@@ -102,16 +102,22 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - 官网/登录页路由：未登录访问 `/` 渲染官网（产品定位、能力、工作流、架构、安全与入口），`/login` 为登录页并保留用户名密码流程和注册/忘记密码/微信登录预留入口位（点击提示「即将开放」，不发起后端请求）；未登录访问业务路径跳转 `/login?next=<原路径>`，登录后回到原路径；已登录访问 `/login` 重定向 `/`。
 - 旧静态介绍页 `/intro.html` 已删除，nginx 将 `/intro` 与 `/intro.html` 302 到 `/`；`robots.txt` 允许官网与登录页、禁止抓取登录后的业务路径。
 
-## 小程序目录与开发约定［已实现·T-132］
-- 目录：独立 `miniprogram/` 工程（原生 TypeScript，不使用跨端框架）；`project.config.json` 设置 `miniprogramRoot: "src/"`、`useCompilerPlugins: ["typescript"]`、`urlCheck: false`（仅本地开发），`src/` 含 `app.ts/app.json/app.wxss/theme.json`、`config/`、`utils/`、`services/`、`types/`、`styles/`、`pages/`；`typings/index.d.ts` 引用 `miniprogram-api-typings`；`npm run typecheck` 执行 `tsc --noEmit`。
-- 请求与鉴权：`src/utils/request.ts` 统一封装 `wx.request`，支持 GET 查询序列化、`Authorization: Bearer <token>`、统一 `ApiError`/`NetworkError` 与错误 Toast；受保护请求 401 时清除本地 `gl_token`/`gl_user` 并 `reLaunch` 回 `pages/login/login`。`src/utils/session.ts` 管理会话；登录调用 `POST /api/login` 保存响应 `token` 与用户；`GET /api/me` 校验登录态。所有接口均使用真实后端，用户隔离由 Bearer token 决定。
-- 环境切换：`src/config/env.ts` 提供 `local`（默认 `http://127.0.0.1:8080`）/`lan`/`prod` 预设与自定义 base URL（持久化 `gl_env_config`），请求层每次发送读取当前环境；登录页可切换预设或输入地址。本地 DevTools 需在「详情 → 本地设置」勾选不校验合法域名；真机调试使用局域网 IP 或受信任 HTTPS；正式上线前须在微信公众平台配置 `request` 合法域名（仅 HTTPS），当前不提交上线发布。
-- 启动版本检查：`config/version.ts` 登记小程序版本（当前 `0.1.0`，与 `package.json` 一致）；`app.ts` 启动调用公开 `GET /api/version/check?app=miniprogram&platform=wechat&current_version=0.1.0`，首页展示当前/线上版本、最低兼容版本与发布说明，并支持手动重新检查；不兼容/强制更新的阻断交互由 T-134 完善。
-- 设计 tokens：`src/styles/tokens.wxss` 将 `docs/DESIGN.md` 的单色科技视觉与浅/深双主题映射为 `--gl-*` 变量（画布、表面、文字、边框、状态色、圆角、阴影）；`app.json` 开启 `darkmode` 并经 `theme.json` 同步导航栏/背景，`app.wxss` 提供 `.page`/`.card`/`.button`/`.badge`/`.input` 等基础类，页面 WXSS 不硬编码主题色。
-- 页面骨架与边界：当前提供 `pages/login/login`（登录、环境地址、版本状态）与 `pages/index/index`（首页壳、Bearer 受保护接口验证、版本状态、模块占位）；不包含任何管理端入口或管理 API 适配；管理端仍仅在 Web。
-- API 适配层：`src/services/{auth,version,overview,strategies,metrics,tracking,backtests,notes}.ts` 封装登录、版本检查、首页概览、策略列表、指标日期/查询、策略追踪命中池/快照日、回测列表/详情/成交/逐日/创建/取消/星标、复盘列表/详情/保存；类型定义在 `src/types/api.ts`。
-- 精简聚合接口：`GET /api/miniprogram/overview` 需登录，返回 `{date, market:{date,up,down,flat,suspended,limit_up,limit_down,limit_down_from_pool,coverage_complete,bars_ratio}, metrics_date, metrics:[StrategyMetric]}`；复用大盘全景与最新自动指标日期，不带 `limit_up_stocks`/`suspended_stocks` 等大列表；date 非法 400 `invalid_params`，无当日行情 422 `no_data`。
-- 启动说明：`miniprogram/README.md` 记录 npm 类型检查、DevTools 导入目录/基础库/关闭域名校验、本地登录与 401 行为、环境切换、合法域名配置与 API 适配清单。
+## 小程序目录与开发约定［已实现·T-132/T-133］
+- 目录与构建：`miniprogram/` 是 Taro 4.3 + React + TypeScript 独立跨端前端；`src/` 含 `app.tsx/app.config.ts/app.scss`、`platform/`（请求无关的平台适配：登录、存储、设备与导航栏）、`services/`、`utils/`、`types/`、`components/`、`pages/`、`styles/`；`config/index.ts` 按目标平台输出 `dist/weapp`、`dist/tt`、`dist/h5`；`project.config.json` 的 `miniprogramRoot` 指向 `dist/weapp/`（保留本地 appid/projectname，不覆盖用户本地配置）；API 地址由构建期 `API_BASE_URL` 注入，不在界面展示或提供运行时切换。
+- 平台适配与跨端约定：页面不直接调用 `wx.*`；登录使用 `platform/auth` + `Taro.login` 并预留 `douyin` provider（当前仅启用微信 provider，抖音登录待服务端 provider 接入）；请求使用 `platform`/`utils/request`（`Taro.request`）；存储使用 `platform/storage`；设备信息与导航栏颜色使用 `platform/device`。一套页面代码同时编译到微信与抖音小程序目标。
+- 请求与鉴权：`utils/request.ts` 统一基址 `API_BASE_URL`、GET 查询序列化、`Authorization: Bearer <token>`、统一 `ApiError`/`NetworkError` 与错误 Toast；受保护请求 401 时清除本地 `gl_token`/`gl_user` 并 `reLaunch` 到 `pages/login/index`（保留原路由 `redirect`）；`utils/session.ts` 管理会话与本地开发身份；`utils/authGuard.ts` 为受保护页面提供登录守卫与登录后回跳。所有接口均使用真实后端，用户数据隔离完全由 Bearer token 与后端 `user_<id>` schema 决定。
+- 游客浏览：未登录可直接使用首页市场概览、个股搜索、个股详情与 K 线、盘面涨跌停/停牌名单；这些页面只调用公开接口（`/api/miniprogram/public/*`），不调用个人数据接口；个人指标、策略指标/追踪/管理、回测、复盘与密码设置需要登录。
+- 登录与注册：登录页提供两种方式且不提供用户名密码注册入口：① 微信一键登录/注册，调用 `POST /api/miniprogram/auth/wechat/login`，首次登录自动创建 `role=user`、`status=active` 普通用户并初始化 `user_<id>` schema；`platform=wechat` 的 provider 绑定 `public.user_identities(provider='wechat')`；本地开发可由服务端 `WECHAT_DEV_LOGIN=true` 自动使用稳定 `dev_id` 模拟 openid（不展示任何开发/服务器 UI）；② 用户名密码登录，复用 `POST /api/login`，仅用于已有账号（含 Web 端已有账号或已设置密码的微信注册用户）。登录前必须勾选同意《用户协议》《隐私政策》《证券信息说明》。不再使用环境切换、base URL、服务器地址或开发身份界面。
+- 版本检查：`config/version.ts` 登记小程序版本（当前 `0.2.0`，与 `package.json` 一致）；`app.tsx` 在启动与前台恢复（`useLaunch`/`useDidShow`）调用公开 `GET /api/version/check?app=miniprogram&platform=wechat&current_version=...`；低于最低兼容版本或需强制更新时弹窗阻断并可重新检查，可选更新展示发布说明（同一版本进程内只提示一次）；用户中心仅展示当前小程序版本、线上版本、最低兼容版本、发布说明与手动检查入口，不展示服务器信息。
+- 页面与导航：底部四个一级入口 `首页 / 策略 / 回测 / 我的`（`components/BottomDock` 使用本地位图图标与浮动玻璃胶囊，`Taro.reLaunch` 切换；未登录点击受保护 Tab 跳登录并携带 `redirect`）：`pages/index/index` 市场概览（盘面宽度、涨跌停/停牌名单、个股搜索、游客/登录双态指标区）、`pages/stock-detail/index` 个股详情与 30/60/120 日 K 线（保留所选日期）、`pages/metrics/index` 策略指标（来源/策略/日期筛选、Canvas 趋势、纵向列表明细、手动录入/修正及 409 覆盖）、`pages/tracking/index` 策略追踪（快照日期、条件漏斗、命中票分页 50 只/加载更多、卡片内联展开逐条件证据与后续表现、重算当前日、补齐历史任务轮询与取消）、`pages/strategy-manage/index` 策略管理（增删改/启停）、`pages/backtests/index`、`pages/backtest-create/index`、`pages/backtest-detail/index` 回测列表/新建/详情（取消、收藏、删除、运行轮询）、`pages/profile/index` 独立用户中心、`pages/profile-edit/index` 编辑个人资料（显示名）、`pages/contact/index` 联系我们反馈表单。登录页/文档/密码/复盘归档与详情为独立详情页。页面不渲染重复的大标题区块，使用系统导航栏标题 + 内容卡片；`PageShell` 仅提供页面布局、Dock、悬浮复盘入口与导航栏主题同步。
+- 用户中心与平台文档：`pages/profile/index` 登录后提供个人资料（显示名）、我的数据摘要、账号与数据入口、平台文档、版本信息与退出登录；游客提供登录入口与平台文档。平台文档统一由公开后端接口提供结构化章节（`GET /api/legal/docs`、`GET /api/legal/docs/:key`），`pages/legal/index?key=` 渲染：`about`（关于观澜）、`user_agreement`（用户协议）、`privacy`（隐私政策）、`securities_disclosure`（证券信息说明）、`calculation_methods`（数据与计算口径说明）；文档包含运营主体/联系邮箱/注册地址/生效日期占位符，正式发布前需补齐并经合规审阅（未排期事项见 QUEUE 想法池）。
+- 登录与安全：登录后可在用户中心进入 `pages/password/index` 设置/修改登录密码；`POST /api/me/password` 对无密码的微信注册账号允许在已登录状态以空当前密码设置初始密码，已有密码账号必须校验当前密码；成功后 `token_version+1` 使旧 token 失效，小程序使用新密码自动重新登录以保持会话。修改成功后旧 Cookie/Bearer 立即 401。
+- 复盘悬浮入口与归档：复盘从底部导航抽离为 `components/ReviewFab` 可拖动小型胶囊悬浮按钮（带笔图标），显示在首页、策略、回测及主要业务页，隐藏于“我的”、登录、文档、密码、复盘归档/详情页及纯表单页；支持触摸拖动、松手吸附屏幕左右边缘、避开底部导航与安全区并持久化位置；点击打开底部快速复盘弹层（默认当天、可改日期、编辑/预览、保存失败保留草稿、查看全部复盘）；未登录点击跳登录；归档页 `pages/notes/index` 与详情/编辑页 `pages/note-detail/index` 保留完整 Markdown 预览/原文切换。
+- 日期控件与历史数据联动：新增 `components/DateSheetPicker` 底部选择弹层；首页交易日、指标筛选/录入日期、策略追踪补齐日期范围、新建回测日期范围均只从 `GET /api/miniprogram/public/dates`（或指标日期列表）返回的有历史数据交易日中选择，显示当日行情条数与覆盖较少提示；无历史数据时给出明确空态/不可提交提示，回测默认区间优先选择覆盖充足的交易日。
+- 联系我们与反馈：用户中心平台文档区提供「联系我们」入口（游客与登录用户均可用），`pages/contact/index` 支持类型（功能建议/问题反馈/数据疑问/其他）、可选联系方式、反馈正文（5–2000 字）提交与成功态；后端存入 `public.contact_messages`。网页版管理端新增 `/contact-messages` 用户反馈管理页（状态筛选、搜索、查看详情、处理状态/管理员备注、删除）。
+- 视觉约定：按 `docs/DESIGN.md` 的浅/深双主题单色 tokens 独立设计移动端玻璃界面：冷灰渐变画布、半透明玻璃卡片与柔和阴影、反色胶囊主操作、无边框数据瓦片、玻璃胶囊悬浮四栏 Dock（本地位图线性图标）、可拖动小型胶囊式复盘悬浮入口与底部玻璃复盘弹层、列表卡片替代桌面宽表、Canvas 2D 折线图 `components/LineChart`、底部交易日选择弹层；字体采用系统中文无衬线 + 等宽数字，避免负字距与过细字重；**行情涨跌色采用红涨绿跌**（`--up` 红、`--down` 绿，错误/危险使用独立 `--danger`）；不复用 Web 端、Web 手机端或旧版原生页面样式类，页面样式由 `app.scss` 的 `--gl-*` tokens 派生，不硬编码主题色。
+- 业务接口范围：登录/注册 `GET /api/miniprogram/auth/config`、`POST /api/miniprogram/auth/wechat/login`、`POST /api/login`；公共游客 `GET /api/miniprogram/public/overview`、`GET /api/miniprogram/public/market`、`GET /api/miniprogram/public/stocks/search`、`GET /api/miniprogram/public/stocks/:code`、`GET /api/miniprogram/public/stocks/:code/bars`；登录后 `GET /api/me`、`PUT /api/me`、`POST /api/me/password`、`GET /api/miniprogram/overview`、策略 CRUD 与启停/删除、`GET /api/metrics/dates`、`GET/POST/PUT /api/metrics*`、`GET /api/strategies/:id/pick-days`、`GET /api/strategies/:id/picks`、`POST /api/strategies/:id/auto`、`POST/GET /api/screening/jobs*` 与取消、回测列表/详情/成交/逐日/创建/取消/收藏/删除、复盘列表/详情/保存、`GET /api/version/check`、`GET /api/legal/docs*`。不包含任何管理端入口或管理员 API 适配。
+- 启动说明：`miniprogram/README.md` 记录 Taro 多端构建、本地微信 DevTools 导入 `dist/weapp/`、抖音产物 `dist/tt/`、登录双模式、游客与受保护页面、悬浮复盘、版本门禁、合法域名与 API 适配清单。
 
 ### 移动端布局约定［已实现·T-124］
 - 断点：`<768px`（Tailwind `md` 以下）为手机端，验收基线 360×800 / 390×844 / 430×932；`md` 及以上保留桌面侧栏、固定高度与双栏交互。手机端按移动端交互重新组织，不是桌面版缩小：
@@ -142,7 +148,7 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 ## 多用户架构［已实现·T-128/T-129/T-130］
 - 每个用户对应一个独立 PostgreSQL schema，命名规则 `user_<id>`（例如 `user_1`）；业务表（strategies / strategy_revisions / strategy_metrics / selection_picks / review_notes / schedule_* / backtest_* / backfill_jobs / screening_jobs 等）全部建在该用户 schema 内。
 - 平台任务记录锚点：`schedule_runs` / `schedule_sessions` / `backfill_jobs` 属于公共数据采集与回填台账，只在默认用户 schema（`DEFAULT_USER_ID`，缺省 `user_1`）保存一份并由管理员接口读写；其他用户 schema 中的同名表不承载平台任务，也不随用户数重复执行公共采集。
-- `public.users` 存用户元数据、角色/状态、登录凭证与 token 版本；`public.user_identities` 预留外部身份绑定（provider/openid/unionid/user_id），本期不实现微信登录流程。
+- `public.users` 存用户元数据、角色/状态、登录凭证与 token 版本；`public.user_identities` 存外部身份绑定（provider/openid/unionid/user_id），T-133 起微信小程序使用 `provider=wechat`，抖音等平台 provider 架构预留。
 - 建表脚本参数化：传入 schema 名执行，repository 不硬编码 schema 名；请求级 `search_path` 指向当前登录用户的 `user_<id>` schema，数据访问走当前请求绑定的连接，跨用户 id 查询不可见（返回 404/空结果）。后台用户任务使用独立任务上下文（不继承 HTTP 请求上下文）显式绑定目标用户 schema。
 - 启动引导与迁移：`Bootstrap` 创建/迁移 `public.users` 与 `public.user_identities`；旧单用户库中已有用户升级为 `admin`；遍历全部用户创建/补齐 `user_<id>` schema 与全部业务表；策略 IR 迁移、快照版本迁移与 IR 修复同样遍历全部用户 schema 并保持幂等。默认管理员缺失时由 `INITIAL_USERNAME` / `INITIAL_PASSWORD` 创建，`password_hash` 为空时写入 bcrypt。
 - 认证中间件：除 `POST /api/login` 外全部 `/api/*` 需登录；支持 Web Cookie `sid` 与 API `Authorization: Bearer <token>`；禁用用户、删除用户、token 过期或 `token_version` 不匹配均立即拒绝（401）。密码修改成功后递增 `token_version` 并清除 Cookie，旧 Cookie/token 立即失效。handler / service 业务逻辑不感知认证方式。
@@ -173,15 +179,15 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - 规则：业务数据不落在本表；本表仅作用户身份、登录凭证、角色状态与 schema 对应
 - 规则：不提供自助注册接口；密码不以明文写入仓库或日志，返回体不包含 password_hash/token_version
 
-### user_identities（外部身份绑定，public schema）［预留·T-128］
+### user_identities（外部身份绑定，public schema）［已实现·T-128/T-133］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - user_id INTEGER NOT NULL　—— FK users.id ON DELETE CASCADE
-- provider TEXT NOT NULL　—— 身份提供方（预留 `wechat` 等）
+- provider TEXT NOT NULL　—— 身份提供方（`wechat` 已实现；`douyin` 等预留）
 - openid TEXT NOT NULL
 - unionid TEXT NOT NULL DEFAULT ''
 - created_at TEXT NOT NULL（ISO8601）
 - UNIQUE(provider, openid)；索引：idx_user_identities_user (user_id)
-- 规则：本期仅建表预留，不实现微信登录、绑定或解绑流程
+- 规则：T-133 起 `provider='wechat'` 用于微信小程序 `wx.login` code 换取 openid/unionid 后绑定用户；首次登录自动创建普通用户（`role=user`）并写入本表；`provider='douyin'` 等后续平台通过同一 provider 抽象接入；暂不提供账号绑定/解绑 UI
 
 ### app_settings（平台配置，public schema）［已实现·T-129］
 - key TEXT PRIMARY KEY　—— 配置键
@@ -205,6 +211,20 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - created_by INTEGER NOT NULL DEFAULT 0　—— 创建者 `public.users.id`（不设级联删除）
 - UNIQUE(app, platform, version)；部分唯一索引 `idx_app_versions_one_active ON (app, platform) WHERE status = 'active'` 保证同一 app/platform 最多一个 active；索引 `(app, platform, status, id DESC)`
 - 规则：平台独立版本表，与 `strategy_revisions` 及 parser `grammar_versions` 完全无关，禁止混用；草稿不对外生效；发布新版本时同一事务内将旧 active 归档；发布 archived 版本即回滚；归档 active 后该 app/platform 可暂无生效版本；版本号/最低兼容版本用语义化 `X.Y.Z` 校验；公开检查只读 active
+
+### contact_messages（用户反馈，public schema）［已实现·T-133］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+- user_id INTEGER NOT NULL DEFAULT 0　—— 登录用户 id；游客为 0
+- username TEXT NOT NULL DEFAULT ''　—— 提交时的用户名快照
+- name TEXT NOT NULL DEFAULT ''　—— 显示名/游客填写名称
+- contact TEXT NOT NULL DEFAULT ''　—— 可选联系方式（邮箱/微信号等）
+- category TEXT NOT NULL DEFAULT 'other'　—— `suggestion` / `bug` / `data` / `other`
+- content TEXT NOT NULL　—— 反馈正文（去空白后 1..2000 字符）
+- status TEXT NOT NULL DEFAULT 'new'　—— `new` / `read` / `resolved`；CHECK 约束
+- admin_note TEXT NOT NULL DEFAULT ''　—— 管理员处理备注（≤2000 字符）
+- created_at TEXT NOT NULL、updated_at TEXT NOT NULL（ISO8601）
+- 索引：`idx_contact_messages_status (status, id DESC)`
+- 规则：游客与登录用户均可提交；登录态有效时自动绑定当前用户信息；管理员可筛选/搜索、更新处理状态与备注、删除；普通用户不能访问管理接口
 
 ### strategies（交易策略，可改名）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -956,7 +976,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/login ［已实现·T-128］　body `{username, password}`；成功更新 `last_login_at`，Set-Cookie `sid`（HttpOnly、SameSite=Lax、Path=/），返回 `{id, username, name, role, status, token}`（`token` 供 Bearer 鉴权，同 Cookie 会话值）；用户名/密码错误或密码为空 401 `unauthorized`；账号 `status=disabled` 且密码正确 403 `account_disabled`；数据库不可用 503 `database_unavailable`
 - POST /api/logout ［已实现］　清除 Cookie（API Bearer token 无服务端撤销，按过期/改密失效）
 - GET  /api/me ［已实现·T-128］　返回当前登录用户 `{id, username, name, role, status}`；支持 Cookie 或 Bearer；未登录/失效 401
+- GET  /api/miniprogram/auth/config ［已实现·T-133］　公开（无需登录）；返回 `{wechat:{available,configured,dev_login}}`，由小程序登录逻辑内部判断可用性，不在界面展示服务器或开发模式信息（不返回任何密钥）
+- POST /api/miniprogram/auth/wechat/login ［已实现·T-133］　公开（无需登录）；body `{code?, dev_id?, name?}`；配置了 `WECHAT_APPID/WECHAT_SECRET` 时用 `code` 调微信 `jscode2session` 换取 openid/unionid；未配置且 `WECHAT_DEV_LOGIN=true` 时使用稳定 `dev_id` 生成本地 `dev:<dev_id>` openid；按 `public.user_identities(provider='wechat', openid)` 查找用户，首次登录自动创建 `role=user`、`status=active` 普通用户并初始化 `user_<id>` schema；成功 200 返回 `{id, username, name, role, status, token, provider:"wechat", registered}`；微信 code 无效/微信返回错误 401 `wechat_auth_failed`；缺少 code/dev_id 400 `invalid_params`；禁用账号 403 `account_disabled`；未配置且未开 dev 503 `wechat_unavailable`
 - PUT  /api/me ［已实现·T-129］　需登录（Cookie/Bearer）；body `{name}`；修改当前用户自己的显示名，返回 `{id, username, name, role, status}`；显示名为空 400 `invalid_params`，用户不存在 404 `not_found`
+- GET  /api/legal/docs ［已实现·T-133］　公开（无需登录）；返回平台法律/说明文档索引数组 `[{key,title,version,effective_date,summary}]`，当前 key：`about`、`user_agreement`、`privacy`、`securities_disclosure`、`calculation_methods`
+- GET  /api/legal/docs/:key ［已实现·T-133］　公开（无需登录）；返回 `{key,title,version,effective_date,summary,sections:[{heading,paragraphs?,bullets?}]}`；不存在 404 `not_found`；文档当前含运营主体/联系邮箱/注册地址/生效日期占位符
+- POST /api/contact/messages ［已实现·T-133］　公开（无需登录；携带有效 Bearer/Cookie 时自动绑定当前用户）；body `{category?, contact?, name?, content}`；`category` 缺省 `other`，只允许 `suggestion|bug|data|other`；`content` 去空白后 1..2000 字符；成功 201 返回 `ContactMessage`（`id,user_id,username,name,contact,category,content,status,admin_note,created_at,updated_at`）；参数非法 400 `invalid_params`
+- GET  /api/admin/contact/messages?status=&q=&limit= ［已实现·T-133］　需管理员；`status` 可筛选 `new|read|resolved`，`q` 模糊搜索用户名/名称/联系方式/正文/处理备注，`limit` 1..500 缺省 100；返回按 id 倒序的反馈数组
+- PUT  /api/admin/contact/messages/:id ［已实现·T-133］　需管理员；body `{status?, admin_note?}`（至少一项）；返回更新后的反馈；id 不存在 404 `not_found`，参数非法 400 `invalid_params`
+- DELETE /api/admin/contact/messages/:id ［已实现·T-133］　需管理员；删除反馈返回 200 `{ok:true}`；不存在 404 `not_found`
 - GET  /api/version/check?app=&platform=&current_version= ［已实现·T-131］　公开（无需登录）；`app=web|miniprogram`、`platform=web|wechat`、`current_version` 为语义化 `X.Y.Z`；返回 `{app, platform, current_version, has_active, latest_version, build, min_supported_version, api_compat_version, force_update, release_notes, published_at, compatible, update_available, update_required}`；只取对应 app/platform 的 `status=active` 版本（草稿/归档不参与）；无 active 时 `has_active=false` 且 `compatible=true`、`update_available=false`、`update_required=false`；`update_available = current < latest`，`compatible = current >= min_supported_version`（未设最低版本视为兼容），`update_required = !compatible || (force_update && update_available)`；参数/版本非法 400 `invalid_params`
 - GET  /api/admin/versions?app=&platform=&status= ［已实现·T-131］　需管理员（`auth.AdminOnly`）；返回版本列表（按 app、platform、active→draft→archived、id 倒序），含上述全部字段；筛选值非法 400 `invalid_params`
 - POST /api/admin/versions ［已实现·T-131］　需管理员；body `{app, platform, version, build?, min_supported_version?, api_compat_version?, force_update?, release_notes?}`；创建 `status=draft` 版本并返回 201；同 app/platform/version 重复 409 `version_conflict`；参数或语义化版本非法 400 `invalid_params`
@@ -964,7 +992,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/admin/versions/:id/publish ［已实现·T-131］　需管理员；事务内归档同 app/platform 旧 active 并将目标置为 active、写入 `published_at`；draft 发布与 archived 回滚共用该接口；返回 200 更新后的版本；不存在 404
 - POST /api/admin/versions/:id/archive ［已实现·T-131］　需管理员；将版本置为 archived 并返回 200；不存在 404
 - 普通用户访问任一 `/api/admin/versions*` 返回 403 `forbidden`；Web 前端版本号登记于 `frontend/package.json`（当前 `1.0.0`），启动时调用公开检查接口；不兼容或需强制更新时展示阻塞提示，可选更新展示提示条；管理员页面 `/versions`（导航「管理 → 版本管理」）提供草稿创建、编辑、发布/回滚、归档与当前 Web 版本检查状态，普通用户隐藏入口并守卫路由
-- POST /api/me/password ［已实现·T-128］　需登录（Cookie/Bearer）；body `{current_password, new_password}`；校验当前密码后写入新 bcrypt 哈希、更新 `password_changed_at`、`token_version+1` 并清除 Cookie；成功 200 `{ok:true}`；当前密码错误 400 `invalid_current_password`，缺失参数 400 `invalid_params`，禁用/不存在用户拒绝；成功后旧 Cookie 与旧 Bearer token 立即 401，新密码可重新登录
+- POST /api/me/password ［已实现·T-128/T-133］　需登录（Cookie/Bearer）；body `{current_password, new_password}`；已有密码账号须校验当前密码；微信一键注册且尚未设置密码的账号（`password_hash` 为空）允许用空 `current_password` 设置初始密码（非空错误当前密码仍 400）；写入新 bcrypt 哈希、更新 `password_changed_at`、`token_version+1` 并清除 Cookie；成功 200 `{ok:true}`；当前密码错误 400 `invalid_current_password`，缺失参数 400 `invalid_params`，禁用/不存在用户拒绝；成功后旧 Cookie 与旧 Bearer token 立即 401，新密码可重新登录
 - POST /api/admin/users ［已实现·T-128/T-129］　需管理员（`auth.AdminOnly`）；body `{username, password, name?, role?}`（`role` 缺省 `user`，只允许 `admin`/`user`）；成功 201 返回 `{id, username, name, role, status}`（不含密码哈希/token_version）；自动创建 `user_<id>` schema 与全部业务表；用户名重复 409 `username_conflict`，非法/缺失参数 400 `invalid_params`，普通用户 403 `forbidden`
 - GET  /api/admin/users?q=&role=&status= ［已实现·T-129］　需管理员；`q` 模糊搜索用户名/显示名，`role=admin|user`、`status=active|disabled` 可筛选；返回用户摘要数组 `[{id, username, name, role, status, last_login_at, password_changed_at, created_at}]`，不返回密码哈希/token_version；非法筛选值 400 `invalid_params`
 - PUT  /api/admin/users/:id ［已实现·T-129］　需管理员；body 可含 `name` / `role` / `status` 任一或多项；返回更新后的用户摘要。保护规则：不能禁用自己（400 `cannot_disable_self`）；不能将最后一个启用管理员降级或禁用（400 `last_admin`）；用户不存在 404 `not_found`；非法角色/状态 400 `invalid_params`
@@ -974,7 +1002,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/register ［已实现·T-129］　公开（无需登录）；body `{username, password, name?}`；仅当开放自助注册时可用，创建普通用户（role=user、status=active）并自动初始化独立 `user_<id>` schema 与业务表，成功 201 返回 `{id, username, name, role, status}`（不返回密码哈希）；关闭时 403 `registration_disabled`；用户名重复 409 `username_conflict`；非法/缺失参数 400 `invalid_params`
 - GET  /api/admin/registration ［已实现·T-129］　需管理员；返回 `{enabled: boolean}`
 - PUT  /api/admin/registration ［已实现·T-129］　需管理员；body `{enabled: boolean}`；更新开放自助注册开关并立即生效，返回 `{enabled}`
-- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register`、`GET /api/version/check` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
+- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register`、`GET /api/version/check`、`GET /api/miniprogram/auth/config`、`POST /api/miniprogram/auth/wechat/login`、`GET /api/legal/docs`、`GET /api/legal/docs/:key`、`POST /api/contact/messages`、`GET /api/miniprogram/public/dates`、`GET /api/miniprogram/public/overview`、`GET /api/miniprogram/public/market`、`GET /api/miniprogram/public/stocks/search`、`GET /api/miniprogram/public/stocks/:code`、`GET /api/miniprogram/public/stocks/:code/bars` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
 
 ### 导出
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）
@@ -1062,6 +1090,10 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 主应用直接只读 `datasource` schema 聚合，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。
 - GET /api/market/overview　［已实现］　查询参数 `date`（可选，缺省最新交易日）；返回当日大盘全景 `{date, up, down, flat, suspended, limit_up, limit_down, limit_down_from_pool, up_buckets:[{label,count}], down_buckets:[{label,count}], suspended_stocks:[{code,name,reason,suspend_start,resume_date}], limit_up_stocks:[{code,name,board,pct_chg,consecutive_count,industry,reason,limit_type}], limit_down_stocks:[...], coverage:{bars,expected,bars_ratio,limit_pool_rows,limit_pool_ready,suspension_rows,bars_fetched_at,pool_fetched_at,complete}}`；`coverage` 用于前端提示数据是否完整（日线覆盖不足或池未采集时只统计已采集个股）；无当日 `daily_bars` 返回 422 `no_data`
 - GET /api/miniprogram/overview ［已实现·T-132］　需登录；小程序首页精简聚合 `{date, market:{date,up,down,flat,suspended,limit_up,limit_down,limit_down_from_pool,coverage_complete,bars_ratio}, metrics_date, metrics:[StrategyMetric]}`；`date` 可选（缺省最新交易日），无当日 `daily_bars` 返回 422 `no_data`，`date` 非法 400 `invalid_params`
+- GET /api/miniprogram/public/overview ［已实现·T-133］　公开；游客首页精简聚合 `{date, market:{date,up,down,flat,suspended,limit_up,limit_down,limit_down_from_pool,coverage_complete,bars_ratio}}`，不返回个人策略指标；date 参数规则同 overview
+- GET /api/miniprogram/public/market ［已实现·T-133］　公开；语义同 `GET /api/market/overview`（含涨跌停/停牌名单与覆盖信息）
+- GET /api/miniprogram/public/stocks/search、GET /api/miniprogram/public/stocks/:code、GET /api/miniprogram/public/stocks/:code/bars ［已实现·T-133］　公开；语义分别同 `/api/stocks/*`，只读公共行情，不含个人数据
+- GET /api/miniprogram/public/dates?limit= ［已实现·T-133］　公开；返回 `{dates:[{date,bars}], earliest, latest, total, reference_rows}`：仅列有 `daily_bars` 数据的交易日（按日期倒序，limit 1..1000 缺省 500），`bars` 为当日日线行数，`total` 为历史有数据交易日总数，`reference_rows` 为当前活跃证券数，用于前端日期选择器仅提供有数据日期并提示覆盖较少的交易日；limit 非法 400 `invalid_params`
   - 涨跌停清单与计数同源：清单由统计涨跌停的同一根 `daily_bars` 循环产出，`limit_up_stocks.length === limit_up`、`limit_down_stocks.length === limit_down`；排序：涨跌幅档位（北交所 30% > 创业板/科创板 20% > 主板 10%）优先，同档位内按 `consecutive_count` 降序，最后才比精确涨跌幅（涨停降序、跌停升序）；`consecutive_count` 仅在涨停池/跌停池提供该行时有值，价格推算的跌停为 `null`；`industry` 优先取 `limit_pool.industry`（上游池自带），为空时回退 `securities_industry`；`reason` / `limit_type` 来自 `limit_reason`（无采集或上游无原因时为空串）
   - 涨跌家数：按 `daily_bars.pct_chg` 正/负/零统计；停牌股当日无行情，计入 `flat`，并单独计入 `suspended`
   - 涨停家数：取 `limit_pool.status='limit_up'` 的代码集合（只统计当日有 `daily_bars` 的代码；日线未齐时 `coverage.complete=false`，前端提示涨跌停名单少于全市场）

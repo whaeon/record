@@ -1120,6 +1120,41 @@ func (r *DatasourceRepository) DailyBarCounts(ctx context.Context, from, to stri
 	return out, rows.Err()
 }
 
+// DailyBarDateStats lists dates that have stored daily bars, newest first,
+// together with the total number of distinct dates and the overall date span.
+func (r *DatasourceRepository) DailyBarDateStats(ctx context.Context, limit int) ([]model.DateBarCount, int, string, string, error) {
+	var total int
+	var earliest, latest string
+	if err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT COUNT(DISTINCT date), COALESCE(MIN(date), ''), COALESCE(MAX(date), '')
+		 FROM datasource.daily_bars`,
+	).Scan(&total, &earliest, &latest); err != nil {
+		return nil, 0, "", "", err
+	}
+	if total == 0 {
+		return []model.DateBarCount{}, 0, "", "", nil
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT date, COUNT(*) FROM datasource.daily_bars
+		 GROUP BY date ORDER BY date DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, 0, "", "", err
+	}
+	defer rows.Close()
+	out := make([]model.DateBarCount, 0, limit)
+	for rows.Next() {
+		var item model.DateBarCount
+		if err := rows.Scan(&item.Date, &item.Bars); err != nil {
+			return nil, 0, "", "", err
+		}
+		out = append(out, item)
+	}
+	return out, total, earliest, latest, rows.Err()
+}
+
 // ActiveSecurityCount returns the current active universe size.
 func (r *DatasourceRepository) ActiveSecurityCount(ctx context.Context) (int, error) {
 	var n int

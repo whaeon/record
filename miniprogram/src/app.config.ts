@@ -1,0 +1,27 @@
+export default defineAppConfig({
+  pages: [
+    "pages/index/index",
+    "pages/login/index",
+    "pages/profile/index",
+    "pages/metrics/index",
+    "pages/tracking/index",
+    "pages/strategy-manage/index",
+    "pages/backtests/index",
+    "pages/backtest-create/index",
+    "pages/backtest-detail/index",
+    "pages/stock-detail/index",
+    "pages/legal/index",
+    "pages/password/index",
+    "pages/notes/index",
+    "pages/note-detail/index",
+    "pages/profile-edit/index",
+    "pages/contact/index",
+  ],
+  window: {
+    backgroundTextStyle: "light",
+    navigationBarBackgroundColor: "#e9edf3",
+    navigationBarTitleText: "观澜",
+    navigationBarTextStyle: "black",
+    backgroundColor: "#e9edf3",
+  },
+})

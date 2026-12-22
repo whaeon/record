@@ -94,6 +94,24 @@ CREATE INDEX IF NOT EXISTS idx_app_versions_lookup
 	ON public.app_versions (app, platform, status, id DESC);
 `
 
+const contactMessagesDDL = `
+CREATE TABLE IF NOT EXISTS public.contact_messages (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	user_id INTEGER NOT NULL DEFAULT 0,
+	username TEXT NOT NULL DEFAULT '',
+	name TEXT NOT NULL DEFAULT '',
+	contact TEXT NOT NULL DEFAULT '',
+	category TEXT NOT NULL DEFAULT 'other',
+	content TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'read', 'resolved')),
+	admin_note TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_contact_messages_status
+	ON public.contact_messages (status, id DESC);
+`
+
 func Open(dsn string) (*sql.DB, error) {
 	var lastErr error
 	for attempt := 1; attempt <= maxConnectAttempts; attempt++ {
@@ -207,6 +225,9 @@ func EnsureAuthSchema(ctx context.Context, database *sql.DB) error {
 	}
 	if _, err := conn.ExecContext(ctx, appVersionsDDL); err != nil {
 		return fmt.Errorf("create app_versions table: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, contactMessagesDDL); err != nil {
+		return fmt.Errorf("create contact_messages table: %w", err)
 	}
 	return nil
 }

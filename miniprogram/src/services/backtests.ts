@@ -44,3 +44,7 @@ export function starBacktest(id: number, starred: boolean): Promise<BacktestRun>
     data: { starred },
   })
 }
+
+export function deleteBacktest(id: number): Promise<void> {
+  return request<unknown>({ path: `/api/backtests/${id}`, method: "DELETE" }).then(() => undefined)
+}

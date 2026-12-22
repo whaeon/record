@@ -136,7 +136,14 @@ func (s *UserService) ChangePassword(ctx context.Context, userID int64, currentP
 	if status != auth.StatusActive {
 		return fmt.Errorf("%w: user disabled", ErrInvalidUser)
 	}
-	if !auth.CheckPassword(hash, currentPassword) {
+	// Platform-created accounts (for example WeChat one-click registration)
+	// start without a password hash. An authenticated user may set an initial
+	// password once; afterwards the current password must be verified.
+	if hash != "" {
+		if !auth.CheckPassword(hash, currentPassword) {
+			return ErrInvalidCurrentPassword
+		}
+	} else if currentPassword != "" {
 		return ErrInvalidCurrentPassword
 	}
 	hashed, err := auth.HashPassword(newPassword)

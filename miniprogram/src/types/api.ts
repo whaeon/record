@@ -13,6 +13,22 @@ export interface LoginResponse extends Me {
   token: string
 }
 
+export interface WechatLoginResponse extends LoginResponse {
+  provider: "wechat" | "douyin"
+  registered: boolean
+}
+
+export interface PlatformProviderConfig {
+  available: boolean
+  configured: boolean
+  dev_login: boolean
+}
+
+export interface PlatformAuthConfig {
+  wechat: PlatformProviderConfig
+  douyin?: PlatformProviderConfig
+}
+
 export interface VersionCheckResult {
   app: "web" | "miniprogram"
   platform: "web" | "wechat"
@@ -66,6 +82,11 @@ export interface MiniOverview {
   market: MiniMarketSummary
   metrics_date: string
   metrics: StrategyMetric[]
+}
+
+export interface MiniPublicOverview {
+  date: string
+  market: MiniMarketSummary
 }
 
 export interface Strategy {
@@ -253,5 +274,178 @@ export interface ReviewNote {
   id: number
   date: string
   content: string
+  updated_at: string
+}
+
+export interface MarketBucket {
+  label: string
+  count: number
+}
+
+export interface LimitStock {
+  code: string
+  name: string
+  board: string
+  pct_chg: number
+  consecutive_count: number | null
+  industry: string
+  reason: string
+  limit_type: string
+}
+
+export interface SuspendedStock {
+  code: string
+  name: string
+  reason: string
+  suspend_start: string
+  resume_date: string
+}
+
+export interface MarketOverview {
+  date: string
+  up: number
+  down: number
+  flat: number
+  suspended: number
+  limit_up: number
+  limit_down: number
+  limit_down_from_pool: boolean
+  up_buckets: MarketBucket[]
+  down_buckets: MarketBucket[]
+  suspended_stocks: SuspendedStock[]
+  limit_up_stocks: LimitStock[]
+  limit_down_stocks: LimitStock[]
+  coverage: {
+    bars: number
+    expected: number
+    bars_ratio: number
+    limit_pool_rows: number
+    limit_pool_ready: boolean
+    suspension_rows: number
+    bars_fetched_at: string
+    pool_fetched_at: string
+    complete: boolean
+  }
+}
+
+export interface StockSearchRow {
+  code: string
+  name: string
+  board: string
+  close: number | null
+  pct_chg: number | null
+  turnover: number | null
+  amount: number | null
+  free_float_mktcap: number | null
+  free_float_turnover: number | null
+  is_limit_up: boolean
+  is_failed_limit: boolean
+  is_suspended: boolean
+  industry: string
+}
+
+export interface StockSearchResult {
+  date: string
+  rows: StockSearchRow[]
+}
+
+export interface StockSuspension {
+  is_suspended: boolean
+  suspend_start?: string
+  suspend_end?: string
+  suspend_duration?: string
+  reason?: string
+  market?: string
+  resume_date?: string
+}
+
+export interface StockDetail {
+  date: string
+  code: string
+  name: string
+  board: string
+  list_date: string
+  is_st: boolean
+  industry: string
+  open: number | null
+  high: number | null
+  low: number | null
+  close: number | null
+  pre_close: number | null
+  pct_chg: number | null
+  volume: number | null
+  amount: number | null
+  turnover: number | null
+  free_float_mktcap: number | null
+  free_float_turnover: number | null
+  limit_status: string
+  consecutive_count: number | null
+  suspension: StockSuspension | null
+}
+
+export interface StockBar {
+  date: string
+  open: number
+  high: number
+  low: number
+  close: number
+  pre_close: number
+  pct_chg: number
+  volume: number
+  amount: number
+  turnover: number | null
+}
+
+export interface StockBars {
+  code: string
+  from: string
+  to: string
+  bars: StockBar[]
+}
+
+export interface LegalSummary {
+  key: string
+  title: string
+  version: string
+  effective_date: string
+  summary: string
+}
+
+export interface LegalSection {
+  heading: string
+  paragraphs?: string[]
+  bullets?: string[]
+}
+
+export interface LegalDocument extends LegalSummary {
+  sections: LegalSection[]
+}
+
+
+export interface AvailableDate {
+  date: string
+  bars: number
+}
+
+export interface AvailableDatesResponse {
+  dates: AvailableDate[]
+  earliest: string
+  latest: string
+  total: number
+  reference_rows: number
+}
+
+
+export interface ContactMessage {
+  id: number
+  user_id: number
+  username: string
+  name: string
+  contact: string
+  category: "suggestion" | "bug" | "data" | "other"
+  content: string
+  status: "new" | "read" | "resolved"
+  admin_note: string
+  created_at: string
   updated_at: string
 }

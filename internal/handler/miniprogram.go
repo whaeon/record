@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -33,6 +34,47 @@ type miniProgramOverviewResponse struct {
 	Market      miniProgramMarketSummary `json:"market"`
 	MetricsDate string                   `json:"metrics_date"`
 	Metrics     []model.StrategyMetric   `json:"metrics"`
+}
+
+type miniProgramPublicOverviewResponse struct {
+	Date   string                   `json:"date"`
+	Market miniProgramMarketSummary `json:"market"`
+}
+
+// GetMiniProgramPublicOverview is the guest-accessible market summary used
+// before login. Personal metrics are intentionally omitted from this payload.
+func (h *Handler) GetMiniProgramPublicOverview(c *gin.Context) {
+	date := c.Query("date")
+	if date != "" {
+		if _, err := time.Parse("2006-01-02", date); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "date must be YYYY-MM-DD", "code": "invalid_params"})
+			return
+		}
+	}
+	overview, err := h.svc.Datasource().MarketOverview(c.Request.Context(), date)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "no daily bars available", "code": "no_data"})
+			return
+		}
+		writeDatasourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, miniProgramPublicOverviewResponse{
+		Date: overview.Date,
+		Market: miniProgramMarketSummary{
+			Date:              overview.Date,
+			Up:                overview.Up,
+			Down:              overview.Down,
+			Flat:              overview.Flat,
+			Suspended:         overview.Suspended,
+			LimitUp:           overview.LimitUp,
+			LimitDown:         overview.LimitDown,
+			LimitDownFromPool: overview.LimitDownFromPool,
+			CoverageComplete:  overview.Coverage.Complete,
+			BarsRatio:         overview.Coverage.BarsRatio,
+		},
+	})
 }
 
 // GetMiniProgramOverview is the compact home payload for the mini program. It
@@ -92,4 +134,28 @@ func (h *Handler) GetMiniProgramOverview(c *gin.Context) {
 		MetricsDate: metricsDate,
 		Metrics:     metrics,
 	})
+}
+
+// GetMiniProgramAvailableDates exposes data-backed trading dates for date
+// pickers. Only days with stored daily bars are returned; bars counts let the
+// client warn when a day has sparse history.
+func (h *Handler) GetMiniProgramAvailableDates(c *gin.Context) {
+	limit := 500
+	if raw := c.Query("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 || parsed > 1000 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be 1..1000", "code": "invalid_params"})
+			return
+		}
+		limit = parsed
+	}
+	res, err := h.svc.Datasource().AvailableDates(c.Request.Context(), limit)
+	if err != nil {
+		writeDatasourceError(c, err)
+		return
+	}
+	if res.Dates == nil {
+		res.Dates = []model.DateBarCount{}
+	}
+	c.JSON(http.StatusOK, res)
 }

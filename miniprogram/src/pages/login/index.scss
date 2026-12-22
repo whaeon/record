@@ -1,0 +1,98 @@
+.gl-auth-page {
+  position: relative;
+  min-height: 100vh;
+  padding: 42px 34px calc(48px + env(safe-area-inset-bottom));
+  overflow: hidden;
+  background:
+    radial-gradient(120% 62% at 50% -8%, rgba(255, 255, 255, 0.95), transparent 64%),
+    linear-gradient(180deg, var(--bg-top) 0%, var(--bg) 58%, var(--bg) 100%);
+}
+.gl-auth-ring {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  opacity: 0.7;
+}
+.gl-auth-ring.r1 { width: 640px; height: 640px; left: -240px; top: -280px; }
+.gl-auth-ring.r2 { width: 560px; height: 560px; right: -260px; top: 180px; opacity: 0.45; }
+.gl-auth-inner { position: relative; z-index: 2; }
+.gl-auth-brand { display: flex; align-items: center; gap: 16px; }
+.gl-auth-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 22px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+.gl-auth-wordmark { font-size: 34px; font-weight: 600; letter-spacing: -0.03em; color: var(--ink); }
+.gl-auth-hero { padding: 78px 4px 46px; }
+.gl-auth-eyebrow { font-family: var(--font-mono); font-size: 19px; letter-spacing: 0.12em; color: var(--ink-3); text-transform: uppercase; }
+.gl-auth-title { margin-top: 20px; font-size: 54px; line-height: 1.16; font-weight: 600; letter-spacing: -0.015em; color: var(--ink); }
+.gl-auth-desc { margin-top: 22px; font-size: 26px; line-height: 1.65; color: var(--ink-2); }
+
+.gl-auth-card {
+  padding: 30px;
+  border: 1px solid var(--line);
+  border-radius: 36px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(22px);
+}
+.gl-auth-tabs { margin-bottom: 26px; }
+.gl-auth-tabs .gl-segment { display: flex; width: 100%; }
+.gl-auth-tabs .gl-segment-item { flex: 1; padding: 14px 0; }
+.gl-auth-note { font-size: 23px; line-height: 1.65; color: var(--ink-3); }
+.gl-auth-field { margin-top: 22px; }
+.gl-auth-submit { margin-top: 28px; }
+.gl-auth-error { margin-top: 20px; padding: 18px 22px; border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); font-size: 24px; line-height: 1.6; }
+
+.gl-auth-agree {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 28px;
+  padding: 0 8px;
+  font-size: 22px;
+  line-height: 1.7;
+  color: var(--ink-3);
+}
+.gl-auth-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  margin-top: 4px;
+  border: 2px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 21px;
+  line-height: 1;
+  color: var(--accent-ink);
+}
+.gl-auth-check.checked { border-color: var(--accent); background: var(--accent); }
+.gl-auth-agree-text { min-width: 0; flex: 1; }
+.gl-auth-link { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.gl-auth-foot {
+  margin-top: 28px;
+  padding: 0 16px;
+  text-align: center;
+  font-size: 20px;
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+@media (prefers-color-scheme: dark) {
+  .gl-auth-page {
+    background:
+      radial-gradient(100% 48% at 50% -6%, rgba(255, 255, 255, 0.055), transparent 62%),
+      linear-gradient(180deg, var(--bg-top) 0%, var(--bg) 58%, var(--bg) 100%);
+  }
+}

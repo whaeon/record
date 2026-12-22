@@ -66,6 +66,12 @@ services:
       ARCHIVE_DIR: /archive
       DATASOURCE_URL: http://datasource:8090
       PARSER_URL: http://parser:8091
+      # 微信小程序登录（T-133）：真实环境填 WECHAT_APPID/WECHAT_SECRET；
+      # 本地 DevTools 无真实凭证时可设 WECHAT_DEV_LOGIN=true 使用稳定 dev_id 登录。
+      WECHAT_APPID: ${WECHAT_APPID:-}
+      WECHAT_SECRET: ${WECHAT_SECRET:-}
+      WECHAT_DEV_LOGIN: ${WECHAT_DEV_LOGIN:-}
+      WECHAT_API_BASE: ${WECHAT_API_BASE:-}
       # Runtime outbound proxy (optional), separate from the build-time one.
       # A container cannot reach the host's 127.0.0.1, so use
       # http://host.docker.internal:<port> (mapped below) or a LAN address.

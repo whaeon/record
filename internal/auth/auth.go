@@ -137,6 +137,21 @@ func (a *CookieAuth) HandleLogout(c *gin.Context) {
 	c.Status(http.StatusOK)
 }
 
+// IssueLoginToken signs a normal session token for an already authenticated
+// platform identity (mini program login) and records the login timestamp.
+func (a *CookieAuth) IssueLoginToken(ctx context.Context, userID, tokenVersion int64) (string, error) {
+	token, err := issueToken(a.secret, userID, tokenVersion, time.Now().Add(sessionTTL))
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := a.db.ExecContext(ctx,
+		`UPDATE public.users SET last_login_at = $1 WHERE id = $2`, now, userID); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
 func (a *CookieAuth) HandleMe(c *gin.Context) {
 	u, err := a.CurrentUser(c)
 	if err != nil || u == nil {

@@ -996,6 +996,26 @@ func (s *DatasourceService) GetStock(ctx context.Context, code, date string) (mo
 // the pct_chg distribution buckets (left-closed right-open, >10 includes
 // limit-ups) and the suspended-stock list. When date is empty it resolves the
 // latest trading date first. Returns sql.ErrNoRows when the date has no bars.
+// AvailableDates reports historical trading days that actually have daily
+// bars so clients can constrain date pickers and flag low-coverage days.
+func (s *DatasourceService) AvailableDates(ctx context.Context, limit int) (model.AvailableDates, error) {
+	if s == nil || s.runs == nil {
+		return model.AvailableDates{}, ErrDatasourceUnavailable
+	}
+	dates, total, earliest, latest, err := s.runs.DailyBarDateStats(ctx, limit)
+	if err != nil {
+		return model.AvailableDates{}, err
+	}
+	reference, err := s.runs.ActiveSecurityCount(ctx)
+	if err != nil {
+		reference = 0
+	}
+	return model.AvailableDates{
+		Dates: dates, Earliest: earliest, Latest: latest,
+		Total: total, ReferenceRows: reference,
+	}, nil
+}
+
 func (s *DatasourceService) MarketOverview(ctx context.Context, date string) (model.MarketOverview, error) {
 	if date == "" {
 		latest, err := s.runs.LatestTradingDate(ctx)
