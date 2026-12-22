@@ -78,13 +78,37 @@ docker run --rm -v "$PWD":/app -w /app node:22-bookworm sh -c "npm run build:tt"
 - 微信小程序：`miniprogram/dist/weapp/`
 - 抖音小程序：`miniprogram/dist/tt/`
 
-构建期 API 地址通过环境变量 `API_BASE_URL` 注入，默认 `http://127.0.0.1:8080`：
+### 构建环境地址
+
+小程序运行时界面不提供服务器地址或环境切换入口，API 地址由构建期预设决定（`config/env.js`）：
+
+| 环境 | 预设地址 | 用途 |
+|---|---|---|
+| `local` | `http://127.0.0.1:8080` | 本机微信开发者工具模拟器 |
+| `lan` | `http://10.0.0.114:8080` | 真机局域网测试（手机与开发机在同一局域网） |
+| `prod` | `https://your-domain.example.com` | 实际上线地址占位，发布前替换为已备案并配置到小程序合法域名的 HTTPS 地址 |
+| `custom` | 环境变量 `API_BASE_URL` | 临时指定其他地址 |
+
+常用命令：
 
 ```bash
-docker run --rm -v "$PWD":/app -w /app -e API_BASE_URL=https://api.example.com node:22-bookworm sh -c "npm run build:weapp"
+# 本地模拟器（127.0.0.1）
+docker run --rm -v "$PWD":/app -w /app node:22-bookworm sh -c "npm run build:weapp:local"
+
+# 真机局域网测试（10.0.0.114）
+docker run --rm -v "$PWD":/app -w /app node:22-bookworm sh -c "npm run build:weapp:lan"
+
+# 生产构建（替换 config/env.js 中的 prod 占位地址后执行，或直接覆盖 API_BASE_URL）
+docker run --rm -v "$PWD":/app -w /app -e API_BASE_URL=https://api.example.com node:22-bookworm sh -c "npm run build:weapp:custom"
+
+# 抖音目标同样支持环境后缀
+npm run build:tt:local
+npm run build:tt:lan
+npm run build:tt:prod
 ```
 
-小程序运行时界面不提供服务器地址或环境切换入口。开发/生产切换通过构建配置完成。
+- 真机局域网测试前确认：后端监听 `0.0.0.0:8080`（Docker compose 已映射 8080 端口）、手机与电脑在同一局域网、Windows 防火墙允许 8080 端口入站；若开发机局域网 IP 变化，请修改 `config/env.js` 的 `lan` 预设。
+- 真机/微信开发者工具调试时需在「详情 → 本地设置」勾选「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」；正式上线必须替换 `prod` 占位地址为已配置到小程序后台的 HTTPS 合法域名。
 
 ## 微信开发者工具启动
 
@@ -107,7 +131,7 @@ docker run --rm -v "$PWD":/app -w /app -e API_BASE_URL=https://api.example.com n
    - 勾选「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」（仅本地开发）
    - 基础库建议 3.7.12 或与 `project.config.json` 一致
 
-5. 构建时若 API 不在 `http://127.0.0.1:8080`，使用 `API_BASE_URL` 重新构建。模拟器访问宿主机 API 注意端口可通；真机调试应使用局域网地址或受信任 HTTPS 域名。
+5. 模拟器测试使用 `build:weapp:local`（`127.0.0.1`）；真机局域网测试使用 `build:weapp:lan`（`10.0.0.114`），并保持本地后端与手机同一局域网、8080 端口可访问。
 
 ### 本地微信登录联调
 

@@ -1,3 +1,5 @@
+const { resolveApiBase } = require('./env')
+
 const argv = process.argv.join(' ')
 const target = process.env.TARO_ENV || (argv.includes('--type tt') ? 'tt' : argv.includes('--type h5') ? 'h5' : 'weapp')
 
@@ -15,7 +17,7 @@ const config = {
   outputRoot: `dist/${target}`,
   plugins: [],
   defineConstants: {
-    API_BASE_URL: JSON.stringify(process.env.API_BASE_URL || 'http://127.0.0.1:8080'),
+    API_BASE_URL: JSON.stringify(resolveApiBase()),
   },
   copy: {
     patterns: [],
