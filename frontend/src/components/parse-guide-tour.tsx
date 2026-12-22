@@ -83,7 +83,7 @@ export function ParseConfigExample() {
         </button>
       </div>
 
-      <div className="rounded-md border border-sky-500/20 bg-[var(--ui-surface-subtle)] p-2.5">
+      <div className="rounded-md border border-info/20 bg-[var(--ui-surface-subtle)] p-2.5">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <span className="text-[11px] font-medium text-foreground">{isFirst ? "首板（今日首板）" : "昨日首板"}</span>
           <span className="rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-medium text-success">
@@ -157,7 +157,7 @@ export function ParseConfigExample() {
       </div>
 
       {isFirst ? (
-        <div className="rounded-md border border-emerald-500/25 bg-emerald-500/[0.04] p-2 text-[11px] leading-5">
+        <div className="rounded-md border border-success/25 bg-success/5 p-2 text-[11px] leading-5">
           <div className="font-medium text-foreground">配好后对比（用测试框验证）</div>
           <div className="mt-1 text-muted-foreground">
             输入：<span className="font-mono text-foreground">首板，非ST，股价低于25</span>
@@ -173,7 +173,7 @@ export function ParseConfigExample() {
           </div>
         </div>
       ) : (
-        <div className="rounded-md border border-emerald-500/25 bg-emerald-500/[0.04] p-2 text-[11px] leading-5">
+        <div className="rounded-md border border-success/25 bg-success/5 p-2 text-[11px] leading-5">
           <div className="font-medium text-foreground">配好后对比（用测试框验证）</div>
           <div className="mt-1 text-muted-foreground">
             输入：<span className="font-mono text-foreground">昨日首板，非ST</span>
@@ -375,7 +375,7 @@ export function ParseGuideTour({
     tipTop = clamp(tipTop, margin, viewport.height - tipHeight - margin)
   }
 
-  const shadeClass = "pointer-events-auto fixed z-[70] bg-slate-950/65 transition-all duration-150"
+  const shadeClass = "pointer-events-auto fixed z-[70] bg-black/55 transition-all duration-150"
   const right = Math.max(0, viewport.width - (rect ? rect.left + rect.width : 0))
   const bottom = Math.max(0, viewport.height - (rect ? rect.top + rect.height : 0))
 
@@ -426,7 +426,7 @@ export function ParseGuideTour({
             }}
           />
           <div
-            className="pointer-events-none fixed z-[70] rounded-lg ring-2 ring-sky-400 ring-offset-2 ring-offset-slate-950/20 transition-all duration-150"
+            className="pointer-events-none fixed z-[70] rounded-[12px] ring-2 ring-info ring-offset-2 ring-offset-[var(--ui-bg)] transition-all duration-150"
             style={{
               left: rect.left - 4,
               top: rect.top - 4,
@@ -436,12 +436,12 @@ export function ParseGuideTour({
           />
         </>
       ) : (
-        <div className="pointer-events-auto fixed inset-0 z-[70] bg-slate-950/65" />
+        <div className="pointer-events-auto fixed inset-0 z-[70] bg-black/55" />
       )}
 
       <div
         ref={tipRef}
-        className="pointer-events-auto fixed z-[71] flex max-h-[calc(100dvh-1.5rem)] w-[min(25rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-sky-400/40 bg-popover text-popover-foreground shadow-2xl"
+        className="pointer-events-auto fixed z-[71] flex max-h-[calc(100dvh-1.5rem)] w-[min(25rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-[20px] border border-border bg-popover text-popover-foreground shadow-[var(--ui-shadow-lg)] backdrop-blur-xl"
         style={{ left: tipLeft, top: tipTop }}
       >
         <div className="flex shrink-0 items-start justify-between gap-3 px-4 pt-4 pb-2">
@@ -467,7 +467,7 @@ export function ParseGuideTour({
           <div className="space-y-1.5">{step.body}</div>
 
           {step.example ? (
-            <div className="mt-3 rounded-md border border-sky-500/20 bg-sky-500/[0.04] px-2.5 py-2 text-foreground">
+            <div className="mt-3 rounded-md border border-info/20 bg-info/[0.04] px-2.5 py-2 text-foreground">
               <div className="font-mono text-[11px] leading-5 break-words whitespace-pre-wrap">
                 {step.example}
               </div>
@@ -483,7 +483,7 @@ export function ParseGuideTour({
           ) : null}
 
           {missing && step.target ? (
-            <div className="mt-3 rounded-md border border-warning/30 bg-amber-500/5 px-2.5 py-2 text-[11px] leading-5 text-warning">
+            <div className="mt-3 rounded-md border border-warning/30 bg-warning/5 px-2.5 py-2 text-[11px] leading-5 text-warning">
               当前页面没有找到这个区域（可能还没创建草稿或列表为空），按上面的文字说明操作即可。
             </div>
           ) : null}
@@ -496,7 +496,7 @@ export function ParseGuideTour({
                 key={i}
                 className={cn(
                   "h-1.5 rounded-full transition-all",
-                  i === index ? "w-5 bg-sky-500" : "w-1.5 bg-muted-foreground/30"
+                  i === index ? "w-5 bg-info" : "w-1.5 bg-[var(--ui-surface-subtle)]-foreground/30"
                 )}
               />
             ))}

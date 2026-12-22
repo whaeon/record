@@ -144,7 +144,7 @@ function FailureRow({
         {kind?.label ?? failure.error_code ?? "采集失败"}
       </span>
       {failure.expired && !acknowledged ? (
-        <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+        <span className="rounded bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 text-[11px] text-muted-foreground">
           历史（不计入需关注）
         </span>
       ) : null}
@@ -219,7 +219,7 @@ function TestConnectionPanel({ dataset, summary }: { dataset: string; summary?: 
                 value={params[p] ?? ""}
                 placeholder={p === "date" ? "YYYY-MM-DD" : p}
                 onChange={(e) => setParams((prev) => ({ ...prev, [p]: e.target.value }))}
-                className="h-8 w-40 rounded-lg border border-border bg-background px-2 text-sm tabular-nums max-md:h-9 max-md:w-full"
+                className="h-8 w-40 rounded-full border border-border bg-[var(--ui-surface-subtle)] px-3 text-sm tabular-nums max-md:h-9 max-md:w-full"
               />
             </div>
           ))
@@ -234,9 +234,9 @@ function TestConnectionPanel({ dataset, summary }: { dataset: string; summary?: 
       </p>
 
       {result ? (
-        <div className="space-y-2 rounded-lg border p-3 text-sm">
+        <div className="space-y-2 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-3 text-sm">
           <div className="flex flex-wrap items-center gap-3">
-            <span className={result.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}>
+            <span className={result.ok ? "text-success" : "text-destructive"}>
               {result.ok ? "成功" : "失败"}
             </span>
             <span className="text-muted-foreground">{result.elapsed_ms} ms</span>
@@ -502,27 +502,27 @@ export default function DatasetDetailPage() {
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto max-md:space-y-3 max-md:pb-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 max-md:gap-2">
-        <div className="space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-3 max-md:gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
           <Link
             to="/datasource"
-            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border bg-[var(--ui-surface-subtle)] px-3 text-xs text-muted-foreground transition-colors hover:bg-[var(--ui-surface-hover)] hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" />
             数据健康
           </Link>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-semibold">{title}</h1>
-            <span className="text-sm text-muted-foreground">（{dataset}）</span>
+          <h1 className="shrink-0 whitespace-nowrap font-heading text-[20px] leading-tight font-semibold tracking-[-0.03em] text-foreground md:text-[22px]">
+            {title}
+          </h1>
+          <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground">
+            ({dataset})
+          </span>
+          <span className="shrink-0">
             <HealthBadge state={state} />
-          </div>
-          <p className="text-sm text-muted-foreground">{purpose || "暂无用途说明"}</p>
-          {datasetShortLabel(dataset) === dataset ? (
-            <p className="inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400">
-              <AlertTriangle className="size-3" />
-              元数据暂不可用，暂以原始标识显示。
-            </p>
-          ) : null}
+          </span>
+          <p className="min-w-0 flex-1 basis-48 truncate text-xs leading-5 whitespace-nowrap text-muted-foreground">
+            {purpose || "暂无用途说明"}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 max-md:w-full">
           <Button
@@ -557,8 +557,15 @@ export default function DatasetDetailPage() {
         </div>
       </div>
 
+      {datasetShortLabel(dataset) === dataset ? (
+        <p className="inline-flex items-center gap-1 rounded-full border border-warning/30 bg-warning/10 px-2.5 py-1 text-[11px] text-warning">
+          <AlertTriangle className="size-3" />
+          元数据暂不可用，暂以原始标识显示。
+        </p>
+      ) : null}
+
       {loadError ? (
-        <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <div className="flex items-start gap-2 rounded-[16px] border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>
             数据源暂不可用，无法刷新覆盖状态；下面是最近一次成功加载的结果。
@@ -574,7 +581,7 @@ export default function DatasetDetailPage() {
       ) : null}
 
       {activeJob ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-sky-500/10 px-3 py-2 text-xs text-sky-700 dark:text-sky-400">
+        <div className="flex flex-wrap items-center gap-2 rounded-[16px] border border-info/25 bg-info/10 px-3 py-2 text-xs text-info">
           <Loader2 className="size-3.5 animate-spin" />
           回填作业 #{activeJob.id} 进行中：{activeJob.done_units}/{activeJob.total_units} 单元
           {activeJob.current_unit ? ` · 当前 ${activeJob.current_unit}` : ""}
@@ -591,7 +598,7 @@ export default function DatasetDetailPage() {
         </div>
       ) : null}
 
-      <div className="flex gap-1 overflow-x-auto border-b">
+      <div className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-full border border-border bg-[var(--ui-surface-subtle)] p-1">
         {(
           [
             { key: "overview", label: "概览" },
@@ -604,10 +611,10 @@ export default function DatasetDetailPage() {
             type="button"
             onClick={() => setTab(t.key)}
             className={cn(
-              "-mb-px shrink-0 border-b-2 px-3 py-2 text-sm md:py-1.5",
+              "shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors",
               tab === t.key
-                ? "border-primary font-medium text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
+                ? "bg-primary text-primary-foreground shadow-[var(--gx-cta-shadow)]"
+                : "text-muted-foreground hover:bg-[var(--ui-surface-hover)] hover:text-foreground"
             )}
           >
             {t.label}
@@ -617,7 +624,7 @@ export default function DatasetDetailPage() {
 
       {tab === "overview" ? (
         <div className="space-y-4">
-          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10 max-md:px-3 max-md:py-3">
+          <div className="rounded-[20px] border border-border bg-card px-4 py-4 backdrop-blur-xl shadow-[var(--gx-shadow-xs)] max-md:px-3 max-md:py-3">
             <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 xl:grid-cols-4 max-md:gap-x-3 max-md:gap-y-2">
               {coverage?.snapshot ? (
                 <>
@@ -645,7 +652,7 @@ export default function DatasetDetailPage() {
                   <InfoRow label="本次变化">
                     {coverage.snapshot_date ? (
                       <span className="tabular-nums">
-                        <span className="text-emerald-600 dark:text-emerald-400">
+                        <span className="text-success">
                           +{coverage.snapshot_added}
                         </span>
                         <span className="text-muted-foreground"> / </span>
@@ -740,7 +747,7 @@ export default function DatasetDetailPage() {
                   {coverage.recent_missing.map((d) => (
                     <span
                       key={d}
-                      className="rounded bg-amber-500/10 px-1.5 py-0.5 text-xs tabular-nums text-amber-700 dark:text-amber-400"
+                      className="rounded bg-warning/10 px-1.5 py-0.5 text-xs tabular-nums text-warning"
                     >
                       {d}
                     </span>
@@ -751,7 +758,7 @@ export default function DatasetDetailPage() {
           </div>
 
           {coverage?.snapshot && changes ? (
-            <div className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+            <div className="overflow-hidden rounded-[20px] border border-border bg-card backdrop-blur-xl shadow-[var(--gx-shadow-xs)]">
               <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
                 <Database className="size-3.5 text-muted-foreground" />
                 <span className="text-xs font-medium">快照变化</span>
@@ -805,7 +812,7 @@ export default function DatasetDetailPage() {
             </div>
           ) : null}
 
-          <div className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+          <div className="overflow-hidden rounded-[20px] border border-border bg-card backdrop-blur-xl shadow-[var(--gx-shadow-xs)]">
             <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
               <History className="size-3.5 text-muted-foreground" />
               <span className="text-xs font-medium">最近采集请求</span>
@@ -838,7 +845,7 @@ export default function DatasetDetailPage() {
                       <span
                         className={
                           run.status === "success"
-                            ? "text-emerald-600 dark:text-emerald-400"
+                            ? "text-success"
                             : "text-destructive"
                         }
                       >
@@ -857,7 +864,7 @@ export default function DatasetDetailPage() {
           </div>
 
           {failures && (failures.unresolved.length > 0 || failures.acknowledged.length > 0) ? (
-            <div className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+            <div className="overflow-hidden rounded-[20px] border border-border bg-card backdrop-blur-xl shadow-[var(--gx-shadow-xs)]">
               <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
                 <AlertTriangle className="size-3.5 text-muted-foreground" />
                 <span className="text-xs font-medium">失败处理</span>
@@ -886,7 +893,7 @@ export default function DatasetDetailPage() {
                     value={ackNote}
                     onChange={(e) => setAckNote(e.target.value)}
                     placeholder="可选，例如「上游保留窗口外，不再追补」"
-                    className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs max-md:h-9"
+                    className="h-7 flex-1 rounded-full border border-border bg-[var(--ui-surface-subtle)] px-2.5 text-xs max-md:h-9"
                   />
                 </div>
               ) : null}
@@ -938,7 +945,7 @@ export default function DatasetDetailPage() {
       ) : null}
 
       {tab === "data" ? (
-        <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10 max-md:px-3 max-md:py-3">
+        <div className="rounded-[20px] border border-border bg-card px-4 py-4 backdrop-blur-xl shadow-[var(--gx-shadow-xs)] max-md:px-3 max-md:py-3">
           <DataBrowser
             dataset={dataset}
             summary={summary}
@@ -949,7 +956,7 @@ export default function DatasetDetailPage() {
 
       {tab === "advanced" ? (
         <div className="space-y-4">
-          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10 max-md:px-3 max-md:py-3">
+          <div className="rounded-[20px] border border-border bg-card px-4 py-4 backdrop-blur-xl shadow-[var(--gx-shadow-xs)] max-md:px-3 max-md:py-3">
             <div className="mb-2 text-xs font-medium">源优先级与能力</div>
             <p className="mb-3 text-[11px] text-muted-foreground">
               采集按以下顺序回退；熔断中的源会自动跳过，恢复后回到原顺序。仅调试时才允许临时钉源。
@@ -965,19 +972,19 @@ export default function DatasetDetailPage() {
                   return (
                     <div
                       key={source}
-                      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-2.5 py-1.5 text-xs"
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[14px] border border-border bg-[var(--ui-surface-subtle)] px-2.5 py-1.5 text-xs"
                     >
                       <span className="w-4 text-muted-foreground tabular-nums">{i + 1}</span>
                       <span className="font-medium">{sourceLabel(source)}</span>
                       <span className="text-muted-foreground">（{source}）</span>
-                      <span className={entry?.supported ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}>
+                      <span className={entry?.supported ? "text-success" : "text-muted-foreground"}>
                         {entry?.supported ? "支持" : "未声明支持"}
                       </span>
                       {entry?.params?.length ? (
                         <span className="text-muted-foreground">参数 {entry.params.join(", ")}</span>
                       ) : null}
                       {open ? (
-                        <span className="text-amber-600 dark:text-amber-400">
+                        <span className="text-warning">
                           熔断冷却中（连续失败 {breaker?.failures ?? 0} 次）
                         </span>
                       ) : null}
@@ -1045,7 +1052,7 @@ export default function DatasetDetailPage() {
                                   key={s}
                                   className={
                                     supported
-                                      ? "px-2 text-emerald-600 dark:text-emerald-400"
+                                      ? "px-2 text-success"
                                       : "px-2 text-muted-foreground"
                                   }
                                 >
@@ -1066,7 +1073,7 @@ export default function DatasetDetailPage() {
             ) : null}
           </div>
 
-          <div className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10 max-md:px-3 max-md:py-2.5">
+          <div className="rounded-[20px] border border-border bg-card px-4 py-4 backdrop-blur-xl shadow-[var(--gx-shadow-xs)] max-md:px-3 max-md:py-2.5">
             <div className="mb-2 text-xs font-medium">测试连接（调试）</div>
             <TestConnectionPanel dataset={dataset} summary={summary} />
           </div>

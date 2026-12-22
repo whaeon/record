@@ -201,11 +201,11 @@ function todayStatusText(
         : 0
     return {
       text: `回填 ${activeJob.done_units}/${activeJob.total_units}（${pct}%）`,
-      className: "text-sky-600 dark:text-sky-400",
+      className: "text-info",
     }
   }
   if (state === "collecting") {
-    return { text: "自动采集中", className: "text-sky-600 dark:text-sky-400" }
+    return { text: "自动采集中", className: "text-info" }
   }
   if (coverage.status === "failed") {
     return { text: "采集失败", className: "text-destructive" }
@@ -214,25 +214,25 @@ function todayStatusText(
     if (coverage.status === "missing") {
       return {
         text: coverage.snapshot_date ? "需更新" : "未采集",
-        className: "text-amber-600 dark:text-amber-400",
+        className: "text-warning",
       }
     }
-    return { text: "快照已更新", className: "text-emerald-600 dark:text-emerald-400" }
+    return { text: "快照已更新", className: "text-success" }
   }
   if (coverage.status === "no_data") {
-    return { text: "上游无数据", className: "text-amber-600 dark:text-amber-400" }
+    return { text: "上游无数据", className: "text-warning" }
   }
   if (coverage.status === "missing") {
     const missingToday = coverage.recent_missing.includes(target)
     const missingCount = coverage.recent_missing.length
     return {
       text: missingToday || missingCount === 0 ? "待采集" : `缺 ${missingCount} 天`,
-      className: "text-amber-600 dark:text-amber-400",
+      className: "text-warning",
     }
   }
   return {
     text: coverage.snapshot ? "快照已就绪" : "已采集",
-    className: "text-emerald-600 dark:text-emerald-400",
+    className: "text-success",
   }
 }
 
@@ -242,7 +242,7 @@ function errorSummary(coverage: DatasetCoverage): { text: string; className: str
       text: coverage.last_attempt_at
         ? `上游无数据 · ${timeLabel(coverage.last_attempt_at)}`
         : "上游无数据",
-      className: "text-amber-600 dark:text-amber-400",
+      className: "text-warning",
     }
   }
   if (coverage.last_error_code) {
@@ -310,7 +310,7 @@ function QuickLink({
   return (
     <Link
       to={to}
-      className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5 text-sm transition-colors hover:bg-muted/50"
+      className="site-panel-hover flex items-center gap-3 rounded-[18px] border border-border bg-card px-3 py-2.5 text-sm backdrop-blur-xl transition-colors hover:bg-[var(--ui-surface-hover)]"
     >
       <Icon className="size-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1">
@@ -734,7 +734,7 @@ export default function DatasourcePage() {
       {/* Hints are one-liners on purpose: rate limits and breakers are context,
           not per-dataset failures. */}
       {loadError ? (
-        <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <div className="flex items-start gap-2 rounded-[16px] border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>
             数据源暂不可用，无法刷新覆盖状态；下面是最近一次成功加载的结果。
@@ -750,7 +750,7 @@ export default function DatasourcePage() {
       ) : null}
 
       {limited && rateLimit ? (
-        <div className="flex items-center gap-2 rounded-lg border bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+        <div className="flex items-center gap-2 rounded-[16px] border border-warning/25 bg-warning/10 px-3 py-2 text-xs text-warning">
           <AlertTriangle className="size-3.5 shrink-0" />
           上游限流中，退避剩余 {Math.max(0, Math.round(rateLimit.backoff_remaining_seconds))} 秒；
           只影响采集速度，不代表数据错误。
@@ -758,7 +758,7 @@ export default function DatasourcePage() {
       ) : null}
 
       {openBreakers.length > 0 ? (
-        <div className="flex items-center gap-2 rounded-lg border bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+        <div className="flex items-center gap-2 rounded-[16px] border border-warning/25 bg-warning/10 px-3 py-2 text-xs text-warning">
           <ShieldAlert className="size-3.5 shrink-0" />
           数据源熔断冷却中：{openBreakers.join("、")}。冷却结束会自动恢复，暂时会走备用源。
         </div>
@@ -767,10 +767,10 @@ export default function DatasourcePage() {
       {sessionHint ? (
         <div
           className={cn(
-            "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+            "flex items-center gap-2 rounded-[16px] border border-border px-3 py-2 text-xs",
             sessionHint.tone === "sky"
-              ? "bg-sky-500/10 text-sky-700 dark:text-sky-400"
-              : "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+              ? "bg-info/10 text-info"
+              : "bg-warning/10 text-warning"
           )}
         >
           {sessionHint.tone === "sky" ? (
@@ -783,7 +783,7 @@ export default function DatasourcePage() {
       ) : null}
 
       {auto ? (
-        <div className="rounded-lg border px-3 py-2.5">
+        <div className="site-glass-soft rounded-[18px] px-3 py-2.5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <div className="flex items-center gap-2 text-xs font-medium">
               <History className="size-3.5" />
@@ -793,12 +793,12 @@ export default function DatasourcePage() {
               className={cn(
                 "rounded px-1.5 py-0.5 text-[11px]",
                 !auto.enabled
-                  ? "bg-muted text-muted-foreground"
+                  ? "bg-[var(--ui-surface-subtle)] text-muted-foreground"
                   : auto.paused
-                    ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                    ? "bg-warning/10 text-warning"
                     : auto.window_active
-                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                      : "bg-sky-500/10 text-sky-700 dark:text-sky-400"
+                      ? "bg-success/10 text-success"
+                      : "bg-info/10 text-info"
               )}
             >
               {!auto.enabled
@@ -852,20 +852,20 @@ export default function DatasourcePage() {
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1">
-          <span className="size-2 rounded-full bg-emerald-500" /> 正常 {counts.ok}
+          <span className="size-2 rounded-full bg-success" /> 正常 {counts.ok}
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="size-2 rounded-full bg-amber-500" /> 缺失/需更新 {counts.missing}
+          <span className="size-2 rounded-full bg-warning" /> 缺失/需更新 {counts.missing}
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="size-2 rounded-full bg-sky-500" /> 采集中 {counts.collecting}
+          <span className="size-2 rounded-full bg-info" /> 采集中 {counts.collecting}
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="size-2 rounded-full bg-destructive" /> 需关注 {counts.attention}
         </span>
       </div>
 
-      <div className="overflow-hidden rounded-xl bg-card text-sm ring-1 ring-foreground/10">
+      <div className="overflow-hidden rounded-[20px] border border-border bg-card text-sm backdrop-blur-xl shadow-[var(--gx-shadow-xs)]">
         <div className="divide-y">
           {rows.length === 0 ? (
             <div className="px-4 py-8 text-center text-sm text-muted-foreground">
@@ -883,9 +883,9 @@ export default function DatasourcePage() {
                   className={cn(
                     "flex flex-col gap-3 px-4 py-4 xl:flex-row xl:items-center max-md:gap-2 max-md:px-3 max-md:py-3",
                     row.state === "attention" && "border-l-4 border-l-destructive/70",
-                    row.state === "missing" && "border-l-4 border-l-amber-500/70",
-                    row.state === "collecting" && "border-l-4 border-l-sky-500/70",
-                    row.state === "ok" && "border-l-4 border-l-emerald-500/40"
+                    row.state === "missing" && "border-l-4 border-l-warning/70",
+                    row.state === "collecting" && "border-l-4 border-l-info/70",
+                    row.state === "ok" && "border-l-4 border-l-success/40"
                   )}
                 >
                   <div className="min-w-0 xl:w-56 xl:shrink-0">
@@ -935,11 +935,11 @@ export default function DatasourcePage() {
 
                         <Field
                           label="本次变化"
-                          className="xl:border-l xl:border-border/60 xl:pl-5"
+                          className="xl:border-l xl:border-border xl:pl-5"
                         >
                           {cov.snapshot_date ? (
                             <span className="tabular-nums text-xs">
-                              <span className="text-emerald-600 dark:text-emerald-400">
+                              <span className="text-success">
                                 +{cov.snapshot_added}
                               </span>
                               <span className="text-muted-foreground"> / </span>
@@ -983,7 +983,7 @@ export default function DatasourcePage() {
 
                         <Field
                           label="今日状态"
-                          className="xl:border-l xl:border-border/60 xl:pl-5"
+                          className="xl:border-l xl:border-border xl:pl-5"
                         >
                           <span className={status.className}>{status.text}</span>
                         </Field>
@@ -1113,7 +1113,7 @@ export default function DatasourcePage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <HealthBadge state={reasonRow.state} />
                   {reasonRow.activeJob ? (
-                    <span className="text-xs text-sky-600 dark:text-sky-400">
+                    <span className="text-xs text-info">
                       作业 #{reasonRow.activeJob.id} · {reasonRow.activeJob.done_units}/
                       {reasonRow.activeJob.total_units} 单元
                     </span>
@@ -1169,7 +1169,7 @@ export default function DatasourcePage() {
 
                 {reasonRow.coverage.unresolved_failed > 0 ||
                 reasonRow.coverage.acknowledged_failed > 0 ? (
-                  <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+                  <div className="space-y-2 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] p-3">
                     <div className="text-xs text-muted-foreground">
                       未解决失败 {reasonRow.coverage.unresolved_failed} 天
                       {reasonRow.coverage.expired_failed > 0
@@ -1228,7 +1228,7 @@ export default function DatasourcePage() {
                       {reasonRow.coverage.recent_missing.map((d) => (
                         <span
                           key={d}
-                          className="rounded bg-amber-500/10 px-1.5 py-0.5 text-xs tabular-nums text-amber-700 dark:text-amber-400"
+                          className="rounded bg-warning/10 px-1.5 py-0.5 text-xs tabular-nums text-warning"
                         >
                           {d}
                         </span>

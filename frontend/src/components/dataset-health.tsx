@@ -34,7 +34,7 @@ export function HealthBadge({ state, snapshot }: { state: HealthState; snapshot?
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium",
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
         className
       )}
     >
@@ -71,7 +71,7 @@ export function CoverageStrip({
               title={`${d} ${isMissing ? "缺失" : "已覆盖"}`}
               className={cn(
                 "h-3 w-4 rounded-[3px]",
-                isMissing ? "bg-amber-500/70" : "bg-emerald-500/70"
+                isMissing ? "bg-warning/70" : "bg-success/70"
               )}
             />
           )

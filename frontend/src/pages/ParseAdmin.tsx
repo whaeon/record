@@ -139,15 +139,15 @@ const TABS: Array<{ key: TabKey; label: string; icon: typeof BookMarked }> = [
 ]
 
 const GRAMMAR_STATUS_META: Record<string, { label: string; className: string }> = {
-  draft: { label: "草稿", className: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
-  active: { label: "生效中", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
-  archived: { label: "已归档", className: "bg-muted text-muted-foreground" },
+  draft: { label: "草稿", className: "bg-info/10 text-info" },
+  active: { label: "生效中", className: "bg-success/10 text-success" },
+  archived: { label: "已归档", className: "bg-[var(--ui-surface-subtle)] text-muted-foreground" },
 }
 
 const UNKNOWN_STATUS_META: Record<string, { label: string; className: string }> = {
-  open: { label: "待处理", className: "bg-amber-500/10 text-amber-700 dark:text-amber-400" },
-  resolved: { label: "已解决", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
-  ignored: { label: "已忽略", className: "bg-muted text-muted-foreground" },
+  open: { label: "待处理", className: "bg-warning/10 text-warning" },
+  resolved: { label: "已解决", className: "bg-success/10 text-success" },
+  ignored: { label: "已忽略", className: "bg-[var(--ui-surface-subtle)] text-muted-foreground" },
 }
 
 function cloneDefinition(def: GrammarDefinition): GrammarDefinition {
@@ -279,7 +279,7 @@ function Blank() {
 function StatusBadge({ type, status }: { type: "grammar" | "unknown"; status: string }) {
   const meta = (type === "grammar" ? GRAMMAR_STATUS_META : UNKNOWN_STATUS_META)[status] ?? {
     label: status,
-    className: "bg-muted text-muted-foreground",
+    className: "bg-[var(--ui-surface-subtle)] text-muted-foreground",
   }
   return (
     <span className={cn("inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium", meta.className)}>
@@ -298,21 +298,21 @@ function RegressionReportView({
   return (
     <div className="space-y-3 text-sm">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="rounded-lg border bg-muted/30 px-3 py-2">
+        <div className="rounded-[14px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-2">
           <div className="text-[11px] text-muted-foreground">回归文本</div>
           <div className="font-heading text-lg tabular-nums">{report.total}</div>
         </div>
-        <div className="rounded-lg border bg-emerald-500/5 px-3 py-2">
+        <div className="rounded-[14px] border border-border bg-success/5 px-3 py-2">
           <div className="text-[11px] text-muted-foreground">新识别片段</div>
-          <div className="font-heading text-lg tabular-nums text-emerald-600 dark:text-emerald-400">{report.newRecognized.length}</div>
+          <div className="font-heading text-lg tabular-nums text-success">{report.newRecognized.length}</div>
         </div>
-        <div className="rounded-lg border bg-amber-500/5 px-3 py-2">
+        <div className="rounded-[14px] border border-border bg-warning/5 px-3 py-2">
           <div className="text-[11px] text-muted-foreground">仍未知片段</div>
-          <div className="font-heading text-lg tabular-nums text-amber-700 dark:text-amber-400">{report.stillUnknown.length}</div>
+          <div className="font-heading text-lg tabular-nums text-warning">{report.stillUnknown.length}</div>
         </div>
-        <div className="rounded-lg border bg-sky-500/5 px-3 py-2">
+        <div className="rounded-[14px] border border-border bg-info/5 px-3 py-2">
           <div className="text-[11px] text-muted-foreground">行为变化</div>
-          <div className="font-heading text-lg tabular-nums text-sky-600 dark:text-sky-400">{report.behaviorChanges.length}</div>
+          <div className="font-heading text-lg tabular-nums text-info">{report.behaviorChanges.length}</div>
         </div>
       </div>
       <div className="text-xs text-muted-foreground">
@@ -325,7 +325,7 @@ function RegressionReportView({
           {report.newRecognized.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
               {report.newRecognized.map((f) => (
-                <span key={f} className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[11px]">
+                <span key={f} className="rounded border border-success/30 bg-success/10 px-1.5 py-0.5 text-[11px]">
                   {f}
                 </span>
               ))}
@@ -339,7 +339,7 @@ function RegressionReportView({
           {report.stillUnknown.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
               {report.stillUnknown.map((f) => (
-                <span key={f} className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px]">
+                <span key={f} className="rounded border border-warning/30 bg-warning/10 px-1.5 py-0.5 text-[11px]">
                   {f}
                 </span>
               ))}
@@ -351,9 +351,9 @@ function RegressionReportView({
         <div>
           <div className="mb-1 text-xs font-medium">行为变化文本</div>
           {report.behaviorChanges.length > 0 ? (
-            <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border bg-muted/20 p-2">
+            <div className="max-h-48 space-y-1 overflow-y-auto rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] p-2">
               {report.behaviorChanges.map((c, i) => (
-                <div key={`${c.text}-${i}`} className="rounded border border-border/60 bg-card px-2 py-1.5 text-xs">
+                <div key={`${c.text}-${i}`} className="rounded border border-border bg-[var(--ui-surface-subtle)] px-2 py-1.5 text-xs">
                   <div className="wrap-anywhere">{c.text}</div>
                   <div className="mt-1 text-[11px] text-muted-foreground">
                     条件数 {c.baselineConditions} → {c.draftConditions}
@@ -561,8 +561,8 @@ function TemplateEditor({
         />
       </div>
 
-      <div className="rounded-lg border" data-guide="template-pattern">
-        <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
+      <div className="rounded-[16px] border border-border" data-guide="template-pattern">
+        <div className="flex items-center justify-between gap-2 border-b bg-[var(--ui-surface-subtle)] px-3 py-2">
           <div>
             <span className="text-xs font-medium">句式槽位（pattern）</span>
             <p className="text-[11px] font-normal text-muted-foreground">
@@ -580,7 +580,7 @@ function TemplateEditor({
             <p className="text-xs text-muted-foreground">暂无槽位。</p>
           ) : null}
           {(template.pattern ?? []).map((token, index) => (
-            <div key={index} className="rounded-md border border-border/60 bg-muted/10 p-2">
+            <div key={index} className="rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] p-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="w-9 shrink-0 text-[11px] text-muted-foreground">#{index + 1}</span>
                 <Select
@@ -754,7 +754,7 @@ function TemplateEditor({
                         const ops = Array.isArray(token.ops) ? (token.ops as string[]) : []
                         const checked = ops.includes(o.value)
                         return (
-                          <label key={o.value} className="inline-flex items-center gap-1 rounded border bg-card px-1.5 py-0.5 text-[11px]">
+                          <label key={o.value} className="inline-flex items-center gap-1 rounded-[10px] border border-border bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 text-[11px]">
                             <input
                               type="checkbox"
                               checked={checked}
@@ -782,8 +782,8 @@ function TemplateEditor({
         </div>
       </div>
 
-      <div className="rounded-lg border" data-guide="template-emit">
-        <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
+      <div className="rounded-[16px] border border-border" data-guide="template-emit">
+        <div className="flex items-center justify-between gap-2 border-b bg-[var(--ui-surface-subtle)] px-3 py-2">
           <div>
             <span className="text-xs font-medium">条件映射（emit）</span>
             <p className="text-[11px] font-normal text-muted-foreground">
@@ -800,7 +800,7 @@ function TemplateEditor({
           {(template.emit ?? []).map((emit, index) => {
             const opIsObject = typeof emit.op === "object" && emit.op !== null
             return (
-              <div key={index} className="rounded-md border border-border/60 bg-muted/10 p-2">
+              <div key={index} className="rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] p-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="w-9 shrink-0 text-[11px] text-muted-foreground">#{index + 1}</span>
                   <div className="min-w-48 flex-1">
@@ -830,7 +830,7 @@ function TemplateEditor({
                         onChange={(v) => patchEmit(index, { ...emit, op: v })}
                       />
                     ) : (
-                      <span className="inline-flex items-center rounded border bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
+                      <span className="inline-flex items-center rounded-[10px] border border-border bg-[var(--ui-surface-subtle)] px-2 py-1 text-[11px] text-muted-foreground">
                         按文本规则（见下方）
                       </span>
                     )}
@@ -855,7 +855,7 @@ function TemplateEditor({
                   ) : null}
                 </div>
                 {opIsObject ? (
-                  <div className="mt-2 space-y-2 rounded border bg-card p-2">
+                  <div className="mt-2 space-y-2 rounded-[10px] border border-border bg-[var(--ui-surface-subtle)] p-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] text-muted-foreground">默认操作符</span>
                       <Select
@@ -1901,7 +1901,7 @@ export default function ParseAdminPage() {
     }
   }
 
-  function useSampleForTest(text: string) {
+  function applySampleToTest(text: string) {
     setTestText(text)
     if (testVersionId == null) setTestVersionId(selectedVersionId ?? activeVersion?.id ?? null)
     setTab("test")
@@ -2023,7 +2023,7 @@ export default function ParseAdminPage() {
               维护者入口：查看未识别片段，编辑并发布平台级语法版本。发布后 parser 热加载生效，不重编主应用、不重启业务服务；普通用户策略页不提供词条维护入口。
             </p>
             {schemaError ? (
-              <p className="text-amber-600 dark:text-amber-400">
+              <p className="text-warning">
                 条件字段 schema 加载失败（{schemaError}），字段/操作符下拉可能不完整，可使用 JSON 编辑兜底。
               </p>
             ) : null}
@@ -2043,12 +2043,12 @@ export default function ParseAdminPage() {
         }
       />
 
-      <Card className="shrink-0 gap-0 border-sky-500/25 bg-sky-500/[0.03] py-0" data-guide="guide-card">
+      <Card className="shrink-0 gap-0 border-info/20 bg-info/5 py-0" data-guide="guide-card">
         <button
           type="button"
           aria-expanded={guideOpen}
           onClick={() => setGuideOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-sky-500/[0.04] max-md:px-3"
+          className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-info/10 max-md:px-3"
         >
           <span className="flex min-w-0 items-center gap-2">
             <BookMarked className="size-4 shrink-0" />
@@ -2063,15 +2063,15 @@ export default function ParseAdminPage() {
           </span>
         </button>
         {guideOpen ? (
-          <CardContent className="space-y-3 border-t border-sky-500/15 px-4 py-3 text-xs leading-5">
+          <CardContent className="space-y-3 border-t border-info/15 px-4 py-3 text-xs leading-5">
             <p>
               普通用户只输入策略正文；系统能识别的部分会变成条件，识别不了的片段会收集到「未识别工作台」。维护者的工作就是让平台认识这些说法：改语法版本并发布后，parser 会热加载新版本，<strong>不用重启服务、不用重编主应用</strong>，也不会自动改写历史策略 IR 与回测结果。
             </p>
-            <div className="rounded-lg border border-sky-500/20 bg-background/70 p-3">
+            <div className="rounded-[14px] border border-info/20 bg-[var(--ui-surface-subtle)] p-3">
               <div className="mb-2 font-medium">参数对照：首板（今日首板） vs 昨日首板</div>
               <ParseConfigExample />
             </div>
-            <div className="rounded-lg border border-sky-500/20 bg-background/70 p-3">
+            <div className="rounded-[14px] border border-info/20 bg-[var(--ui-surface-subtle)] p-3">
               <div className="mb-2 font-medium">第一次维护，按这 5 步走</div>
               <ol className="list-decimal space-y-1.5 pl-5">
                 <li>
@@ -2092,39 +2092,39 @@ export default function ParseAdminPage() {
               </ol>
             </div>
             <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-md border bg-background/70 p-2.5">
+              <div className="rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] p-2.5">
                 <div className="font-medium">同义词（最常用）</div>
                 <p className="mt-1 text-muted-foreground">
                   整段文字替换，适合“换个说法”。入口：「创建草稿并映射」，或在草稿的「同义词」区添加「原说法 → 替换文本」。
                 </p>
               </div>
-              <div className="rounded-md border bg-background/70 p-2.5">
+              <div className="rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] p-2.5">
                 <div className="font-medium">字段别名</div>
                 <p className="mt-1 text-muted-foreground">
                   给条件字段增加自然语言名称（如把「股价」指向 `close`），供模板的 `field` 槽位引用；在「字段别名」区维护。
                 </p>
               </div>
-              <div className="rounded-md border bg-background/70 p-2.5">
+              <div className="rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] p-2.5">
                 <div className="font-medium">句式模板</div>
                 <p className="mt-1 text-muted-foreground">
                   整句话结构不固定或要表达条件组合时使用（如「首板」）。`pattern` 是从左到右的槽位（固定词、别名、间隔、捕获、操作符、排除词），`emit` 把捕获值映射为条件；优先级大的先匹配。
                 </p>
               </div>
-              <div className="rounded-md border bg-background/70 p-2.5">
+              <div className="rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] p-2.5">
                 <div className="font-medium">草稿 / 发布 / 回滚</div>
                 <p className="mt-1 text-muted-foreground">
                   只有「草稿」可编辑、可删除；「生效中」「已归档」是只读快照，修改需从 active 新建草稿。发布或回滚立即热加载。
                 </p>
               </div>
             </div>
-            <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-2 text-[11px]">
+            <div className="rounded-md border border-warning/30 bg-warning/5 px-2.5 py-2 text-[11px]">
               <strong>注意：</strong>解析预览、单句测试、批量回归都不记录未识别统计，只有保存/更新策略时才记录；发布前先用测试与批量回归确认，行为变化不是越少越好，要确认是否符合预期；草稿可随时删除，不影响线上生效版本。
             </div>
           </CardContent>
         ) : null}
       </Card>
 
-      <div className="flex flex-wrap gap-1 rounded-lg border bg-muted/20 p-1" data-guide="tabs">
+      <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-full border border-border bg-[var(--ui-surface-subtle)] p-1" data-guide="tabs">
         {TABS.map((t) => {
           const Icon = t.icon
           return (
@@ -2133,8 +2133,8 @@ export default function ParseAdminPage() {
               type="button"
               onClick={() => setTab(t.key)}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-                tab === t.key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+                tab === t.key ? "bg-primary text-primary-foreground shadow-[var(--gx-cta-shadow)]" : "text-muted-foreground hover:bg-[var(--ui-surface-hover)] hover:text-foreground"
               )}
             >
               <Icon className="size-3.5" />
@@ -2210,7 +2210,7 @@ export default function ParseAdminPage() {
                 />
               </div>
               {recheckResult ? (
-                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-2 text-xs">
+                <div className="rounded-md border border-success/30 bg-success/5 px-2.5 py-2 text-xs">
                   重检完成（v{recheckResult.grammar_version}）：检查 {recheckResult.checked} 条，已解决{" "}
                   {recheckResult.resolved.length} 条
                   {recheckResult.resolved.length > 0 ? `：${recheckResult.resolved.join("、")}` : ""}
@@ -2231,7 +2231,7 @@ export default function ParseAdminPage() {
                   const expanded = expandedUnknown === item.normalized
                   const samplesRes = samplesByUnknown[item.normalized]
                   return (
-                    <div key={item.normalized} data-unknown-fragment={item.normalized} className="rounded-lg border border-border/60 bg-card">
+                    <div key={item.normalized} data-unknown-fragment={item.normalized} className="rounded-[16px] border border-border bg-[var(--ui-surface-subtle)]">
                       <div className="flex flex-wrap items-start gap-2 p-3">
                         <button
                           type="button"
@@ -2295,19 +2295,19 @@ export default function ParseAdminPage() {
                         </div>
                       </div>
                       {expanded ? (
-                        <div className="border-t bg-muted/20 px-3 py-2">
+                        <div className="border-t bg-[var(--ui-surface-subtle)] px-3 py-2">
                           {samplesLoading === item.normalized ? (
                             <p className="text-xs text-muted-foreground">加载样本中…</p>
                           ) : samplesRes && samplesRes.samples.length > 0 ? (
                             <div className="space-y-1.5">
                               {samplesRes.samples.map((s, i) => (
-                                <div key={`${s.seen_at}-${i}`} className="rounded-md border border-border/60 bg-card px-2 py-1.5">
+                                <div key={`${s.seen_at}-${i}`} className="rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] px-2 py-1.5">
                                   <div className="wrap-anywhere text-xs">{s.sample_text}</div>
                                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                                     <span>v{s.grammar_version}</span>
                                     <span>{formatTime(s.seen_at)}</span>
                                     <div className="flex-1" />
-                                    <Button type="button" variant="ghost" size="xs" onClick={() => useSampleForTest(s.sample_text)}>
+                                    <Button type="button" variant="ghost" size="xs" onClick={() => applySampleToTest(s.sample_text)}>
                                       作为测试文本
                                     </Button>
                                     <Button
@@ -2364,8 +2364,10 @@ export default function ParseAdminPage() {
                     <div
                       key={v.id}
                       className={cn(
-                        "rounded-lg border p-2.5 transition-colors",
-                        active ? "border-primary/60 bg-primary/5" : "border-border/60 bg-card hover:bg-muted/30"
+                        "rounded-[16px] border p-2.5 transition-colors",
+                        active
+                          ? "border-primary/40 bg-[var(--ui-surface-hover)] shadow-[var(--gx-shadow-xs)]"
+                          : "border-border bg-[var(--ui-surface-subtle)] hover:bg-[var(--ui-surface-hover)]"
                       )}
                     >
                       <button type="button" className="w-full text-left" onClick={() => setSelectedVersionId(v.id)}>
@@ -2521,7 +2523,7 @@ export default function ParseAdminPage() {
                         )}
                       </div>
                     </div>
-                    <div className="rounded-md border bg-muted/20 px-2.5 py-2 text-xs">
+                    <div className="rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] px-2.5 py-2 text-xs">
                       <span className="text-muted-foreground">与 active 差异：</span>
                       {selectedVersion.status === "active" ? "当前生效版本" : diffText(selectedDiff)}
                     </div>
@@ -2543,7 +2545,7 @@ export default function ParseAdminPage() {
                         className={cn(
                           "rounded-md border px-2.5 py-2 text-xs",
                           selectedValidation.valid
-                            ? "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400"
+                            ? "border-success/30 bg-success/5 text-success"
                             : "border-destructive/40 bg-destructive/5 text-destructive"
                         )}
                       >
@@ -2556,7 +2558,7 @@ export default function ParseAdminPage() {
                           </div>
                         ))}
                         {selectedValidation.warnings.map((w) => (
-                          <div key={w} className="mt-1 wrap-anywhere text-amber-700 dark:text-amber-400">
+                          <div key={w} className="mt-1 wrap-anywhere text-warning">
                             · 提示：{w}
                           </div>
                         ))}
@@ -2583,7 +2585,7 @@ export default function ParseAdminPage() {
                       </Button>
                     </div>
                     {jsonOpen && draft ? (
-                      <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+                      <div className="space-y-2 rounded-[14px] border border-border bg-[var(--ui-surface-subtle)] p-3">
                         <Textarea
                           className="min-h-64 font-mono text-xs"
                           value={jsonText}
@@ -2609,7 +2611,7 @@ export default function ParseAdminPage() {
                       </div>
                     ) : null}
 
-                    <div className="space-y-2 rounded-lg border p-3">
+                    <div className="space-y-2 rounded-[14px] border border-border p-3">
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <h3 className="text-xs font-medium">字段别名（aliases）</h3>
@@ -2678,7 +2680,7 @@ export default function ParseAdminPage() {
                       ))}
                     </div>
 
-                    <div className="space-y-2 rounded-lg border p-3" data-guide="synonyms">
+                    <div className="space-y-2 rounded-[14px] border border-border p-3" data-guide="synonyms">
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <h3 className="text-xs font-medium">同义词（synonyms）</h3>
@@ -2744,7 +2746,7 @@ export default function ParseAdminPage() {
                       ))}
                     </div>
 
-                    <div className="grid gap-3 rounded-lg border p-3 md:grid-cols-2">
+                    <div className="grid gap-3 rounded-[14px] border border-border p-3 md:grid-cols-2">
                       <div className="grid gap-1">
                         <label className="text-xs font-medium">排除词（exclude_words）</label>
                         <Input
@@ -2779,7 +2781,7 @@ export default function ParseAdminPage() {
                       </div>
                     </div>
 
-                    <div className="space-y-2 rounded-lg border p-3">
+                    <div className="space-y-2 rounded-[14px] border border-border p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2" data-guide="template-head">
                         <h3 className="text-xs font-medium">句式模板（templates）</h3>
                         <div className="flex items-center gap-2">
@@ -2791,15 +2793,15 @@ export default function ParseAdminPage() {
                           ) : null}
                         </div>
                       </div>
-                      <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-md border bg-muted/20 p-2">
+                      <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] p-2">
                         {(draft?.templates ?? []).map((tpl, index) => {
                           const selected = tpl.id === selectedTemplate?.id
                           return (
                             <div
                               key={`${tpl.id}-${index}`}
                               className={cn(
-                                "flex items-center gap-2 rounded-md border px-2 py-1.5 text-xs",
-                                selected ? "border-primary/60 bg-primary/5" : "border-border/60 bg-card"
+                                "flex items-center gap-2 rounded-[12px] border px-2 py-1.5 text-xs",
+                                selected ? "border-primary/40 bg-[var(--ui-surface-hover)]" : "border-border bg-[var(--ui-surface-subtle)]"
                               )}
                             >
                               <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setSelectedTemplateId(tpl.id)}>
@@ -2807,7 +2809,7 @@ export default function ParseAdminPage() {
                                   <span className="font-medium">{tpl.id}</span>
                                   <span className="text-[11px] text-muted-foreground">优先级 {tpl.priority ?? 100}</span>
                                   {tpl.enabled === false ? (
-                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">停用</span>
+                                    <span className="rounded bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 text-[10px] text-muted-foreground">停用</span>
                                   ) : null}
                                 </div>
                                 <div className="text-[11px] text-muted-foreground">
@@ -2910,17 +2912,17 @@ export default function ParseAdminPage() {
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-medium">测试结果（语法 v{testResult.grammar_version}）</span>
                     {testResult.warnings.length === 0 ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                      <span className="inline-flex items-center gap-1 text-success">
                         <CheckCircle2 className="size-3.5" /> 全部识别
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                      <span className="inline-flex items-center gap-1 text-warning">
                         <AlertTriangle className="size-3.5" /> 未识别 {testResult.warnings.length} 处
                       </span>
                     )}
                   </div>
                   {testResult.warnings.length > 0 ? (
-                    <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-2 text-xs text-amber-700 dark:text-amber-400">
+                    <div className="rounded-md border border-warning/30 bg-warning/5 px-2.5 py-2 text-xs text-warning">
                       未识别：{testResult.warnings.map(stripWarning).join("；")}
                     </div>
                   ) : null}
@@ -2935,7 +2937,7 @@ export default function ParseAdminPage() {
                     {testResult.ir.conditions.length > 0 ? (
                       <div className="flex flex-wrap gap-1.5">
                         {testResult.ir.conditions.map((c, i) => (
-                          <span key={i} className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
+                          <span key={i} className="rounded-[10px] border border-border bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 text-[11px]">
                             {conditionText(c, schema)}
                           </span>
                         ))}
@@ -2984,12 +2986,12 @@ export default function ParseAdminPage() {
                     <span>
                       命中 <span className="font-semibold tabular-nums">{previewResult.total_picks}</span> 只
                     </span>
-                    <span className="text-red-600 dark:text-red-400">涨停 {previewResult.limit_up_count}</span>
-                    <span className="text-amber-600 dark:text-amber-400">炸板 {previewResult.failed_limit_count}</span>
+                    <span className="text-error">涨停 {previewResult.limit_up_count}</span>
+                    <span className="text-warning">炸板 {previewResult.failed_limit_count}</span>
                     <span className="text-muted-foreground">{previewResult.date}</span>
                   </div>
                   {previewResult.picks.length > 0 ? (
-                    <div className="rounded-md border bg-muted/20 p-2 text-xs">
+                    <div className="rounded-[12px] border border-border bg-[var(--ui-surface-subtle)] p-2 text-xs">
                       {previewResult.picks.slice(0, 12).map((p) => `${p.name}(${p.code})`).join("、")}
                       {previewResult.picks.length > 12 ? " …" : ""}
                     </div>
@@ -3094,7 +3096,7 @@ export default function ParseAdminPage() {
           <div className="space-y-3 text-sm">
             <div>
               <div className="text-xs text-muted-foreground">未识别片段（归一化）</div>
-              <code className="mt-1 block rounded bg-muted px-2 py-1 text-xs">{mapTarget?.normalized}</code>
+              <code className="mt-1 block rounded bg-[var(--ui-surface-subtle)] px-2 py-1 text-xs">{mapTarget?.normalized}</code>
             </div>
             <div className="grid gap-1">
               <label className="text-xs text-muted-foreground">映射为可识别说法</label>
@@ -3166,14 +3168,14 @@ function ClauseView({
     <div
       className={cn(
         "rounded-md border px-2.5 py-2 text-xs",
-        recognized ? "border-emerald-500/30 bg-emerald-500/5" : "border-amber-500/30 bg-amber-500/5"
+        recognized ? "border-success/30 bg-success/5" : "border-warning/30 bg-warning/5"
       )}
     >
       <div className="flex flex-wrap items-center gap-1.5">
         {recognized ? (
-          <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+          <CheckCircle2 className="size-3.5 text-success" />
         ) : (
-          <CircleAlert className="size-3.5 text-amber-700 dark:text-amber-400" />
+          <CircleAlert className="size-3.5 text-warning" />
         )}
         <span className="font-medium">{clause.raw}</span>
         <span className="ml-auto text-[11px] text-muted-foreground">
@@ -3183,7 +3185,7 @@ function ClauseView({
       {recognized && clause.conditions.length > 0 ? (
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {clause.conditions.map((c: StrategyCondition, i: number) => (
-            <span key={i} className="rounded border bg-card px-1.5 py-0.5 text-[11px]">
+            <span key={i} className="rounded-[10px] border border-border bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 text-[11px]">
               {conditionText(c, schema)}
             </span>
           ))}

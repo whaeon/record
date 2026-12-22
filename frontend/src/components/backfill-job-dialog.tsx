@@ -228,7 +228,7 @@ export function BackfillJobDialog({
                 <span className="text-muted-foreground">当前 {job.current_unit}</span>
               ) : null}
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--ui-surface-subtle)]">
               <div
                 className="h-full rounded-full bg-primary transition-all"
                 style={{ width: `${pct}%` }}

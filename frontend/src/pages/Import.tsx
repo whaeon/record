@@ -47,18 +47,18 @@ const ACCEPT = ".day,.lc1,.lc5,.zip"
 type FileKind = "day" | "lc1" | "lc5" | "zip" | "unknown"
 
 const KIND_META: Record<FileKind, { label: string; className: string }> = {
-  day: { label: "日线", className: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
-  lc1: { label: "1 分钟", className: "bg-violet-500/10 text-violet-600 dark:text-violet-400" },
-  lc5: { label: "5 分钟", className: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400" },
-  zip: { label: "压缩包", className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" },
-  unknown: { label: "未知", className: "bg-muted text-muted-foreground" },
+  day: { label: "日线", className: "bg-info/10 text-info" },
+  lc1: { label: "1 分钟", className: "bg-[var(--ui-surface-hover)] text-foreground" },
+  lc5: { label: "5 分钟", className: "bg-[var(--ui-surface-hover)] text-foreground" },
+  zip: { label: "压缩包", className: "bg-warning/10 text-warning" },
+  unknown: { label: "未知", className: "bg-[var(--ui-surface-subtle)] text-muted-foreground" },
 }
 
 const STATUS_META: Record<UploadJobStatus, { label: string; className: string }> = {
-  pending: { label: "排队中", className: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
-  running: { label: "导入中", className: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
-  success: { label: "成功", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
-  partial: { label: "部分成功", className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" },
+  pending: { label: "排队中", className: "bg-info/10 text-info" },
+  running: { label: "导入中", className: "bg-info/10 text-info" },
+  success: { label: "成功", className: "bg-success/10 text-success" },
+  partial: { label: "部分成功", className: "bg-warning/10 text-warning" },
   failed: { label: "失败", className: "bg-destructive/10 text-destructive" },
 }
 
@@ -115,7 +115,7 @@ function KindChip({ kind }: { kind: FileKind }) {
 
 function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
   return (
-    <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2">
+    <div className="rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-2">
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <div className={cn("font-heading text-lg leading-tight tabular-nums", tone)}>
         {value.toLocaleString()}
@@ -162,7 +162,7 @@ function JobDetail({ job }: { job: UploadJob }) {
 
       {active ? (
         <div className="space-y-1.5">
-          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--ui-surface-subtle)]">
             <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress}%` }} />
           </div>
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -173,7 +173,7 @@ function JobDetail({ job }: { job: UploadJob }) {
       ) : null}
 
       {job.error ? (
-        <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-[13px] text-destructive">
+        <div className="flex items-start gap-2 rounded-[16px] border border-destructive/30 bg-destructive/5 px-3 py-2 text-[13px] text-destructive">
           <XCircle className="mt-0.5 size-4 shrink-0" />
           <span>{job.error}</span>
         </div>
@@ -183,7 +183,7 @@ function JobDetail({ job }: { job: UploadJob }) {
         <Stat
           label={showBreakdown ? "新增" : "写入"}
           value={added}
-          tone="text-emerald-600 dark:text-emerald-400"
+          tone="text-success"
         />
         {showBreakdown ? (
           <Stat label="更新" value={updated} />
@@ -191,7 +191,7 @@ function JobDetail({ job }: { job: UploadJob }) {
           <Stat label="文件数" value={job.files_done} />
         )}
         <Stat label="读取行数" value={job.rows_read} />
-        <Stat label="跳过" value={skipped} tone={skipped > 0 ? "text-amber-600 dark:text-amber-400" : undefined} />
+        <Stat label="跳过" value={skipped} tone={skipped > 0 ? "text-warning" : undefined} />
       </div>
       {truncated ? (
         <div className="text-xs text-muted-foreground">
@@ -207,8 +207,8 @@ function JobDetail({ job }: { job: UploadJob }) {
       ) : null}
 
       {unknownCodes.length > 0 ? (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[13px]">
-          <div className="mb-1 flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
+        <div className="rounded-[16px] border border-warning/30 bg-warning/5 px-3 py-2 text-[13px]">
+          <div className="mb-1 flex items-center gap-1.5 font-medium text-warning">
             <AlertTriangle className="size-3.5" /> 股票池中不存在的代码（未写入）
           </div>
           <div className="flex flex-wrap gap-1">
@@ -223,9 +223,9 @@ function JobDetail({ job }: { job: UploadJob }) {
 
       {files.length > 0 ? (
         <>
-        <div className="hidden overflow-x-auto rounded-lg border border-border/60 md:block">
+        <div className="hidden overflow-x-auto rounded-[16px] border border-border md:block">
           <table className="w-full min-w-[620px] text-left text-[12px]">
-            <thead className="bg-muted/40 text-[11px] text-muted-foreground">
+            <thead className="bg-[var(--ui-surface-subtle)] text-[11px] text-muted-foreground">
               <tr>
                 <th className="px-2.5 py-1.5 font-medium">文件</th>
                 <th className="px-2 py-1.5 font-medium">类型</th>
@@ -240,7 +240,7 @@ function JobDetail({ job }: { job: UploadJob }) {
               {files.map((file, index) => {
                 const kind: FileKind = file.kind ?? "unknown"
                 return (
-                  <tr key={`${file.file}-${index}`} className="border-t border-border/50">
+                  <tr key={`${file.file}-${index}`} className="border-t border-border">
                     <td className="max-w-[260px] truncate px-2.5 py-1.5 font-mono" title={file.file}>
                       {file.file}
                     </td>
@@ -277,7 +277,7 @@ function JobDetail({ job }: { job: UploadJob }) {
           {files.map((file, index) => {
             const kind: FileKind = file.kind ?? "unknown"
             return (
-              <div key={`${file.file}-${index}`} className="rounded-lg border border-border/60 p-2.5 text-[12px]">
+              <div key={`${file.file}-${index}`} className="rounded-[16px] border border-border p-2.5 text-[12px]">
                 <div className="flex items-start justify-between gap-2">
                   <span className="min-w-0 break-all font-mono text-[11px]" title={file.file}>
                     {file.file}
@@ -285,19 +285,19 @@ function JobDetail({ job }: { job: UploadJob }) {
                   <KindChip kind={kind} />
                 </div>
                 <div className="mt-2 grid grid-cols-4 gap-1.5 text-center text-[11px]">
-                  <div className="rounded bg-muted/35 px-1 py-1">
+                  <div className="rounded bg-[var(--ui-surface-subtle)] px-1 py-1">
                     <div className="text-muted-foreground">解析</div>
                     <div className="tabular-nums">{(file.rows ?? 0).toLocaleString()}</div>
                   </div>
-                  <div className="rounded bg-muted/35 px-1 py-1">
+                  <div className="rounded bg-[var(--ui-surface-subtle)] px-1 py-1">
                     <div className="text-muted-foreground">新增</div>
                     <div className="tabular-nums">{(file.added ?? 0).toLocaleString()}</div>
                   </div>
-                  <div className="rounded bg-muted/35 px-1 py-1">
+                  <div className="rounded bg-[var(--ui-surface-subtle)] px-1 py-1">
                     <div className="text-muted-foreground">更新</div>
                     <div className="tabular-nums">{(file.updated ?? 0).toLocaleString()}</div>
                   </div>
-                  <div className="rounded bg-muted/35 px-1 py-1">
+                  <div className="rounded bg-[var(--ui-surface-subtle)] px-1 py-1">
                     <div className="text-muted-foreground">跳过</div>
                     <div className="tabular-nums">{(file.skipped ?? 0).toLocaleString()}</div>
                   </div>
@@ -425,7 +425,7 @@ function CanonicalTransferCard() {
           </Button>
         </div>
 
-        <div className="grid gap-3 rounded-lg border border-border/60 bg-muted/10 p-3 md:grid-cols-2">
+        <div className="grid gap-3 rounded-[18px] border border-border bg-[var(--ui-surface-subtle)] p-3 md:grid-cols-2">
           <div className="space-y-1 text-[11px] text-muted-foreground">
             <div className="text-xs font-medium text-foreground">导出说明</div>
             <p>
@@ -464,7 +464,7 @@ function CanonicalTransferCard() {
                     "rounded-md border px-2 py-1 text-[11px] transition-colors",
                     !overwrite
                       ? "border-primary/40 bg-primary/10 text-foreground"
-                      : "border-border/60 text-muted-foreground hover:bg-muted/50"
+                      : "border-border text-muted-foreground hover:bg-[var(--ui-surface-subtle)]"
                   )}
                 >
                   只补缺
@@ -477,7 +477,7 @@ function CanonicalTransferCard() {
                     "rounded-md border px-2 py-1 text-[11px] transition-colors",
                     overwrite
                       ? "border-primary/40 bg-primary/10 text-foreground"
-                      : "border-border/60 text-muted-foreground hover:bg-muted/50"
+                      : "border-border text-muted-foreground hover:bg-[var(--ui-surface-subtle)]"
                   )}
                 >
                   覆盖已有
@@ -489,7 +489,7 @@ function CanonicalTransferCard() {
               </Button>
             </div>
             {result ? (
-              <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-2 text-[11px] text-emerald-700 dark:text-emerald-400">
+              <div className="rounded-md border border-success/30 bg-success/5 px-2.5 py-2 text-[11px] text-success">
                 已导入 {result.dataset}：读取 {result.rows_read.toLocaleString()} 行，写入{" "}
                 {result.rows_written.toLocaleString()} 行，跳过 {result.rows_skipped.toLocaleString()} 行；
                 日期 {result.min_date} ~ {result.max_date}
@@ -697,11 +697,11 @@ export default function ImportPage() {
               if (!submitting) addFiles(event.dataTransfer.files)
             }}
             className={cn(
-              "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-8 text-center transition-colors max-md:px-3 max-md:py-5",
-              dragging ? "border-primary bg-primary/5" : "border-border/70 hover:border-primary/50 hover:bg-muted/40"
+              "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[20px] border border-dashed px-4 py-8 text-center transition-colors max-md:px-3 max-md:py-5",
+              dragging ? "border-primary bg-primary/5" : "border-border bg-[var(--ui-surface-subtle)] hover:border-[var(--ui-border-strong)] hover:bg-[var(--ui-surface-hover)]"
             )}
           >
-            <span className="grid size-10 place-items-center rounded-full bg-muted text-muted-foreground">
+            <span className="grid size-10 place-items-center rounded-full bg-[var(--ui-surface-subtle)] text-muted-foreground">
               <UploadCloud className="size-5" />
             </span>
             <div className="text-[13px]">拖拽文件或文件夹到这里</div>
@@ -783,16 +783,16 @@ export default function ImportPage() {
                   清空
                 </button>
               </div>
-              <div className="max-h-56 overflow-y-auto rounded-lg border border-border/60">
+              <div className="max-h-56 overflow-y-auto rounded-[16px] border border-border">
                 {files.map((file, index) => (
                   <div
                     key={`${file.name}-${index}`}
-                    className="flex flex-wrap items-center gap-2 border-b border-border/40 px-2.5 py-1.5 text-[12px] last:border-b-0 max-md:gap-y-1 max-md:py-2"
+                    className="flex flex-wrap items-center gap-2 border-b border-border px-2.5 py-1.5 text-[12px] last:border-b-0 max-md:gap-y-1 max-md:py-2"
                   >
                     {kindOf(file.name) === "zip" ? (
-                      <FileArchive className="size-3.5 shrink-0 text-amber-500" />
+                      <FileArchive className="size-3.5 shrink-0 text-warning" />
                     ) : (
-                      <FileUp className="size-3.5 shrink-0 text-sky-500" />
+                      <FileUp className="size-3.5 shrink-0 text-info" />
                     )}
                     <span className="min-w-0 flex-1 truncate font-mono" title={file.name}>
                       {file.name}
@@ -803,9 +803,9 @@ export default function ImportPage() {
                         className={cn(
                           "w-24 shrink-0 text-right text-[11px] tabular-nums",
                           fileProgress[index] >= 1
-                            ? "text-emerald-600 dark:text-emerald-400"
+                            ? "text-success"
                             : fileProgress[index] > 0
-                              ? "text-sky-600 dark:text-sky-400"
+                              ? "text-info"
                               : "text-muted-foreground"
                         )}
                       >
@@ -816,7 +816,7 @@ export default function ImportPage() {
                             : "等待"}
                       </span>
                     ) : uploadedBatch ? (
-                      <span className="w-24 shrink-0 text-right text-[11px] text-emerald-600 dark:text-emerald-400">
+                      <span className="w-24 shrink-0 text-right text-[11px] text-success">
                         已上传
                       </span>
                     ) : null}
@@ -851,7 +851,7 @@ export default function ImportPage() {
                       {formatBytes(uploadStats?.total || totalBytes)} · {uploadPercent ?? 0}%
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--ui-surface-subtle)]">
                     <div
                       className="h-full rounded-full bg-primary transition-all"
                       style={{ width: `${uploadPercent ?? 0}%` }}
@@ -859,14 +859,14 @@ export default function ImportPage() {
                   </div>
                 </div>
               ) : uploadedBatch && active ? (
-                <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+                <div className="flex items-center gap-1.5 text-xs text-success">
                   <CheckCircle2 className="size-3.5" /> 文件已上传，服务端解析入库中（进度见下方作业）
                 </div>
               ) : null}
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-2 border-t border-border/50 pt-3 sm:flex-row sm:items-center sm:justify-between max-md:gap-3">
+          <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between max-md:gap-3">
             <div className="space-y-1">
               <div className="text-[11px] text-muted-foreground">日线写入策略</div>
               <div className="flex gap-1">
@@ -878,7 +878,7 @@ export default function ImportPage() {
                     "rounded-md border px-2.5 py-1 text-xs transition-colors",
                     !overwrite
                       ? "border-primary/40 bg-primary/10 text-foreground"
-                      : "border-border/60 text-muted-foreground hover:bg-muted/50"
+                      : "border-border text-muted-foreground hover:bg-[var(--ui-surface-subtle)]"
                   )}
                 >
                   只补缺
@@ -891,7 +891,7 @@ export default function ImportPage() {
                     "rounded-md border px-2.5 py-1 text-xs transition-colors",
                     overwrite
                       ? "border-primary/40 bg-primary/10 text-foreground"
-                      : "border-border/60 text-muted-foreground hover:bg-muted/50"
+                      : "border-border text-muted-foreground hover:bg-[var(--ui-surface-subtle)]"
                   )}
                 >
                   覆盖已有
@@ -963,9 +963,9 @@ export default function ImportPage() {
             </div>
           ) : (
             <>
-            <div className="hidden overflow-x-auto rounded-lg border border-border/60 md:block">
+            <div className="hidden overflow-x-auto rounded-[16px] border border-border md:block">
               <table className="w-full min-w-[680px] text-left text-[12px]">
-                <thead className="bg-muted/40 text-[11px] text-muted-foreground">
+                <thead className="bg-[var(--ui-surface-subtle)] text-[11px] text-muted-foreground">
                   <tr>
                     <th className="px-2.5 py-1.5 font-medium">时间</th>
                     <th className="px-2 py-1.5 font-medium">状态</th>
@@ -985,8 +985,8 @@ export default function ImportPage() {
                         key={row.id}
                         onClick={() => setJob(row)}
                         className={cn(
-                          "cursor-pointer border-t border-border/50 transition-colors hover:bg-muted/40",
-                          selected ? "bg-muted/50" : undefined
+                          "cursor-pointer border-t border-border transition-colors hover:bg-[var(--ui-surface-subtle)]",
+                          selected ? "bg-[var(--ui-surface-subtle)]" : undefined
                         )}
                       >
                         <td className="px-2.5 py-1.5 tabular-nums">{formatTime(row.created_at)}</td>
@@ -1019,8 +1019,8 @@ export default function ImportPage() {
                     type="button"
                     onClick={() => setJob(row)}
                     className={cn(
-                      "rounded-lg border border-border/60 p-2.5 text-left text-[12px] transition-colors active:bg-muted/50",
-                      selected ? "border-primary/40 bg-muted/50" : undefined
+                      "rounded-[16px] border border-border p-2.5 text-left text-[12px] transition-colors active:bg-[var(--ui-surface-subtle)]",
+                      selected ? "border-primary/40 bg-[var(--ui-surface-subtle)]" : undefined
                     )}
                   >
                     <div className="flex flex-wrap items-center gap-2">
@@ -1032,15 +1032,15 @@ export default function ImportPage() {
                       </span>
                     </div>
                     <div className="mt-2 grid grid-cols-3 gap-1.5 text-[11px]">
-                      <div className="rounded bg-muted/35 px-1.5 py-1">
+                      <div className="rounded bg-[var(--ui-surface-subtle)] px-1.5 py-1">
                         <div className="text-muted-foreground">文件</div>
                         <div className="tabular-nums">{row.files_done}/{row.files_total}</div>
                       </div>
-                      <div className="rounded bg-muted/35 px-1.5 py-1">
+                      <div className="rounded bg-[var(--ui-surface-subtle)] px-1.5 py-1">
                         <div className="text-muted-foreground">写入</div>
                         <div className="tabular-nums">{row.rows_written.toLocaleString()}</div>
                       </div>
-                      <div className="rounded bg-muted/35 px-1.5 py-1">
+                      <div className="rounded bg-[var(--ui-surface-subtle)] px-1.5 py-1">
                         <div className="text-muted-foreground">跳过</div>
                         <div className="tabular-nums">{row.rows_skipped.toLocaleString()}</div>
                       </div>

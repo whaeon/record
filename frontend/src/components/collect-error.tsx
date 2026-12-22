@@ -117,7 +117,7 @@ export function toneClass(tone: ErrorTone): string {
 export function toneChipClass(tone: ErrorTone): string {
   if (tone === "destructive") return "bg-destructive/10 text-destructive"
   if (tone === "amber") return "bg-warning/10 text-warning"
-  return "bg-muted text-muted-foreground"
+  return "bg-[var(--ui-surface-subtle)] text-muted-foreground"
 }
 
 // 一轮采集的总体错误摘要：优先取 run.error，其次取第一个失败步骤，

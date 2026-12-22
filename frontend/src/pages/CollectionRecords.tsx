@@ -58,24 +58,24 @@ import { cn } from "cn"
 const POLL_MS = 10000
 
 const RUN_STATUS_META: Record<string, { label: string; className: string }> = {
-  success: { label: "成功", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
+  success: { label: "成功", className: "bg-success/10 text-success" },
   failed: { label: "失败", className: "bg-destructive/10 text-destructive" },
-  skipped: { label: "跳过", className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" },
-  running: { label: "运行中", className: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
+  skipped: { label: "跳过", className: "bg-warning/10 text-warning" },
+  running: { label: "运行中", className: "bg-info/10 text-info" },
 }
 
 const STEP_STATUS_META: Record<string, { label: string; className: string }> = {
-  success: { label: "成功", className: "text-emerald-600 dark:text-emerald-400" },
+  success: { label: "成功", className: "text-success" },
   failed: { label: "失败", className: "text-destructive" },
-  skipped: { label: "跳过", className: "text-amber-600 dark:text-amber-400" },
-  running: { label: "运行中", className: "text-sky-600 dark:text-sky-400" },
+  skipped: { label: "跳过", className: "text-warning" },
+  running: { label: "运行中", className: "text-info" },
 }
 
 const JOB_STATUS_META: Record<string, { label: string; className: string }> = {
-  pending: { label: "排队中", className: "text-sky-600 dark:text-sky-400" },
-  running: { label: "运行中", className: "text-sky-600 dark:text-sky-400" },
-  success: { label: "成功", className: "text-emerald-600 dark:text-emerald-400" },
-  partial: { label: "部分成功", className: "text-amber-600 dark:text-amber-400" },
+  pending: { label: "排队中", className: "text-info" },
+  running: { label: "运行中", className: "text-info" },
+  success: { label: "成功", className: "text-success" },
+  partial: { label: "部分成功", className: "text-warning" },
   failed: { label: "失败", className: "text-destructive" },
   cancelled: { label: "已取消", className: "text-muted-foreground" },
 }
@@ -202,7 +202,7 @@ function FetchRunDetail({ runID }: { runID: number }) {
     .join("\n")
 
   return (
-    <div className="space-y-2 rounded-md border bg-background/60 p-2.5">
+    <div className="space-y-2 rounded-md border bg-[var(--ui-surface-subtle)] p-2.5">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
         <span className="font-medium">采集请求 #{run.id}</span>
         <span className="text-muted-foreground">
@@ -215,7 +215,7 @@ function FetchRunDetail({ runID }: { runID: number }) {
       </div>
       {run.params ? (
         <div className="text-[11px] text-muted-foreground">
-          参数 <code className="rounded bg-muted px-1">{run.params}</code>
+          参数 <code className="rounded bg-[var(--ui-surface-subtle)] px-1">{run.params}</code>
         </div>
       ) : null}
       {chain ? <FoldedPre title="回退链（按尝试顺序）" text={chain} /> : null}
@@ -232,7 +232,7 @@ function StepRow({ step }: { step: ScheduleStep }) {
   const hasDetail = Boolean(step.run_id) || Boolean(step.error) || Boolean(step.detail)
 
   return (
-    <div className="rounded-md border bg-background/40">
+    <div className="rounded-md border bg-[var(--ui-surface-subtle)]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-2 text-xs">
         <span className={cn("inline-flex w-4 justify-center", meta.className)}>
           {step.status === "success" ? <CheckCircle2 className="size-3.5" /> : null}
@@ -363,15 +363,15 @@ function RunRow({
       className={cn(
         "border-l-4",
         run.status === "failed" && "border-l-destructive/70",
-        run.status === "skipped" && "border-l-amber-500/70",
-        run.status === "running" && "border-l-sky-500/70",
-        run.status === "success" && "border-l-emerald-500/30"
+        run.status === "skipped" && "border-l-warning/70",
+        run.status === "running" && "border-l-info/70",
+        run.status === "success" && "border-l-success/30"
       )}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 text-sm max-md:gap-x-2 max-md:px-2">
         <button
           type="button"
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted md:size-5"
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-[var(--ui-surface-hover)] hover:text-foreground md:size-5"
           aria-label={open ? "收起" : "展开"}
           onClick={() => setOpen((v) => !v)}
         >
@@ -412,7 +412,7 @@ function RunRow({
       </div>
 
       {open ? (
-        <div className="space-y-2.5 border-t bg-muted/20 px-3 py-3">
+        <div className="space-y-2.5 border-t border-border bg-[var(--ui-surface-subtle)] px-3 py-3">
           <SessionLine key={run.date} date={run.date} />
 
           {summary ? (
@@ -472,7 +472,7 @@ function BackfillJobs({
             </span>
             {active ? (
               <span className="flex items-center gap-1.5 text-muted-foreground">
-                <span className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
+                <span className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--ui-surface-subtle)]">
                   <span
                     className="block h-full rounded-full bg-primary"
                     style={{ width: `${pct}%` }}
@@ -678,7 +678,7 @@ export default function CollectionRecordsPage() {
       />
 
       {loadError ? (
-        <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <div className="flex items-start gap-2 rounded-[16px] border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>
             采集记录暂不可用，下面是最近一次成功加载的结果。
@@ -697,7 +697,7 @@ export default function CollectionRecordsPage() {
         <span className="inline-flex items-center gap-1.5">
           <Clock className="size-3.5" />
           {config?.enabled ? (
-            <span className="text-emerald-600 dark:text-emerald-400">自动采集已启用</span>
+            <span className="text-success">自动采集已启用</span>
           ) : (
             <span>自动采集已停用</span>
           )}
@@ -713,14 +713,14 @@ export default function CollectionRecordsPage() {
           数据集 {config?.datasets?.length ? config.datasets.map(datasetShortLabel).join("、") : "—"}
         </span>
         {config?.contract && config.contract.status !== "ok" ? (
-          <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+          <span className="inline-flex items-center gap-1 text-warning">
             <ShieldAlert className="size-3.5" />
             契约不可用
           </span>
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card px-3 py-2.5 max-md:grid max-md:grid-cols-2 max-md:items-stretch max-md:gap-2 max-md:px-2.5 max-md:py-2">
+      <div className="flex flex-wrap items-end gap-3 rounded-[18px] border border-border bg-card px-3 py-2.5 backdrop-blur-xl shadow-[var(--gx-shadow-xs)] max-md:grid max-md:grid-cols-2 max-md:items-stretch max-md:gap-2 max-md:px-2.5 max-md:py-2">
         <div className="space-y-1">
           <div className="text-[11px] text-muted-foreground">状态</div>
           <Select
@@ -790,7 +790,7 @@ export default function CollectionRecordsPage() {
         </span>
       </div>
 
-      <div className="overflow-hidden rounded-xl bg-card text-sm ring-1 ring-foreground/10">
+      <div className="overflow-hidden rounded-[20px] border border-border bg-card text-sm backdrop-blur-xl shadow-[var(--gx-shadow-xs)]">
         {filteredRuns.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-muted-foreground">
             {statusFilter === "attention" && !filtersActive
@@ -811,7 +811,7 @@ export default function CollectionRecordsPage() {
         )}
       </div>
 
-      <div className="overflow-hidden rounded-xl bg-card text-sm ring-1 ring-foreground/10">
+      <div className="overflow-hidden rounded-[20px] border border-border bg-card text-sm backdrop-blur-xl shadow-[var(--gx-shadow-xs)]">
         <div className="flex items-center gap-2 border-b px-3 py-2">
           <Database className="size-3.5 text-muted-foreground" />
           <span className="text-xs font-medium">回填作业</span>
