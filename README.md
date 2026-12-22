@@ -33,14 +33,15 @@
 
 | 页面 | 路径 | 内容 |
 |---|---|---|
-| 策略回顾 | `/` | 大盘全景、个股搜索、策略指标图表、指标录入 |
+| 官网首页 | `/`（未登录） | 产品定位、核心能力、工作流与架构说明、登录入口（SEO 可见） |
+| 登录 | `/login` | 账号密码登录；预留注册、忘记密码与微信登录入口位 |
+| 策略回顾 | `/`（已登录） | 大盘全景、个股搜索、策略指标图表、指标录入 |
 | 策略追踪 | `/tracking` | 命中票快照、条件漏斗、历史快照日、重算当日 |
 | 策略回测 | `/backtest` | 四组买卖条件、优先级、仓位与撮合级别、资金曲线、成交明细（B/S/T）、运行配置回溯 |
 | 复盘记录 | `/notes` | 按日期 Markdown 编辑、预览、指标摘要 |
 | 数据健康 | `/datasource` | 数据集覆盖、采集状态、自动补齐、历史回填 |
 | 采集记录 | `/datasource/runs` | 调度会话、采集步骤、原始请求、失败重试 |
 | 解析维护 | `/parse-admin` | 维护者入口：未识别工作台、语法版本草稿编辑、测试/命中预览、批量回归、发布/回滚 |
-| 项目介绍 | `/intro.html` | 面向外部访问者的静态介绍页（SEO 可见） |
 
 ## 架构
 
@@ -270,12 +271,11 @@ uv pip install --python .venv -r requirements.txt
 DATABASE_URL=postgres://record:record@127.0.0.1:5432/record?sslmode=disable ./run.sh
 ```
 
-## 介绍页与 SEO
+## 官网与 SEO
 
-- 静态介绍页：`frontend/public/intro.html`，访问 `/intro.html`。
-- `robots.txt` 允许介绍页、禁止搜索引擎抓取登录后的业务页面。
-- `index.html` 标记应用本身 `noindex`；介绍页独立维护 title / description / Open Graph / Twitter Card / JSON-LD。
-- 介绍页不依赖前端 bundle，可直接被爬虫抓取。
+- 官网首页由前端 SPA 在未登录访问 `/` 时渲染，登录入口为 `/login`；旧 `/intro`、`/intro.html` 入口重定向到 `/`。
+- `robots.txt` 允许抓取官网与登录页，禁止搜索引擎抓取登录后的业务页面。
+- `index.html` 维护官网 title / description / Open Graph / Twitter Card 等基础 meta；登录后的业务页面依赖鉴权，不对外暴露数据。
 
 ## 文档
 

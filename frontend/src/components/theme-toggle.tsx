@@ -16,7 +16,7 @@ const options: { value: Theme; label: string; icon: typeof Sun }[] = [
   { value: "light", label: "白天", icon: Sun },
 ]
 
-export function ThemeToggle() {
+export function ThemeToggle({ className }: { className?: string } = {}) {
   const { theme, setTheme } = useTheme()
   const CurrentIcon =
     options.find((item) => item.value === theme)?.icon ?? Monitor
@@ -24,7 +24,7 @@ export function ThemeToggle() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label="主题">
+        <Button variant="ghost" size="icon" aria-label="主题" className={className}>
           <CurrentIcon />
         </Button>
       </DropdownMenuTrigger>

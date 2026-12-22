@@ -1,8 +1,10 @@
 User-agent: *
-Allow: /intro.html
-Allow: /intro
-Allow: /favicon.svg
-Allow: /og-cover.svg
-Allow: /manifest.webmanifest
+Allow: /
+Allow: /login
 Disallow: /api/
-Disallow: /
+Disallow: /datasource
+Disallow: /import
+Disallow: /parse-admin
+Disallow: /tracking
+Disallow: /backtest
+Disallow: /notes

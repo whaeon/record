@@ -1,12 +1,12 @@
 # SPEC · 产品规格
 
-> 最后更新：2026-12-18
+> 最后更新：2026-12-22
 > 本文件是技术栈、数据模型、API 契约的唯一来源。变更必须同步本文件并在 CHANGELOG 记录。
 > 字段标注：［已确认］当前生效 ｜［待实现］已定义、尚未落地
 > 接口标注：［已实现］当前生效 ｜［待实现］已定义、尚未落地
 
 ## 运行形态
-当前单用户、公网可部署。Docker Compose 多容器 Web 形态：db / api / web 三容器承载主应用，另有独立的 datasource 数据源服务与 parser 解析服务容器。浏览器访问 web。改数据必须登录；不开放注册。账号由启动环境变量写入：`INITIAL_USERNAME`（缺省 `admin`）+ `INITIAL_PASSWORD`（必填，空则 api 拒绝启动）。`DEFAULT_USER_ID` 仅用于首次建 schema 的用户 id（缺省 1），不再作为鉴权旁路。未来可选 Wails 打包为桌面应用（PAUSED）。
+当前单用户、公网可部署。Docker Compose 多容器 Web 形态：db / api / web 三容器承载主应用，另有独立的 datasource 数据源服务与 parser 解析服务容器。浏览器访问 web；未登录访问 `/` 展示官网，`/login` 展示登录页，未登录访问其他路径跳转 `/login?next=<原路径>`，登录成功后回到原路径；已登录访问 `/login` 重定向 `/`。改数据必须登录；不开放注册。账号由启动环境变量写入：`INITIAL_USERNAME`（缺省 `admin`）+ `INITIAL_PASSWORD`（必填，空则 api 拒绝启动）。`DEFAULT_USER_ID` 仅用于首次建 schema 的用户 id（缺省 1），不再作为鉴权旁路。未来可选 Wails 打包为桌面应用（PAUSED）。
 
 ### 数据源服务（datasource）［已确认］
 - 独立进程，Python + FastAPI，与 Go 主应用分离部署；缺省端口 `8090`。不并入主应用进程。
@@ -41,7 +41,7 @@
 - 编排：Docker Compose（db healthcheck `pg_isready`；api `depends_on: condition: service_healthy`；api 连库 5 次退避重试后退出，不得 panic）
 - 连接预算（T-95）：数据库 `max_connections=100`（HA 镜像默认 25 过紧，已在 compose 显式覆盖）；主应用连接池 `SetMaxOpenConns(40)`/`SetMaxIdleConns(10)`、空闲 5 分钟回收；数据源服务单进程最多 8 条并发连接。**每个已认证请求只允许占用一条连接**：`WithUserSchema` 借出的连接即该请求的唯一连接，仓储层必须用 `repository.q(ctx, ...)` 取连接（请求上下文里有连接就用它），不得在请求内再向池里借第二条，否则并发达到池容量时会互相等待、整站卡死
 - 前端：React 19 + TypeScript + Vite
-- 样式：Tailwind CSS（dark mode 使用 class 策略）
+- 样式：Tailwind CSS（dark mode 使用 class 策略）；设计 tokens 与界面视觉约定见 `docs/DESIGN.md`，tokens 实现在 `frontend/src/index.css`
 - UI 组件：shadcn/ui（通过 CLI 添加）
 - 图表：优先 @tremor/react；双 Y 轴无法实现时回退 shadcn/ui chart（Recharts）
 - K 线：lightweight-charts（T-79 引入，仅用于个股日 K 线）
@@ -81,7 +81,7 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 ## 模块划分
 1. 策略回顾：大盘全景 + 历史图表工作台；大盘全景标题行提供个股搜索（结果下拉，选中打开个股详情弹窗），指标录入与策略 CRUD 为页内弹窗，无独立策略页、无每日明细表；工具栏可切换「手动 / 自动」指标来源，至少保留一个指标（取消最后一个时回退默认「封板率」），历史存储中的空指标选择也按默认处理；自动模式下区间无数据时提示可在策略追踪页「历史 → 补齐历史」生成并提供跳转入口；窗口重新聚焦/页面恢复可见时自动刷新指标、指标日期与复盘日期，同浏览器其他标签页在追踪页完成补齐/重算时通过本地存储事件立即刷新；若当前处于「本月/近两月/全部」预设则同步扩展日期范围，补齐历史后无需手动刷新即可看到自动图表结果；nginx 对 index.html 返回 no-cache（入口哈希资源长缓存、缺失资源 404）避免部署后继续加载旧版前端
 2. 复盘记录：按日期的 Markdown 编辑与预览，左侧记录列表
-3. 全局：三主题切换（跟随系统/黑夜/白天，默认跟随系统）；导航两项：策略回顾 / 复盘记录；未登录进入登录页，业务页不可用；导航提供退出
+3. 全局：三主题切换（跟随系统/黑夜/白天，默认跟随系统）；导航按分组（复盘 / 数据）组织；未登录访问 `/` 展示官网（产品定位、核心能力、工作流、架构说明与登录入口），`/login` 为登录页并预留注册、忘记密码、微信登录入口位；未登录访问业务路径跳转 `/login?next=<原路径>`，登录后回到原路径；已登录访问 `/login` 重定向 `/`；业务页未登录不可用；导航提供退出
 4. 数据源服务：独立进程，负责全市场行情数据的采集、规范化与写库（`datasource` schema）；对外按数据集提供通用 API，源差异封装在 Provider 适配层
 5. 策略回测：独立页面 `/backtest`，可选运行交易剧本；结果存在独立 `backtest_*` 表，不加入定时调度。回测只读取策略每日命中池快照作为建仓候选；当前修订快照缺失/过期时复用筛选补齐链路自动补算对应日期（与追踪页「补齐历史」同语义，会写当前修订的 `selection_picks` / `selection_funnels` 与自动指标），历史旧修订回测按选定 IR 独立筛选且不覆盖追踪页快照
 6. 数据导入：独立页面 `/import`（数据分组），上传通达信日线（`.day`）与分钟线（`.lc1`/`.lc5`）文件、ZIP 或选择文件夹（`webkitdirectory`，递归收集通达信文件），创建后台导入作业并轮询进度；结果按文件展示新增/更新/跳过与失败原因，可查看最近导入记录。日线默认只补缺、可切覆盖；分钟线始终按 `(code, ts)` 覆盖；上传阶段用 `XMLHttpRequest.upload.onprogress` 显示整体百分比与逐文件状态（等待/上传中/已上传，按提交顺序与累计字节估算），上传完成后切换为服务端解析进度
@@ -94,7 +94,12 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 - 解析服务（已实现·T-115）：api（解析/guide/admin 路由） / engine（声明式模板校验、编译与匹配） / service（版本发布、热加载、未识别统计与样本） / db（`parser` schema 参数化读写）
 
 ## 前端目录
-src/pages, src/components, src/api
+src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，未登录官网在 `src/pages/Landing.tsx`，登录页在 `src/pages/Login.tsx`。
+
+### 界面设计系统与官网［已实现·T-125］
+- 界面设计系统、tokens、浅/深双主题、玻璃/单色等视觉元素、组件约定、响应式与后续工作台迁移规则统一见 `docs/DESIGN.md`（唯一约定来源）；本文件不复制设计细节。
+- 官网/登录页路由：未登录访问 `/` 渲染官网（产品定位、能力、工作流、架构、安全与入口），`/login` 为登录页并保留用户名密码流程和注册/忘记密码/微信登录预留入口位（点击提示「即将开放」，不发起后端请求）；未登录访问业务路径跳转 `/login?next=<原路径>`，登录后回到原路径；已登录访问 `/login` 重定向 `/`。
+- 旧静态介绍页 `/intro.html` 已删除，nginx 将 `/intro` 与 `/intro.html` 302 到 `/`；`robots.txt` 允许官网与登录页、禁止抓取登录后的业务路径。
 
 ### 移动端布局约定［已实现·T-124］
 - 断点：`<768px`（Tailwind `md` 以下）为手机端，验收基线 360×800 / 390×844 / 430×932；`md` 及以上保留桌面侧栏、固定高度与双栏交互。手机端按移动端交互重新组织，不是桌面版缩小：

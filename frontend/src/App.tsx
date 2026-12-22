@@ -17,6 +17,7 @@ import { subscribeUnauthorized } from "@/lib/http"
 import { loadCalendar } from "@/lib/date"
 import { loadDatasetMetadata } from "@/lib/datasets"
 import MetricsChart from "@/pages/MetricsChart"
+import Landing from "@/pages/Landing"
 import { Login } from "@/pages/Login"
 import ReviewNotes from "@/pages/ReviewNotes"
 import TrackingPage from "@/pages/Tracking"
@@ -73,6 +74,12 @@ const navGroups = [
 function ChartRedirect() {
   const { search } = useLocation()
   return <Navigate to={{ pathname: "/", search }} replace />
+}
+
+function LoginRedirect() {
+  const { pathname, search } = useLocation()
+  const next = `${pathname}${search}`
+  return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />
 }
 
 function App() {
@@ -137,7 +144,11 @@ function App() {
   if (!me) {
     return (
       <>
-        <Login onSuccess={setMe} />
+        <Routes>
+          <Route path="/" element={<Landing />} />
+          <Route path="/login" element={<Login onSuccess={setMe} />} />
+          <Route path="*" element={<LoginRedirect />} />
+        </Routes>
         <Toaster />
       </>
     )
@@ -226,6 +237,8 @@ function App() {
               <Route path="/datasource/data" element={<Navigate to="/datasource" replace />} />
               <Route path="/datasource/:dataset" element={<DatasetDetailPage />} />
               <Route path="/schedule" element={<Navigate to="/datasource/runs" replace />} />
+              <Route path="/login" element={<Navigate to="/" replace />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </div>
         </main>
