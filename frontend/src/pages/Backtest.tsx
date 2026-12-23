@@ -933,6 +933,7 @@ export default function BacktestPage() {
   const [orders, setOrders] = useState<BacktestOrder[]>([])
   const [daily, setDaily] = useState<BacktestDaily[]>([])
   const [chartMode, setChartMode] = useState<"return" | "equity">("return")
+  const [ruleTab, setRuleTab] = useState<"entry" | "add" | "reduce" | "clear">("entry")
   const [loading, setLoading] = useState(true)
   const [loadingRun, setLoadingRun] = useState(false)
   const [running, setRunning] = useState(false)
@@ -942,7 +943,7 @@ export default function BacktestPage() {
   const [loadError, setLoadError] = useState("")
   const [stock, setStock] = useState<{ code: string; date: string } | null>(null)
 
-  const [initialCapital, setInitialCapital] = useState(1_000_000)
+  const [initialCapital, setInitialCapital] = useState(100_000)
   const [equityPct, setEquityPct] = useState(33)
   const [maxTranches, setMaxTranches] = useState(2)
   const [maxPositions, setMaxPositions] = useState(3)
@@ -1427,84 +1428,118 @@ export default function BacktestPage() {
                     <RotateCcw />
                   </Button>
                 </div>
-                <RuleList
-                  title="建仓条件"
-                  hint="按顺序命中即建仓；打板用「触及涨停价」"
-                  rules={entryRules}
-                  onChange={setEntryRules}
-                  extra={(i) => sizeExtra(entryRules, setEntryRules, i)}
-                />
-                <RuleList
-                  title="加仓条件"
-                  hint={`最多 ${maxTranches} 笔`}
-                  rules={addRules}
-                  onChange={setAddRules}
-                  extra={(i) => sizeExtra(addRules, setAddRules, i)}
-                />
-                <RuleList
-                  title="减仓条件"
-                  hint="按比例卖出可卖份额"
-                  rules={reduceRules.map((r) => r.rule)}
-                  onChange={(next) =>
-                    setReduceRules(
-                      next.map((r, i) => ({ rule: r, fraction: reduceRules[i]?.fraction ?? 0.5 }))
-                    )
-                  }
-                  emptyText="空：不做减仓"
-                  extra={(i) => (
-                    <div className="flex items-center gap-1 text-[11px]">
-                      <span className="text-muted-foreground">减仓比例</span>
-                      <Input
-                        type="number"
-                        min={1}
-                        max={100}
-                        value={Math.round((reduceRules[i]?.fraction ?? 0.5) * 100)}
-                        onChange={(e) =>
-                          setReduceRules(
-                            reduceRules.map((r, j) =>
-                              j === i ? { ...r, fraction: Number(e.target.value) / 100 } : r
+                <div
+                  className="grid grid-cols-4 gap-0.5 rounded-full border border-border bg-[var(--ui-surface-subtle)] p-0.5"
+                  role="tablist"
+                  aria-label="买卖条件分组"
+                >
+                  {([
+                    { key: "entry", label: "建仓" },
+                    { key: "add", label: "加仓" },
+                    { key: "reduce", label: "减仓" },
+                    { key: "clear", label: "清仓" },
+                  ] as const).map((tab) => (
+                    <Button
+                      key={tab.key}
+                      type="button"
+                      size="xs"
+                      variant={ruleTab === tab.key ? "default" : "ghost"}
+                      className="h-7 w-full px-0 max-md:h-9"
+                      role="tab"
+                      aria-selected={ruleTab === tab.key}
+                      onClick={() => setRuleTab(tab.key)}
+                    >
+                      {tab.label}
+                    </Button>
+                  ))}
+                </div>
+                {ruleTab === "entry" ? (
+                  <RuleList
+                    title="建仓条件"
+                    hint="按顺序命中即建仓；打板用「触及涨停价」"
+                    rules={entryRules}
+                    onChange={setEntryRules}
+                    extra={(i) => sizeExtra(entryRules, setEntryRules, i)}
+                  />
+                ) : null}
+                {ruleTab === "add" ? (
+                  <RuleList
+                    title="加仓条件"
+                    hint={`最多 ${maxTranches} 笔`}
+                    rules={addRules}
+                    onChange={setAddRules}
+                    extra={(i) => sizeExtra(addRules, setAddRules, i)}
+                  />
+                ) : null}
+                {ruleTab === "reduce" ? (
+                  <RuleList
+                    title="减仓条件"
+                    hint="按比例卖出可卖份额"
+                    rules={reduceRules.map((r) => r.rule)}
+                    onChange={(next) =>
+                      setReduceRules(
+                        next.map((r, i) => ({ rule: r, fraction: reduceRules[i]?.fraction ?? 0.5 }))
+                      )
+                    }
+                    emptyText="空：不做减仓"
+                    extra={(i) => (
+                      <div className="flex items-center gap-1 text-[11px]">
+                        <span className="text-muted-foreground">减仓比例</span>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={Math.round((reduceRules[i]?.fraction ?? 0.5) * 100)}
+                          onChange={(e) =>
+                            setReduceRules(
+                              reduceRules.map((r, j) =>
+                                j === i ? { ...r, fraction: Number(e.target.value) / 100 } : r
+                              )
                             )
-                          )
-                        }
-                        className="h-6 w-16 max-md:h-8"
-                      />
-                      <span className="text-muted-foreground">%</span>
-                    </div>
-                  )}
-                />
-                <RuleList
-                  title="清仓条件"
-                  hint="命中即清掉可卖份额"
-                  rules={clearRules.map((r) => r.rule)}
-                  onChange={(next) =>
-                    setClearRules(
-                      next.map((r, i) => ({ rule: r, at: clearRules[i]?.at ?? "intraday" }))
-                    )
-                  }
-                  allowSealed
-                  extra={(i) => (
-                    <div className="flex items-center gap-1 text-[11px]">
-                      <span className="text-muted-foreground">判断时点</span>
-                      <Select
-                        size="xs"
-                        width="auto"
-                        value={clearRules[i]?.at ?? "intraday"}
-                        onChange={(v) =>
-                          setClearRules(
-                            clearRules.map((r, j) =>
-                              j === i ? { ...r, at: v as ClearDraft["at"] } : r
+                          }
+                          className="h-6 w-16 max-md:h-8"
+                        />
+                        <span className="text-muted-foreground">%</span>
+                      </div>
+                    )}
+                  />
+                ) : null}
+                {ruleTab === "clear" ? (
+                  <RuleList
+                    title="清仓条件"
+                    hint="命中即清掉可卖份额"
+                    rules={clearRules.map((r) => r.rule)}
+                    onChange={(next) =>
+                      setClearRules(
+                        next.map((r, i) => ({ rule: r, at: clearRules[i]?.at ?? "intraday" }))
+                      )
+                    }
+                    allowSealed
+                    emptyText="空：不做清仓"
+                    extra={(i) => (
+                      <div className="flex items-center gap-1 text-[11px]">
+                        <span className="text-muted-foreground">判断时点</span>
+                        <Select
+                          size="xs"
+                          width="auto"
+                          value={clearRules[i]?.at ?? "intraday"}
+                          onChange={(v) =>
+                            setClearRules(
+                              clearRules.map((r, j) =>
+                                j === i ? { ...r, at: v as ClearDraft["at"] } : r
+                              )
                             )
-                          )
-                        }
-                        options={[
-                          { value: "intraday", label: "盘中（按条件反解价格）" },
-                          { value: "open", label: "开盘" },
-                          { value: "close", label: "收盘" },
-                        ]}
-                      />
-                    </div>
-                  )}
-                />
+                          }
+                          options={[
+                            { value: "intraday", label: "盘中（按条件反解价格）" },
+                            { value: "open", label: "开盘" },
+                            { value: "close", label: "收盘" },
+                          ]}
+                        />
+                      </div>
+                    )}
+                  />
+                ) : null}
                 <p className="text-[10px] leading-4 text-muted-foreground">
                   组内按顺序首条命中生效；组间顺序：建仓 → 加仓 → 减仓 → 清仓。跌停或停牌卖不出时顺延。
                 </p>

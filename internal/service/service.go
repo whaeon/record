@@ -201,6 +201,12 @@ func (s *Service) ParseStrategy(ctx context.Context, detail, date string) (Parse
 			preview = res
 		}
 	}
+	// Preview only needs a bounded sample for the UI; keep full total counts
+	// but avoid shipping thousands of pick rows on broad conditions.
+	const previewPickSampleLimit = 50
+	if len(preview.Picks) > previewPickSampleLimit {
+		preview.Picks = preview.Picks[:previewPickSampleLimit]
+	}
 	return ParsedStrategy{
 		Detail:         detail,
 		Date:           date,

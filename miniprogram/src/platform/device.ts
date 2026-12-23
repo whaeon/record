@@ -43,10 +43,18 @@ export function syncNavigationBar(): void {
   try {
     Taro.setNavigationBarColor({
       frontColor: dark ? '#ffffff' : '#000000',
-      backgroundColor: dark ? '#030304' : '#e9edf3',
+      backgroundColor: dark ? '#0d0d10' : '#f8f9fc',
       animation: { duration: 0, timingFunc: 'linear' },
     })
   } catch {
     // H5 and some runtimes do not implement navigation bar color.
+  }
+  try {
+    // Custom bottom dock already provides navigation; hide WeChat's fallback
+    // "back to home" button on non-home stack root pages.
+    const ret = Taro.hideHomeButton?.() as Promise<unknown> | undefined
+    ret?.catch(() => undefined)
+  } catch {
+    // Not available on every platform/runtime.
   }
 }

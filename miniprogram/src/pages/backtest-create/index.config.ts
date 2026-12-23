@@ -1,3 +1,3 @@
 export default definePageConfig({
-  navigationBarTitleText: "新建回测",
+  navigationBarTitleText: "策略回测",
 })

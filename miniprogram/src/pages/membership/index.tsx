@@ -11,7 +11,6 @@ import {
   getPaymentConfig,
   getPaymentOrder,
   listPaymentProducts,
-  redeemCode,
 } from "../../services/payment"
 import type {
   MembershipLimits,
@@ -36,6 +35,9 @@ import {
   requestWeChatPayment,
 } from "../../utils/payment"
 import { ApiError, getErrorMessage, showErrorToast } from "../../utils/request"
+
+type PurchaseTarget = "membership" | "recharge" | ""
+type RechargeMode = "pack" | "custom"
 
 function quotaText(quota: MembershipQuota): string {
   if (quota.limit <= 0) return `${quota.used} / 不限`
@@ -63,6 +65,10 @@ function planLimitsText(limits: MembershipLimits): string[] {
   ]
 }
 
+function planOptionName(name: string): string {
+  return name.replace(/^专业版\s*/, "") || name
+}
+
 export default function MembershipPage() {
   const [authorized, setAuthorized] = useState(true)
   const [me, setMe] = useState<MembershipMe | null>(null)
@@ -78,14 +84,14 @@ export default function MembershipPage() {
   const [platform] = useState(() => detectPaymentPlatform())
   const [products, setProducts] = useState<PaymentProduct[]>([])
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfig | null>(null)
-  const [payingCode, setPayingCode] = useState("")
+  const [selectedPlanCode, setSelectedPlanCode] = useState("")
+  const [selectedPackCode, setSelectedPackCode] = useState("")
+  const [rechargeMode, setRechargeMode] = useState<RechargeMode>("pack")
+  const [customAmount, setCustomAmount] = useState("")
+  const [payingKey, setPayingKey] = useState("")
   const [payStatus, setPayStatus] = useState("")
   const [purchaseError, setPurchaseError] = useState("")
-  const [redeemInput, setRedeemInput] = useState("")
-  const [redeeming, setRedeeming] = useState(false)
-  const [redeemError, setRedeemError] = useState("")
-  const [redeemSuccess, setRedeemSuccess] = useState("")
-  const [customAmount, setCustomAmount] = useState("")
+  const [purchaseTarget, setPurchaseTarget] = useState<PurchaseTarget>("")
 
   const loadLedger = useCallback(async (showError = false) => {
     setLedgerLoading(true)
@@ -145,6 +151,10 @@ export default function MembershipPage() {
   if (!authorized) return null
 
   const onlinePayEnabled = canUseOnlinePayment(paymentConfig, platform)
+  const membershipProducts = products.filter((p) => p.kind === "membership")
+  const pointProducts = products.filter((p) => p.kind === "points")
+  const selectedPlan = membershipProducts.find((p) => p.code === selectedPlanCode) || membershipProducts[0] || null
+  const selectedPack = pointProducts.find((p) => p.code === selectedPackCode) || pointProducts[0] || null
 
   const waitForOrder = async (orderId: number): Promise<PaymentOrder | null> => {
     for (let attempt = 0; attempt < 10; attempt += 1) {
@@ -162,11 +172,13 @@ export default function MembershipPage() {
   }
 
   const completePurchase = async (
-    payingKey: string,
+    payingId: string,
+    target: PurchaseTarget,
     createOrder: () => Promise<{ order: PaymentOrder; payment: PaymentParams }>,
   ): Promise<boolean> => {
-    if (payingCode) return false
-    setPayingCode(payingKey)
+    if (payingKey) return false
+    setPayingKey(payingId)
+    setPurchaseTarget(target)
     setPurchaseError("")
     setPayStatus("正在创建订单…")
     try {
@@ -213,12 +225,13 @@ export default function MembershipPage() {
       setPayStatus("")
       return false
     } finally {
-      setPayingCode("")
+      setPayingKey("")
     }
   }
 
-  const onBuyProduct = async (product: PaymentProduct) => {
-    await completePurchase(product.code, () => createPaymentOrder(product.code, platform.key))
+  const onBuyPlan = async () => {
+    if (!selectedPlan || payingKey) return
+    await completePurchase(selectedPlan.code, "membership", () => createPaymentOrder(selectedPlan.code, platform.key))
   }
 
   const customYuan = Number(customAmount)
@@ -226,39 +239,19 @@ export default function MembershipPage() {
     ? customYuan * (paymentConfig?.points_per_yuan || 10)
     : 0
 
+  const onBuyPack = async () => {
+    if (!selectedPack || payingKey) return
+    await completePurchase(selectedPack.code, "recharge", () => createPaymentOrder(selectedPack.code, platform.key))
+  }
+
   const onBuyCustom = async () => {
     if (!Number.isInteger(customYuan) || customYuan < 1 || customYuan > 100000) {
+      setPurchaseTarget("recharge")
       setPurchaseError("请输入最低 1 元的整数充值金额")
       return
     }
-    const ok = await completePurchase("custom", () => createCustomPaymentOrder(customYuan, platform.key))
+    const ok = await completePurchase("custom", "recharge", () => createCustomPaymentOrder(customYuan, platform.key))
     if (ok) setCustomAmount("")
-  }
-
-  const onRedeem = async () => {
-    const code = redeemInput.trim()
-    if (!code) {
-      setRedeemError("请输入兑换码")
-      return
-    }
-    setRedeeming(true)
-    setRedeemError("")
-    setRedeemSuccess("")
-    try {
-      const res = await redeemCode(code)
-      if (res.kind === "membership") {
-        setRedeemSuccess("会员兑换成功，权益已生效。")
-      } else {
-        setRedeemSuccess(`积分兑换成功，当前积分 ${res.points_balance ?? 0}。`)
-      }
-      setRedeemInput("")
-      showErrorToast(res.kind === "membership" ? "会员兑换成功" : "积分兑换成功")
-      await load()
-    } catch (err) {
-      setRedeemError(paymentErrorMessage(err, "兑换失败，请稍后重试"))
-    } finally {
-      setRedeeming(false)
-    }
   }
 
   const onCheckin = async () => {
@@ -288,6 +281,9 @@ export default function MembershipPage() {
   }
 
   const activePlanCode = me?.membership.plan_code || "free"
+  const rechargeButtonLabel = rechargeMode === "pack"
+    ? (selectedPack ? `立即充值 · ${formatYuan(selectedPack.price_cents)}` : "选择积分包")
+    : (customYuan > 0 ? `立即充值 · ¥${customYuan}` : "立即充值")
 
   return (
     <PageShell fab={false}>
@@ -297,139 +293,205 @@ export default function MembershipPage() {
         <>
           {error ? <View className="gl-field-error">{error}</View> : null}
 
-          <View className="gl-card">
-            <View className="gl-membership-hero">
+          <View className="gl-vip-hero">
+            <View className="gl-vip-top">
               <View className="gl-grow">
-                <Text className="gl-caption">当前会员</Text>
-                <View className="gl-membership-title-row">
-                  <Text className="gl-membership-plan">
+                <Text className="gl-vip-eyebrow">当前会员</Text>
+                <View className="gl-vip-title-row">
+                  <Text className="gl-vip-plan">
                     {me.membership.active ? me.membership.plan_name : me.membership.expired ? "会员已过期" : "免费版"}
                   </Text>
-                  <Text className={`gl-badge ${me.membership.active ? "success" : me.membership.expired ? "warning" : "neutral"}`}>
+                  <Text className="gl-vip-badge">
                     {me.membership.active ? "生效中" : me.membership.expired ? "已过期" : "基础版"}
                   </Text>
                 </View>
-                {me.membership.active && me.membership.expires_at ? (
-                  <Text className="gl-membership-sub">有效期至 {formatDateTime(me.membership.expires_at)}</Text>
-                ) : (
-                  <Text className="gl-membership-sub">
-                    {me.membership.expired && me.membership.expires_at
+                <Text className="gl-vip-sub">
+                  {me.membership.active
+                    ? me.membership.expires_at
+                      ? `有效期至 ${formatDateTime(me.membership.expires_at)}`
+                      : "会员权益生效中"
+                    : me.membership.expired && me.membership.expires_at
                       ? `已于 ${formatDateTime(me.membership.expires_at)} 到期`
                       : "基础行情与个人数据功能可免费使用"}
-                  </Text>
-                )}
+                </Text>
               </View>
-              <View className="gl-membership-points-box">
-                <Text className="gl-stat-label">积分余额</Text>
-                <Text className="gl-membership-points gl-mono">{me.points.balance}</Text>
+              <View className="gl-vip-points">
+                <Text className="gl-vip-points-label">积分余额</Text>
+                <Text className="gl-vip-points-value gl-mono">{me.points.balance}</Text>
               </View>
             </View>
-            {me.membership.expired && me.membership.expires_at ? (
-              <View className="gl-membership-expired-note">会员已到期，当前按免费版额度使用；已有数据仍可查看和管理。</View>
-            ) : null}
+            <View className="gl-vip-divider" />
+            <View className="gl-vip-checkin">
+              <View className="gl-grow">
+                <Text className="gl-vip-checkin-title">
+                  {me.checkin.checked_in_today ? "今日已签到" : `每日签到 · +${me.checkin.next_reward} 积分`}
+                </Text>
+                <Text className="gl-vip-checkin-desc">
+                  {me.checkin.checked_in_today
+                    ? `连续 ${me.checkin.current_streak} 天 · 下次连续第 ${me.checkin.next_streak} 天 +${me.checkin.next_reward} 积分`
+                    : `连续 ${me.checkin.current_streak} 天 · 连续第 7 天额外 +20 积分`}
+                </Text>
+              </View>
+              <Button
+                className="gl-btn small"
+                loading={checking}
+                disabled={checking || me.checkin.checked_in_today}
+                onClick={() => void onCheckin()}
+              >
+                {me.checkin.checked_in_today ? "已签到" : "立即签到"}
+              </Button>
+            </View>
+          </View>
+          {checkinError ? <View className="gl-field-error">{checkinError}</View> : null}
+          {me.membership.expired && me.membership.expires_at ? (
+            <View className="gl-membership-expired-note">会员已到期，当前按免费版额度使用；已有数据仍可查看和管理。</View>
+          ) : null}
+
+          <View className="gl-card">
+            <View className="gl-section-head">
+              <Text className="gl-section-title">会员权益</Text>
+              <Text className="gl-section-note">免费 / 专业版对比</Text>
+            </View>
+            {plans.map((plan) => (
+              <View key={plan.code} className={`gl-plan-card ${plan.code === activePlanCode ? "active" : ""}`}>
+                <View className="gl-plan-head">
+                  <Text className="gl-plan-name">{plan.name}</Text>
+                  {plan.code === activePlanCode ? (
+                    <Text className="gl-badge info">当前套餐</Text>
+                  ) : plan.is_paid ? (
+                    <Text className="gl-badge neutral">会员</Text>
+                  ) : (
+                    <Text className="gl-badge neutral">免费</Text>
+                  )}
+                </View>
+                <View className="gl-plan-limits">
+                  {planLimitsText(plan.limits).map((line) => (
+                    <Text className="gl-plan-limit" key={`${plan.code}-${line}`}>{line}</Text>
+                  ))}
+                </View>
+              </View>
+            ))}
+
+            {onlinePayEnabled ? (
+              <>
+                <View className="gl-vip-subhead">
+                  <Text className="gl-vip-subhead-title">选择开通方案</Text>
+                  <Text className="gl-vip-subhead-note">{platform.label}</Text>
+                </View>
+                {membershipProducts.length > 0 ? (
+                  <View className="gl-plan-options">
+                    {membershipProducts.map((product) => {
+                      const selected = selectedPlan?.code === product.code
+                      return (
+                        <View
+                          className={`gl-plan-option ${selected ? "selected" : ""}`}
+                          key={product.code}
+                          onClick={() => { if (!payingKey) { setSelectedPlanCode(product.code); setPurchaseError(""); setPayStatus("") } }}
+                        >
+                          <Text className="gl-option-name">{planOptionName(product.name)}</Text>
+                          <Text className="gl-option-duration">{product.duration_days} 天</Text>
+                          <Text className="gl-option-price gl-mono">{formatYuan(product.price_cents)}</Text>
+                        </View>
+                      )
+                    })}
+                  </View>
+                ) : (
+                  <View className="gl-caption">暂无可开通方案。</View>
+                )}
+                {membershipProducts.length > 0 ? (
+                  <Button
+                    className="gl-btn gl-vip-cta"
+                    loading={payingKey === selectedPlan?.code}
+                    disabled={!!payingKey || !selectedPlan}
+                    onClick={() => void onBuyPlan()}
+                  >
+                    {payingKey === selectedPlan?.code
+                      ? "正在创建订单…"
+                      : selectedPlan
+                        ? `立即开通 · ${formatYuan(selectedPlan.price_cents)}`
+                        : "选择方案"}
+                  </Button>
+                ) : null}
+                {purchaseTarget === "membership" && payStatus ? <View className="gl-pay-status">{payStatus}</View> : null}
+                {purchaseTarget === "membership" && purchaseError ? <View className="gl-field-error">{purchaseError}</View> : null}
+                <View className="gl-vip-foot">
+                  <Text className="gl-foot-note">开通后立即生效，已有数据保留；购买咨询可联系客服。</Text>
+                  <Button className="gl-btn ghost small" onClick={() => Taro.navigateTo({ url: "/pages/contact/index" })}>
+                    联系客服
+                  </Button>
+                </View>
+              </>
+            ) : (
+              <View className="gl-pay-note gl-mt-16">{paymentUnavailableText(paymentConfig, platform)}</View>
+            )}
           </View>
 
           <View className="gl-card">
             <View className="gl-section-head">
-              <Text className="gl-section-title">开通会员 / 充值积分</Text>
-              <Text className="gl-section-note">{platform.label}</Text>
+              <Text className="gl-section-title">积分充值</Text>
+              <Text className="gl-section-note">1 元 = {paymentConfig?.points_per_yuan || 10} 积分</Text>
             </View>
             {onlinePayEnabled ? (
               <>
-                {products.length > 0 ? (
-                  <View className="gl-product-grid">
-                    {products.map((product) => (
-                      <View className="gl-product-card" key={product.code}>
-                        <View className="gl-product-head">
-                          <Text className="gl-product-name">{product.name}</Text>
-                          <Text className={`gl-badge ${product.kind === "membership" ? "info" : "neutral"}`}>
-                            {product.kind === "membership" ? "会员" : "积分"}
-                          </Text>
-                        </View>
-                        <Text className="gl-product-desc">
-                          {product.kind === "membership"
-                            ? `开通 ${product.duration_days} 天专业版权益`
-                            : `充值 ${product.points} 积分`}
-                        </Text>
-                        <View className="gl-product-foot">
-                          <Text className="gl-product-price gl-mono">{formatYuan(product.price_cents)}</Text>
-                          <Button
-                            className="gl-btn small"
-                            loading={payingCode === product.code}
-                            disabled={!!payingCode}
-                            onClick={() => void onBuyProduct(product)}
-                          >
-                            购买
-                          </Button>
-                        </View>
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  <View className="gl-caption">暂无可购买商品。</View>
-                )}
-                <View className="gl-custom-recharge">
-                  <View className="gl-section-head">
-                    <Text className="gl-section-title">自定义充值</Text>
-                    <Text className="gl-section-note">1 元 = {paymentConfig?.points_per_yuan || 10} 积分</Text>
-                  </View>
-                  <View className="gl-redeem-row">
-                    <Input
-                      className="gl-input gl-grow gl-mono"
-                      type="number"
-                      value={customAmount}
-                      placeholder="输入充值金额（最低 1 元）"
-                      placeholderClass="gl-placeholder"
-                      onInput={(e) => setCustomAmount(e.detail.value)}
-                    />
-                    <Button
-                      className="gl-btn small"
-                      loading={payingCode === "custom"}
-                      disabled={!!payingCode}
-                      onClick={() => void onBuyCustom()}
-                    >
-                      充值
-                    </Button>
-                  </View>
-                  <View className="gl-foot-note">
-                    {customPoints > 0
-                      ? `预计到账 ${customPoints} 积分（实际到账以支付结果为准）。`
-                      : "最低充值 1 元，按整数元充值；到账积分以支付成功后的订单为准。"}
-                  </View>
+                <View className="gl-segment full">
+                  <View className={`gl-segment-item ${rechargeMode === "pack" ? "active" : ""}`} onClick={() => { if (!payingKey) { setRechargeMode("pack"); setPurchaseError(""); setPayStatus("") } }}>积分包</View>
+                  <View className={`gl-segment-item ${rechargeMode === "custom" ? "active" : ""}`} onClick={() => { if (!payingKey) { setRechargeMode("custom"); setPurchaseError(""); setPayStatus("") } }}>自定义金额</View>
                 </View>
-                {payStatus ? <View className="gl-pay-status">{payStatus}</View> : null}
-                {purchaseError ? <View className="gl-field-error">{purchaseError}</View> : null}
+                <View className="gl-recharge-body">
+                  {rechargeMode === "pack" ? (
+                    pointProducts.length > 0 ? (
+                      <View className="gl-pack-grid">
+                        {pointProducts.map((product) => {
+                          const selected = selectedPack?.code === product.code
+                          return (
+                            <View
+                              className={`gl-pack-option ${selected ? "selected" : ""}`}
+                              key={product.code}
+                              onClick={() => { if (!payingKey) { setSelectedPackCode(product.code); setPurchaseError(""); setPayStatus("") } }}
+                            >
+                              <Text className="gl-pack-points gl-mono">{product.points}</Text>
+                              <Text className="gl-pack-label">积分</Text>
+                              <Text className="gl-pack-price gl-mono">{formatYuan(product.price_cents)}</Text>
+                            </View>
+                          )
+                        })}
+                      </View>
+                    ) : (
+                      <View className="gl-caption">暂无可充值积分包。</View>
+                    )
+                  ) : (
+                    <View className="gl-custom-box">
+                      <Input
+                        className="gl-input gl-mono"
+                        type="number"
+                        value={customAmount}
+                        placeholder="输入充值金额（元）"
+                        placeholderClass="gl-placeholder"
+                        onInput={(e) => { setCustomAmount(e.detail.value); setPurchaseError("") }}
+                      />
+                      <View className="gl-foot-note">
+                        {customPoints > 0
+                          ? `预计到账 ${customPoints} 积分（实际到账以支付结果为准）。`
+                          : "最低充值 1 元，按整数元充值。"}
+                      </View>
+                    </View>
+                  )}
+                </View>
+                <Button
+                  className="gl-btn gl-vip-cta"
+                  loading={rechargeMode === "pack" ? payingKey === selectedPack?.code : payingKey === "custom"}
+                  disabled={!!payingKey || (rechargeMode === "pack" && !selectedPack)}
+                  onClick={() => void (rechargeMode === "pack" ? onBuyPack() : onBuyCustom())}
+                >
+                  {payingKey === "custom" && rechargeMode === "custom" ? "正在创建订单…" : rechargeButtonLabel}
+                </Button>
+                {purchaseTarget === "recharge" && payStatus ? <View className="gl-pay-status">{payStatus}</View> : null}
+                {purchaseTarget === "recharge" && purchaseError ? <View className="gl-field-error">{purchaseError}</View> : null}
+                <View className="gl-foot-note gl-mt-16">积分不可提现；到账积分以支付成功后的订单为准。</View>
               </>
             ) : (
-              <View className="gl-pay-note">{paymentUnavailableText(paymentConfig, platform)}</View>
+              <View className="gl-pay-note gl-mt-16">{paymentUnavailableText(paymentConfig, platform)}</View>
             )}
-
-            <View className="gl-divider" />
-            <View className="gl-section-head">
-              <Text className="gl-section-title">兑换码</Text>
-              <Text className="gl-section-note">会员 / 积分</Text>
-            </View>
-            <View className="gl-redeem-row">
-              <Input
-                className="gl-input gl-mono gl-grow"
-                value={redeemInput}
-                placeholder="输入兑换码"
-                placeholderClass="gl-placeholder"
-                maxlength={40}
-                onInput={(e) => setRedeemInput(e.detail.value)}
-              />
-              <Button className="gl-btn small" loading={redeeming} disabled={redeeming} onClick={() => void onRedeem()}>
-                兑换
-              </Button>
-            </View>
-            {redeemError ? <View className="gl-field-error">{redeemError}</View> : null}
-            {redeemSuccess ? <View className="gl-pay-success">{redeemSuccess}</View> : null}
-            <View className="gl-action-wrap">
-              <Button className="gl-btn secondary small" onClick={() => Taro.navigateTo({ url: "/pages/contact/index" })}>
-                联系客服
-              </Button>
-            </View>
-            <View className="gl-foot-note">购买咨询或兑换码问题可通过「联系我们」提交，我们会尽快处理。</View>
           </View>
 
           <View className="gl-card">
@@ -462,60 +524,6 @@ export default function MembershipPage() {
 
           <View className="gl-card">
             <View className="gl-section-head">
-              <Text className="gl-section-title">每日签到</Text>
-              <Text className="gl-section-note">连续 {me.checkin.current_streak} 天</Text>
-            </View>
-            <View className="gl-checkin-row">
-              <View className="gl-grow">
-                <Text className="gl-checkin-title">
-                  {me.checkin.checked_in_today ? "今日已签到" : `签到得 ${me.checkin.next_reward} 积分`}
-                </Text>
-                <Text className="gl-caption">
-                  {me.checkin.checked_in_today
-                    ? `下次签到连续第 ${me.checkin.next_streak} 天，+${me.checkin.next_reward} 积分`
-                    : "每日签到 +5 积分，连续第 7 天额外 +20 积分"}
-                </Text>
-              </View>
-              <Button
-                className="gl-btn small"
-                loading={checking}
-                disabled={checking || me.checkin.checked_in_today}
-                onClick={() => void onCheckin()}
-              >
-                {me.checkin.checked_in_today ? "已签到" : "立即签到"}
-              </Button>
-            </View>
-            {checkinError ? <View className="gl-field-error">{checkinError}</View> : null}
-          </View>
-
-          <View className="gl-card">
-            <View className="gl-section-head">
-              <Text className="gl-section-title">套餐权益</Text>
-              <Text className="gl-section-note">免费 / 会员对比</Text>
-            </View>
-            {plans.map((plan) => (
-              <View key={plan.code} className={`gl-plan-card ${plan.code === activePlanCode ? "active" : ""}`}>
-                <View className="gl-plan-head">
-                  <Text className="gl-plan-name">{plan.name}</Text>
-                  {plan.code === activePlanCode ? (
-                    <Text className="gl-badge success">当前套餐</Text>
-                  ) : plan.is_paid ? (
-                    <Text className="gl-badge info">会员</Text>
-                  ) : (
-                    <Text className="gl-badge neutral">免费</Text>
-                  )}
-                </View>
-                <View className="gl-plan-limits">
-                  {planLimitsText(plan.limits).map((line) => (
-                    <Text className="gl-plan-limit" key={`${plan.code}-${line}`}>{line}</Text>
-                  ))}
-                </View>
-              </View>
-            ))}
-          </View>
-
-          <View className="gl-card">
-            <View className="gl-section-head">
               <Text className="gl-section-title">积分流水</Text>
               <Button className="gl-btn ghost" loading={ledgerLoading} disabled={ledgerLoading} onClick={() => void loadLedger(true)}>
                 刷新
@@ -527,7 +535,7 @@ export default function MembershipPage() {
             ) : !ledger || ledger.transactions.length === 0 ? (
               <View className="gl-state compact">
                 <View className="gl-state-title">暂无积分流水</View>
-                <View className="gl-state-desc">每日签到可获得积分，积分来自活动或客服调整时也会显示在这里。</View>
+                <View className="gl-state-desc">每日签到、积分充值或客服调整后会显示在这里。</View>
               </View>
             ) : (
               <View className="gl-ledger-list">

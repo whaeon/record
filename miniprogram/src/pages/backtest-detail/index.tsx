@@ -5,7 +5,9 @@ import { LineChart } from "../../components/LineChart"
 import { PageShell } from "../../components/PageShell"
 import { ErrorPanel, LoadingPanel } from "../../components/StatePanel"
 import { cancelBacktest, deleteBacktest, getBacktest, getBacktestDaily, getBacktestOrders, starBacktest } from "../../services/backtests"
-import type { BacktestDaily, BacktestOrder, BacktestRun } from "../../types/api"
+import { getIRSchema } from "../../services/ir"
+import type { BacktestConfig, BacktestDaily, BacktestOrder, BacktestRun, IRSchema, TradeActionRule } from "../../types/api"
+import { describeBacktestConfig, describeOrderReason } from "../../utils/backtest"
 import { requireLoginOrRedirect } from "../../utils/authGuard"
 import { formatDateTime } from "../../utils/format"
 import { ApiError, getErrorMessage, showErrorToast } from "../../utils/request"
@@ -27,6 +29,8 @@ interface RunView {
 }
 
 interface SummaryView {
+  initialCapital: number
+  finalEquity: number
   returnText: string
   returnClass: string
   annualText: string
@@ -37,6 +41,8 @@ interface SummaryView {
   winCount: number
   lossCount: number
   profitFactorText: string
+  avgReturnText: string
+  medianReturnText: string
   avgHoldingText: string
   signalCount: number
   buyCount: number
@@ -46,14 +52,19 @@ interface SummaryView {
 interface OrderView {
   id: number
   date: string
+  minute: string
   codeName: string
   sideLabel: string
   sideClass: string
   priceText: string
   shares: string
   amountText: string
+  feeText: string
+  turnoverText: string
   pnlText: string
   pnlClass: string
+  pnlRateText: string
+  pnlRateClass: string
   reason: string
 }
 
@@ -64,8 +75,10 @@ const EMPTY_RUN: RunView = {
 }
 
 const EMPTY_SUMMARY: SummaryView = {
+  initialCapital: 0, finalEquity: 0,
   returnText: "—", returnClass: "gl-muted", annualText: "—", annualClass: "gl-muted", drawdownText: "—",
   winRateText: "—", tradeCountText: "—", winCount: 0, lossCount: 0, profitFactorText: "—",
+  avgReturnText: "—", medianReturnText: "—",
   avgHoldingText: "—", signalCount: 0, buyCount: 0, sellCount: 0,
 }
 
@@ -91,11 +104,11 @@ function tone(ratio: number): string {
 
 function sideMeta(side: BacktestOrder["side"]): { label: string; badge: string } {
   switch (side) {
-    case "buy": return { label: "买入", badge: "success" }
-    case "add": return { label: "加仓", badge: "success" }
+    case "buy": return { label: "建仓", badge: "rise" }
+    case "add": return { label: "加仓", badge: "info" }
     case "sell": return { label: "卖出", badge: "warning" }
     case "reduce": return { label: "减仓", badge: "warning" }
-    case "clear": return { label: "清仓", badge: "warning" }
+    case "clear": return { label: "清仓", badge: "neutral" }
     case "skip": return { label: "跳过", badge: "neutral" }
     default: return { label: side, badge: "neutral" }
   }
@@ -103,17 +116,23 @@ function sideMeta(side: BacktestOrder["side"]): { label: string; badge: string }
 
 function mapOrder(o: BacktestOrder): OrderView {
   const side = sideMeta(o.side)
+  const rate = typeof o.pnl_rate === "number" ? o.pnl_rate : null
   return {
     id: o.id,
     date: o.date,
+    minute: o.minute || "",
     codeName: `${o.code} ${o.name}`.trim(),
     sideLabel: side.label,
     sideClass: side.badge,
     priceText: o.price.toFixed(2),
     shares: String(o.shares),
     amountText: o.amount.toFixed(0),
+    feeText: o.fee.toFixed(2),
+    turnoverText: typeof o.free_float_turnover === "number" ? `${o.free_float_turnover.toFixed(2)}%` : "—",
     pnlText: o.pnl === 0 ? "—" : `${o.pnl >= 0 ? "+" : ""}${o.pnl.toFixed(2)}`,
     pnlClass: o.pnl > 0 ? "gl-up" : o.pnl < 0 ? "gl-down" : "gl-muted",
+    pnlRateText: rate === null ? "—" : `${rate >= 0 ? "+" : ""}${rate.toFixed(2)}%`,
+    pnlRateClass: rate !== null && rate > 0 ? "gl-up" : rate !== null && rate < 0 ? "gl-down" : "gl-muted",
     reason: o.reason || "—",
   }
 }
@@ -124,6 +143,8 @@ function mapSummary(run: BacktestRun): SummaryView {
   const ret = s.total_return || 0
   const ann = s.annualized_return || 0
   return {
+    initialCapital: s.initial_capital || 0,
+    finalEquity: s.final_equity || 0,
     returnText: percent(ret),
     returnClass: tone(ret),
     annualText: percent(ann),
@@ -134,6 +155,8 @@ function mapSummary(run: BacktestRun): SummaryView {
     winCount: s.win_count,
     lossCount: s.loss_count,
     profitFactorText: Number.isFinite(s.profit_factor) ? s.profit_factor.toFixed(2) : "—",
+    avgReturnText: `${(s.avg_return || 0) >= 0 ? "+" : ""}${((s.avg_return || 0) * 100).toFixed(2)}%`,
+    medianReturnText: `${(s.median_return || 0) >= 0 ? "+" : ""}${((s.median_return || 0) * 100).toFixed(2)}%`,
     avgHoldingText: `${s.avg_holding_days.toFixed(1)} 天`,
     signalCount: s.signal_count,
     buyCount: s.buy_count,
@@ -152,7 +175,10 @@ export default function BacktestDetailPage() {
   const [summary, setSummary] = useState<SummaryView>(EMPTY_SUMMARY)
   const [warnings, setWarnings] = useState<string[]>([])
   const [skippedRows, setSkippedRows] = useState<Array<{ key: string; count: number }>>([])
-  const [configJson, setConfigJson] = useState("{}")
+  const [runConfig, setRunConfig] = useState<BacktestConfig | null>(null)
+  const [runRules, setRunRules] = useState<TradeActionRule[]>([])
+  const [schema, setSchema] = useState<IRSchema | null>(null)
+  const [chartMode, setChartMode] = useState<"return" | "equity">("return")
   const [equityValues, setEquityValues] = useState<number[]>([])
   const [equityLabels, setEquityLabels] = useState<string[]>([])
   const [orders, setOrders] = useState<OrderView[]>([])
@@ -197,7 +223,8 @@ export default function BacktestDetailPage() {
       setHasSummary(data.status === "success" || data.status === "cancelled")
       setSummary(mapSummary(data))
       setWarnings((data.summary && data.summary.warnings) || [])
-      setConfigJson(JSON.stringify(data.config || {}, null, 2))
+      setRunConfig(data.config || null)
+      setRunRules(((data.config && data.config.rules) || []) as TradeActionRule[])
       setEquityValues(daily.map((d) => d.equity))
       setEquityLabels(daily.map((d) => d.date))
       setOrders(orderList.map(mapOrder))
@@ -222,6 +249,7 @@ export default function BacktestDetailPage() {
       return
     }
     setRunId(id)
+    getIRSchema().then(setSchema).catch(() => undefined)
     void load(id)
   })
 
@@ -285,7 +313,7 @@ export default function BacktestDetailPage() {
         deleteBacktest(runId)
           .then(() => {
             showErrorToast("回测记录已删除")
-            Taro.navigateBack({ fail: () => Taro.reLaunch({ url: "/pages/backtests/index" }) })
+            Taro.navigateBack({ fail: () => Taro.reLaunch({ url: "/pages/backtests/index?mode=records" }) })
           })
           .catch((err) => {
             if (!(err instanceof ApiError && err.status === 401)) showErrorToast(getErrorMessage(err, "删除回测失败"))
@@ -293,6 +321,12 @@ export default function BacktestDetailPage() {
       },
     })
   }
+
+  const initialCapital = summary.initialCapital || Number(((runConfig?.size || {}) as Record<string, unknown>).initial_capital || 0)
+  const chartValues = chartMode === "return" && initialCapital > 0
+    ? equityValues.map((v) => ((v - initialCapital) / initialCapital) * 100)
+    : equityValues
+  const configLines = describeBacktestConfig(runConfig || undefined, schema)
 
   return (
     <PageShell fab>
@@ -355,6 +389,9 @@ export default function BacktestDetailPage() {
                   <View className="gl-stat"><View className="gl-stat-label">平均持仓</View><View className="gl-stat-value">{summary.avgHoldingText}</View></View>
                   <View className="gl-stat"><View className="gl-stat-label">信号 / 买入 / 卖出</View><View className="gl-stat-value sm">{summary.signalCount} / {summary.buyCount} / {summary.sellCount}</View></View>
                 </View>
+                <View className="gl-foot-note">
+                  初始资金 ¥{summary.initialCapital.toLocaleString("zh-CN")} · 期末权益 ¥{summary.finalEquity.toLocaleString("zh-CN")} · 平均收益 {summary.avgReturnText} · 中位收益 {summary.medianReturnText}
+                </View>
                 {warnings.length > 0 ? (
                   <View className="gl-warning-list">
                     {warnings.map((w, idx) => <View className="gl-warning-item" key={`warn-${idx}`}>· {w}</View>)}
@@ -374,14 +411,30 @@ export default function BacktestDetailPage() {
           ) : null}
 
           <View className="gl-card">
-            <View className="gl-section-head"><Text className="gl-section-title">权益曲线</Text><Text className="gl-section-note">{equityLabels.length} 个交易日</Text></View>
-            <LineChart values={equityValues} labels={equityLabels} emptyText="暂无逐日权益数据" />
-            <View className="gl-chart-legend">纵轴：账户权益（元）· 横轴：交易日</View>
+            <View className="gl-section-head">
+              <Text className="gl-section-title">权益曲线</Text>
+              <View className="gl-range-tabs">
+                <Text className={`gl-range-tab ${chartMode === "return" ? "active" : ""}`} onClick={() => setChartMode("return")}>收益率</Text>
+                <Text className={`gl-range-tab ${chartMode === "equity" ? "active" : ""}`} onClick={() => setChartMode("equity")}>资金</Text>
+              </View>
+            </View>
+            <LineChart values={chartValues} labels={equityLabels} emptyText="暂无逐日权益数据" />
+            <View className="gl-chart-legend">
+              纵轴：{chartMode === "return" ? "收益率（%）" : "账户权益（元）"} · 横轴：交易日 · {equityLabels.length} 个交易日
+            </View>
           </View>
 
           <View className="gl-card">
-            <View className="gl-section-head"><Text className="gl-section-title">运行配置</Text><Text className="gl-section-note gl-mono">config</Text></View>
-            <View className="gl-config-box"><Text className="gl-config-text">{configJson}</Text></View>
+            <View className="gl-section-head"><Text className="gl-section-title">本次配置</Text><Text className="gl-section-note">规则 · 仓位 · 费用</Text></View>
+            {configLines.length > 0 ? (
+              <View className="gl-config-box">
+                {configLines.map((line, idx) => (
+                  <Text className="gl-config-line" key={`cfg-${idx}`}>{line}</Text>
+                ))}
+              </View>
+            ) : (
+              <View className="gl-caption">旧记录未保存完整配置。</View>
+            )}
           </View>
 
           <View className="gl-card">
@@ -398,7 +451,7 @@ export default function BacktestDetailPage() {
                     <View className="gl-order-head">
                       <View className="gl-grow">
                         <View className="gl-order-code">{item.codeName}</View>
-                        <View className="gl-order-date">{item.date}</View>
+                        <View className="gl-order-date">{item.date}{item.minute ? ` ${item.minute}` : ""}</View>
                       </View>
                       <Text className={`gl-badge ${item.sideClass}`}>{item.sideLabel}</Text>
                     </View>
@@ -406,9 +459,12 @@ export default function BacktestDetailPage() {
                       <View><Text className="gl-order-cell-label">价格</Text><Text className="gl-order-cell-value">{item.priceText}</Text></View>
                       <View><Text className="gl-order-cell-label">股数</Text><Text className="gl-order-cell-value">{item.shares}</Text></View>
                       <View><Text className="gl-order-cell-label">金额</Text><Text className="gl-order-cell-value">{item.amountText}</Text></View>
+                      <View><Text className="gl-order-cell-label">费用</Text><Text className="gl-order-cell-value">{item.feeText}</Text></View>
+                      <View><Text className="gl-order-cell-label">实际换手率</Text><Text className="gl-order-cell-value">{item.turnoverText}</Text></View>
+                      <View><Text className="gl-order-cell-label">整票收益率</Text><Text className={`gl-order-cell-value ${item.pnlRateClass}`}>{item.pnlRateText}</Text></View>
                       <View><Text className="gl-order-cell-label">盈亏</Text><Text className={`gl-order-cell-value ${item.pnlClass}`}>{item.pnlText}</Text></View>
                     </View>
-                    <View className="gl-order-reason">原因：{item.reason}</View>
+                    <View className="gl-order-reason">原因：{describeOrderReason(item.reason, runRules, schema)}</View>
                   </View>
                 ))}
               </View>

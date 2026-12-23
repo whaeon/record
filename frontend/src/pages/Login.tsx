@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useState, type FormEvent } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import {
   AlertCircle,
@@ -11,20 +11,11 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react"
-import { getRegistrationStatus, login, register, type Me } from "@/api/auth"
+import { login, type Me } from "@/api/auth"
 import { APP_VERSION } from "@/api/versions"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { Starfield } from "@/components/starfield"
 import { ThemeToggle } from "@/components/theme-toggle"
-import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ApiError } from "@/lib/http"
@@ -58,27 +49,6 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [pending, setPending] = useState(false)
-  const [registrationEnabled, setRegistrationEnabled] = useState(false)
-  const [regOpen, setRegOpen] = useState(false)
-  const [regUsername, setRegUsername] = useState("")
-  const [regName, setRegName] = useState("")
-  const [regPassword, setRegPassword] = useState("")
-  const [regError, setRegError] = useState("")
-  const [regPending, setRegPending] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    getRegistrationStatus()
-      .then((res) => {
-        if (!cancelled) setRegistrationEnabled(res.enabled)
-      })
-      .catch(() => {
-        if (!cancelled) setRegistrationEnabled(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -110,56 +80,6 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
 
   function showReserved(label: string) {
     setNotice(`${label}暂未开放，请联系管理员处理。`)
-  }
-
-  function openRegister() {
-    setError("")
-    setNotice("")
-    if (!registrationEnabled) {
-      setNotice("当前未开放自助注册，请联系管理员创建账号。")
-      return
-    }
-    setRegUsername("")
-    setRegName("")
-    setRegPassword("")
-    setRegError("")
-    setRegOpen(true)
-  }
-
-  async function onRegister(e: FormEvent) {
-    e.preventDefault()
-    setRegError("")
-    setRegPending(true)
-    try {
-      const created = await register(regUsername.trim(), regPassword, regName.trim() || undefined)
-      setRegOpen(false)
-      setUsername(created.username)
-      setPassword("")
-      setNotice("注册成功，请使用新账号登录。")
-    } catch (err) {
-      if (
-        err instanceof ApiError &&
-        err.status === 403 &&
-        typeof err.body === "object" &&
-        err.body !== null &&
-        (err.body as { code?: string }).code === "registration_disabled"
-      ) {
-        setRegistrationEnabled(false)
-        setRegError("当前未开放自助注册，请联系管理员创建账号。")
-      } else if (
-        err instanceof ApiError &&
-        err.status === 409 &&
-        typeof err.body === "object" &&
-        err.body !== null &&
-        (err.body as { code?: string }).code === "username_conflict"
-      ) {
-        setRegError("用户名已存在，请换一个。")
-      } else {
-        setRegError(errorMessage(err, "注册失败"))
-      }
-    } finally {
-      setRegPending(false)
-    }
   }
 
   return (
@@ -379,13 +299,7 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
                 </button>
 
                 <div className="mt-4 flex items-center justify-between gap-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={openRegister}
-                    className="text-foreground underline-offset-4 hover:underline"
-                  >
-                    注册账号
-                  </button>
+                  <span className="text-[var(--ui-text-muted)]">个人自用 · 不开放注册</span>
                   <button
                     type="button"
                     onClick={() => showReserved("找回密码")}
@@ -405,7 +319,7 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
                 ) : null}
 
                 <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-[11px] text-[var(--ui-text-muted)]">
-                  <span>自托管 · {registrationEnabled ? "开放自助注册" : "当前由管理员创建账号"}</span>
+                  <span>自托管 · 个人自用</span>
                   <Link
                     className="inline-flex items-center gap-1 underline-offset-4 transition-colors hover:text-foreground hover:underline"
                     to="/"
@@ -426,78 +340,6 @@ export function Login({ onSuccess }: { onSuccess: (me: Me) => void }) {
           <span className="font-mono">自托管 · 数据本地留存</span>
         </footer>
       </div>
-
-      <Dialog
-        open={regOpen}
-        onOpenChange={(open) => {
-          if (!regPending) setRegOpen(open)
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>注册观澜账号</DialogTitle>
-            <DialogDescription>注册后为普通用户账号，拥有独立的策略、追踪、回测与复盘空间。</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={onRegister} className="grid gap-4">
-            <div className="grid gap-2">
-              <Label htmlFor="reg-username" className="text-[12px] text-muted-foreground">
-                用户名
-              </Label>
-              <Input
-                id="reg-username"
-                value={regUsername}
-                onChange={(e) => setRegUsername(e.target.value)}
-                autoComplete="username"
-                placeholder="登录用户名"
-                required
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="reg-name" className="text-[12px] text-muted-foreground">
-                显示名（可选）
-              </Label>
-              <Input
-                id="reg-name"
-                value={regName}
-                onChange={(e) => setRegName(e.target.value)}
-                placeholder="缺省使用用户名"
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="reg-password" className="text-[12px] text-muted-foreground">
-                密码
-              </Label>
-              <Input
-                id="reg-password"
-                type="password"
-                value={regPassword}
-                onChange={(e) => setRegPassword(e.target.value)}
-                autoComplete="new-password"
-                placeholder="设置登录密码"
-                required
-              />
-            </div>
-            {regError ? (
-              <p
-                className="flex items-start gap-2 rounded-2xl border border-error/25 bg-error/10 px-3.5 py-2.5 text-xs leading-5 text-error"
-                role="alert"
-              >
-                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                {regError}
-              </p>
-            ) : null}
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setRegOpen(false)} disabled={regPending}>
-                取消
-              </Button>
-              <Button type="submit" disabled={regPending}>
-                {regPending ? <Loader2 className="animate-spin" /> : null}
-                {regPending ? "注册中…" : "注册账号"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }

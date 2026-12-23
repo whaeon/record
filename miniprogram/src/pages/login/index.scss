@@ -1,7 +1,7 @@
 .gl-auth-page {
   position: relative;
   min-height: 100vh;
-  padding: 42px 34px calc(48px + env(safe-area-inset-bottom));
+  padding: calc(42px + env(safe-area-inset-top)) 34px calc(48px + env(safe-area-inset-bottom));
   overflow: hidden;
   background:
     radial-gradient(120% 62% at 50% -8%, rgba(255, 255, 255, 0.95), transparent 64%),
@@ -67,12 +67,12 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
-  margin-top: 4px;
+  margin-top: 2px;
   border: 2px solid var(--line-strong);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--surface);
   font-size: 21px;
   line-height: 1;
@@ -80,7 +80,7 @@
 }
 .gl-auth-check.checked { border-color: var(--accent); background: var(--accent); }
 .gl-auth-agree-text { min-width: 0; flex: 1; }
-.gl-auth-link { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.gl-auth-link { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; padding: 4px 0; }
 .gl-auth-foot {
   margin-top: 28px;
   padding: 0 16px;

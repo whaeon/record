@@ -1,4 +1,4 @@
 export default definePageConfig({
-  navigationBarTitleText: "策略指标",
+  navigationBarTitleText: "策略",
   enablePullDownRefresh: true,
 })

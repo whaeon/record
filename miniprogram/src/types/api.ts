@@ -625,3 +625,93 @@ export interface IndexListResponse {
   date: string
   indices: IndexSummary[]
 }
+
+export interface PreviewPick {
+  code: string
+  name: string
+  board: string
+  close: number
+  pct_chg: number
+  amplitude: number
+  free_float_mktcap: number
+  consecutive_count: number
+  is_limit_up: boolean
+  is_failed_limit: boolean
+}
+
+export interface ParsedStrategyPreview {
+  date: string
+  status: string
+  message?: string
+  total_picks: number
+  limit_up_count: number
+  failed_limit_count: number
+  funnel?: FunnelStep[]
+  picks?: PreviewPick[]
+}
+
+export interface ParsedStrategy {
+  detail: string
+  date: string
+  parser?: string
+  grammar_version?: number
+  explanation: string[]
+  warnings: string[]
+  preview: ParsedStrategyPreview
+}
+
+export type IRValueType = "number" | "bool" | "board" | "enum"
+
+export interface IRBoardOption {
+  value: string
+  label: string
+}
+
+export interface IRFieldMeta {
+  id: string
+  label: string
+  value_type: IRValueType
+  ops: string[]
+  domains: string[]
+  known_at: string
+  window: boolean
+  window2?: boolean
+  windows?: number[]
+  options?: IRBoardOption[]
+  help?: string
+  explain?: string
+}
+
+export interface IRSchema {
+  version: number
+  fields: IRFieldMeta[]
+  boards: IRBoardOption[]
+}
+
+export interface TradeCondition {
+  field: string
+  op: string
+  value: unknown
+  window?: number
+  window2?: number
+}
+
+export interface TradeRule {
+  logic: "and" | "or"
+  conditions: TradeCondition[]
+  at?: "open" | "close"
+}
+
+export interface TradeSize {
+  type: "pct" | "amount"
+  value: number
+}
+
+export interface TradeActionRule {
+  id: string
+  action: "open" | "add" | "reduce" | "clear"
+  at?: "open" | "close"
+  trigger: TradeRule
+  fraction?: number
+  size?: TradeSize
+}

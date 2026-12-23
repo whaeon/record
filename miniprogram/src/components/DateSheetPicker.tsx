@@ -17,6 +17,7 @@ interface Props {
   clearLabel?: string
   emptyText?: string
   disabled?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 export function DateSheetPicker({
@@ -29,12 +30,18 @@ export function DateSheetPicker({
   clearLabel = "不限",
   emptyText = "暂无可用历史交易日数据",
   disabled = false,
+  onOpenChange,
 }: Props) {
   const [open, setOpen] = useState(false)
 
+  const setSheetOpen = (next: boolean) => {
+    setOpen(next)
+    onOpenChange?.(next)
+  }
+
   const choose = (next: string) => {
     onChange(next)
-    setOpen(false)
+    setSheetOpen(false)
   }
 
   return (
@@ -42,7 +49,7 @@ export function DateSheetPicker({
       <View
         className={`gl-date-pill gl-date-trigger-btn ${disabled ? "disabled" : ""}`}
         onClick={() => {
-          if (!disabled) setOpen(true)
+          if (!disabled) setSheetOpen(true)
         }}
       >
         <Text className={`gl-date-trigger-value ${value ? "" : "placeholder"}`}>{value || placeholder}</Text>
@@ -50,15 +57,15 @@ export function DateSheetPicker({
       </View>
 
       {open ? (
-        <View className="gl-mask" onClick={() => setOpen(false)}>
+        <View className="gl-mask" onClick={() => setSheetOpen(false)}>
           <View className="gl-sheet gl-date-sheet" onClick={(e) => e.stopPropagation()}>
             <View className="gl-sheet-handle" />
             <View className="gl-sheet-head">
-              <View>
+              <View className="gl-sheet-head-main">
                 <View className="gl-sheet-title">{title}</View>
                 <View className="gl-sheet-sub">仅列出有历史行情数据的交易日</View>
               </View>
-              <View className="gl-sheet-close" onClick={() => setOpen(false)}>关闭</View>
+              <View className="gl-sheet-close" onClick={() => setSheetOpen(false)}>关闭</View>
             </View>
 
             {allowClear ? (

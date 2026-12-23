@@ -31,8 +31,8 @@ function clamp(value: number, min: number, max: number): number {
 
 export function ReviewFab({ hasDock }: Props) {
   const metrics = getWindowMetrics()
-  const fabW = Math.max(64, Math.round((metrics.width * 128) / 750))
-  const fabH = Math.max(36, Math.round((metrics.width * 72) / 750))
+  const fabW = Math.max(68, Math.round((metrics.width * 128) / 750))
+  const fabH = Math.max(40, Math.round((metrics.width * 72) / 750))
   const margin = 8
   const maxX = metrics.width - fabW - margin
   const maxY = metrics.height - fabH - margin - metrics.safeBottom - (hasDock ? 74 : 6)
@@ -178,7 +178,7 @@ export function ReviewFab({ hasDock }: Props) {
           <View className="gl-sheet" onClick={(e) => e.stopPropagation()}>
             <View className="gl-sheet-handle" />
             <View className="gl-sheet-head">
-              <View>
+              <View className="gl-sheet-head-main">
                 <View className="gl-sheet-title">记一笔复盘</View>
                 <View className="gl-sheet-sub">随用随记 · 保存到当前账号</View>
               </View>

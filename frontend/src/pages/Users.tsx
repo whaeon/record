@@ -531,7 +531,7 @@ export default function UsersPage() {
           <div className="min-w-0">
             <div className="text-sm font-medium">开放自助注册</div>
             <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-              默认关闭，由管理员创建用户；开启后登录页可自助注册普通用户，并自动初始化独立数据空间。
+              默认关闭；注册接口与开关保留用于开发维护，Web 登录页不展示注册入口。
             </p>
           </div>
         </div>

@@ -8,25 +8,16 @@ import { listBacktests } from "../../services/backtests"
 import { listNotes } from "../../services/notes"
 import { listStrategies } from "../../services/strategies"
 import { getMembershipMe } from "../../services/membership"
-import { checkMiniProgramVersion } from "../../services/version"
-import type { Me, MembershipMe, VersionCheckResult } from "../../types/api"
+import type { Me, MembershipMe } from "../../types/api"
 import { goLogin } from "../../utils/authGuard"
 import { formatDateTime } from "../../utils/format"
 import { getStoredUser } from "../../utils/session"
-import { ApiError, getErrorMessage, showErrorToast } from "../../utils/request"
+import { ApiError } from "../../utils/request"
 
 const EMPTY_USER: Me = { id: 0, username: "", name: "", role: "user", status: "active" }
 
 function roleLabel(role: Me["role"]): string {
   return role === "admin" ? "管理员" : "普通用户"
-}
-
-function versionMeta(res: VersionCheckResult): { text: string; badge: string } {
-  if (!res.has_active) return { text: "暂无生效版本", badge: "neutral" }
-  if (!res.compatible) return { text: `不兼容 · 需 v${res.latest_version}`, badge: "error" }
-  if (res.update_required) return { text: `需更新 · v${res.latest_version}`, badge: "warning" }
-  if (res.update_available) return { text: `发现 v${res.latest_version}`, badge: "info" }
-  return { text: "已是最新", badge: "success" }
 }
 
 const MENU_LINKS = [
@@ -44,37 +35,9 @@ export default function ProfilePage() {
   const [backtestCount, setBacktestCount] = useState(0)
   const [noteCount, setNoteCount] = useState(0)
   const [membership, setMembership] = useState<MembershipMe | null>(null)
-  const [version, setVersion] = useState<VersionCheckResult | null>(null)
-  const [versionText, setVersionText] = useState("检查中…")
-  const [versionBadge, setVersionBadge] = useState("neutral")
-  const [checkingVersion, setCheckingVersion] = useState(false)
-  const [versionError, setVersionError] = useState("")
 
   const applyUser = useCallback((next: Me) => {
     setUser(next)
-  }, [])
-
-  const loadVersion = useCallback(async (showToast = false) => {
-    setCheckingVersion(true)
-    setVersionText("检查中…")
-    setVersionBadge("neutral")
-    setVersionError("")
-    try {
-      const res = await checkMiniProgramVersion(true)
-      const meta = versionMeta(res)
-      setVersion(res)
-      setVersionText(meta.text)
-      setVersionBadge(meta.badge)
-      if (showToast) showErrorToast(res.has_active ? "版本信息已更新" : "未登记生效版本")
-    } catch (err) {
-      setVersionText("版本检查不可用")
-      setVersionBadge("neutral")
-      setVersionError(getErrorMessage(err, "版本检查失败"))
-      if (showToast) showErrorToast(getErrorMessage(err, "版本检查失败"))
-    } finally {
-      setCheckingVersion(false)
-      Taro.stopPullDownRefresh()
-    }
   }, [])
 
   const loadStats = useCallback(async () => {
@@ -131,16 +94,14 @@ export default function ProfilePage() {
       setNoteCount(0)
       setMembership(null)
     }
-    void loadVersion(false)
   })
 
   usePullDownRefresh(() => {
-    if (loggedIn) {
-      void refreshUser()
-      void loadStats()
-      void loadMembership()
+    if (hasSession()) {
+      void Promise.all([refreshUser(), loadStats(), loadMembership()]).finally(() => Taro.stopPullDownRefresh())
+    } else {
+      Taro.stopPullDownRefresh()
     }
-    void loadVersion(false)
   })
 
   const onLogout = () => {
@@ -159,7 +120,6 @@ export default function ProfilePage() {
   }
 
   const avatarText = user.username.slice(0, 1).toUpperCase() || "观"
-  const versionNotes = version && version.has_active ? version.release_notes : ""
   const menuIcons: Record<string, string> = {
     user_agreement: "约",
     privacy: "隐",
@@ -182,7 +142,7 @@ export default function ProfilePage() {
                 <View className="gl-profile-username">@{user.username}</View>
                 <View className="gl-profile-badges">
                   <Text className="gl-badge info">{roleLabel(user.role)}</Text>
-                  <Text className="gl-badge success">微信登录</Text>
+                  <Text className="gl-badge neutral">微信登录</Text>
                 </View>
               </View>
             </View>
@@ -206,7 +166,7 @@ export default function ProfilePage() {
                     <Text className="gl-member-plan">
                       {membership.membership.active ? membership.membership.plan_name : membership.membership.expired ? "会员已过期" : "免费版"}
                     </Text>
-                    <Text className={`gl-badge ${membership.membership.active ? "success" : membership.membership.expired ? "warning" : "neutral"}`}>
+                    <Text className={`gl-badge ${membership.membership.active ? "info" : membership.membership.expired ? "warning" : "neutral"}`}>
                       {membership.membership.active ? "生效中" : membership.membership.expired ? "已过期" : "基础版"}
                     </Text>
                   </View>
@@ -272,6 +232,14 @@ export default function ProfilePage() {
               </View>
               <Text className="gl-menu-arrow">→</Text>
             </View>
+            <View className="gl-menu-item" onClick={() => Taro.navigateTo({ url: "/pages/redeem/index" })}>
+              <View className="gl-menu-icon">兑</View>
+              <View className="gl-menu-main">
+                <View className="gl-menu-title">兑换中心</View>
+                <View className="gl-menu-desc">使用兑换码开通会员或充值积分</View>
+              </View>
+              <Text className="gl-menu-arrow">→</Text>
+            </View>
           </View>
         </View>
       ) : null}
@@ -303,22 +271,7 @@ export default function ProfilePage() {
         </View>
       </View>
 
-      <View className="gl-card">
-        <View className="gl-section-head">
-          <Text className="gl-section-title">版本信息</Text>
-          <Text className={`gl-badge ${versionBadge}`}>{versionText}</Text>
-        </View>
-        <View className="gl-kv"><Text className="gl-kv-key">当前版本</Text><Text className="gl-kv-value gl-mono">v{MINIPROGRAM_VERSION}</Text></View>
-        <View className="gl-kv"><Text className="gl-kv-key">线上版本</Text><Text className="gl-kv-value gl-mono">{version && version.has_active ? `v${version.latest_version}` : "—"}</Text></View>
-        <View className="gl-kv"><Text className="gl-kv-key">最低兼容版本</Text><Text className="gl-kv-value gl-mono">{version && version.min_supported_version ? `v${version.min_supported_version}` : "不限"}</Text></View>
-        {versionNotes ? <View className="gl-release-notes">{versionNotes}</View> : null}
-        {versionError ? <View className="gl-field-error">{versionError}</View> : null}
-        <View className="gl-action-wrap">
-          <Button className="gl-btn secondary small" loading={checkingVersion} disabled={checkingVersion} onClick={() => void loadVersion(true)}>
-            检查更新
-          </Button>
-        </View>
-      </View>
+      <View className="gl-version-line">当前版本 v{MINIPROGRAM_VERSION}</View>
 
       {loggedIn ? (
         <View className="gl-logout-wrap">

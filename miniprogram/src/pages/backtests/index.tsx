@@ -1,6 +1,7 @@
-import { Button, Text, View } from "@tarojs/components"
-import Taro, { useDidShow, usePullDownRefresh } from "@tarojs/taro"
+import { Text, View } from "@tarojs/components"
+import Taro, { useDidShow, useLoad, usePullDownRefresh } from "@tarojs/taro"
 import { useCallback, useState } from "react"
+import { BacktestCreatePanel } from "../../components/BacktestCreatePanel"
 import { PageShell } from "../../components/PageShell"
 import { EmptyPanel, ErrorPanel, LoadingPanel } from "../../components/StatePanel"
 import { listBacktests } from "../../services/backtests"
@@ -57,11 +58,19 @@ function mapRun(run: BacktestRun): RunView {
   }
 }
 
+type BacktestMode = "create" | "records"
+
 export default function BacktestsPage() {
+  const [mode, setMode] = useState<BacktestMode>("create")
   const [runs, setRuns] = useState<RunView[]>([])
   const [loading, setLoading] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState("")
+
+  useLoad((options) => {
+    if (options.mode === "records") setMode("records")
+    else if (options.mode === "create") setMode("create")
+  })
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -89,46 +98,69 @@ export default function BacktestsPage() {
     void load()
   })
 
-  const onCreate = () => {
-    Taro.navigateTo({ url: "/pages/backtest-create/index" })
+  const switchMode = (next: BacktestMode) => {
+    setMode(next)
+    Taro.pageScrollTo({ scrollTop: 0, duration: 0 })
   }
 
+  const recordsCountText = loaded ? `（${runs.length}）` : ""
+
   return (
-    <PageShell dock current="backtests" fab>
-      <View className="gl-page-tools">
-        <Button className="gl-btn secondary small" onClick={onCreate}>＋ 新建回测</Button>
+    <PageShell dock current="backtests" fab={mode === "records"}>
+      <View className="gl-tab-switch gl-backtest-tabs">
+        <View
+          className={`gl-tab-switch-item ${mode === "create" ? "active" : ""}`}
+          onClick={() => switchMode("create")}
+        >
+          新建回测
+        </View>
+        <View
+          className={`gl-tab-switch-item ${mode === "records" ? "active" : ""}`}
+          onClick={() => switchMode("records")}
+        >
+          回测记录{recordsCountText}
+        </View>
       </View>
-      {loading && !loaded ? <LoadingPanel title="正在加载回测记录" desc="读取最近运行" /> : null}
-      {!loading && error && !loaded ? <ErrorPanel title="回测记录加载失败" desc={error} onRetry={() => void load()} /> : null}
-      {loaded && runs.length === 0 ? (
-        <EmptyPanel title="暂无回测记录" desc="选择交易策略与历史区间，开始一次模拟回测。" actionLabel="新建回测" onAction={onCreate} />
-      ) : null}
-      {loaded && runs.length > 0 ? (
+
+      <View className={mode === "create" ? "" : "gl-hidden"}>
+        <BacktestCreatePanel />
+      </View>
+
+      {mode === "records" ? (
         <>
-          {error ? <View className="gl-field-error">{error}</View> : null}
-          {runs.map((item) => (
-            <View className="gl-card gl-run-card" key={item.id} onClick={() => Taro.navigateTo({ url: `/pages/backtest-detail/index?id=${item.id}` })}>
-              <View className="gl-run-head">
-                <View className="gl-grow">
-                  <Text className="gl-run-title">{item.strategy_name}</Text>
-                  <Text className="gl-run-range">{item.rangeText}</Text>
+          {loading && !loaded ? <LoadingPanel title="正在加载回测记录" desc="读取最近运行" /> : null}
+          {!loading && error && !loaded ? <ErrorPanel title="回测记录加载失败" desc={error} onRetry={() => void load()} /> : null}
+          {loaded && runs.length === 0 ? (
+            <EmptyPanel title="暂无回测记录" desc="选择交易策略与历史区间，开始一次模拟回测。" actionLabel="新建回测" onAction={() => switchMode("create")} />
+          ) : null}
+          {loaded && runs.length > 0 ? (
+            <>
+              {error ? <View className="gl-field-error">{error}</View> : null}
+              {runs.map((item) => (
+                <View className="gl-card gl-run-card" key={item.id} onClick={() => Taro.navigateTo({ url: `/pages/backtest-detail/index?id=${item.id}` })}>
+                  <View className="gl-run-head">
+                    <View className="gl-grow">
+                      <Text className="gl-run-title">{item.strategy_name}</Text>
+                      <Text className="gl-run-range">{item.rangeText}</Text>
+                    </View>
+                    <Text className={`gl-badge ${item.statusClass}`}>{item.statusLabel}</Text>
+                  </View>
+                  <View className="gl-grid-3 gl-run-metrics">
+                    <View className="gl-stat"><View className="gl-stat-label">总收益率</View><View className={`gl-stat-value sm ${item.returnClass}`}>{item.returnText}</View></View>
+                    <View className="gl-stat"><View className="gl-stat-label">最大回撤</View><View className="gl-stat-value sm">{item.drawdownText}</View></View>
+                    <View className="gl-stat"><View className="gl-stat-label">交易次数</View><View className="gl-stat-value sm">{item.tradeCountText}</View></View>
+                  </View>
+                  <View className="gl-run-foot">
+                    <Text className="gl-mono">#{item.id} · {item.createdText}</Text>
+                    <View className="gl-row">
+                      {item.starred ? <Text className="gl-badge warning">已收藏</Text> : null}
+                      <Text>查看详情 →</Text>
+                    </View>
+                  </View>
                 </View>
-                <Text className={`gl-badge ${item.statusClass}`}>{item.statusLabel}</Text>
-              </View>
-              <View className="gl-grid-3 gl-run-metrics">
-                <View className="gl-stat"><View className="gl-stat-label">总收益率</View><View className={`gl-stat-value sm ${item.returnClass}`}>{item.returnText}</View></View>
-                <View className="gl-stat"><View className="gl-stat-label">最大回撤</View><View className="gl-stat-value sm">{item.drawdownText}</View></View>
-                <View className="gl-stat"><View className="gl-stat-label">交易次数</View><View className="gl-stat-value sm">{item.tradeCountText}</View></View>
-              </View>
-              <View className="gl-run-foot">
-                <Text className="gl-mono">#{item.id} · {item.createdText}</Text>
-                <View className="gl-row">
-                  {item.starred ? <Text className="gl-badge warning">已收藏</Text> : null}
-                  <Text>查看详情 →</Text>
-                </View>
-              </View>
-            </View>
-          ))}
+              ))}
+            </>
+          ) : null}
         </>
       ) : null}
     </PageShell>
