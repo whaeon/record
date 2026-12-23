@@ -103,7 +103,7 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - 旧静态介绍页 `/intro.html` 已删除，nginx 将 `/intro` 与 `/intro.html` 302 到 `/`；`robots.txt` 允许官网与登录页、禁止抓取登录后的业务路径。
 
 ## 小程序目录与开发约定［已实现·T-132/T-133］
-- 目录与构建：`miniprogram/` 是 Taro 4.3 + React 18 + TypeScript 独立跨端前端；`src/` 含 `app.tsx/app.config.ts/app.scss`、`platform/`（请求无关的平台适配：登录、存储、设备与导航栏）、`services/`、`utils/`、`types/`、`components/`、`pages/`、`styles/`；`config/index.ts` 按目标平台输出 `dist/weapp`、`dist/tt`、`dist/h5`；`project.config.json` 的 `miniprogramRoot` 指向 `dist/weapp/`（保留本地 appid/projectname，不覆盖用户本地配置）；API 地址由构建期预设决定（`config/env.js`：`local=http://127.0.0.1:8080`、`lan=http://10.0.0.114:8080`、`prod=https://your-domain.example.com` 上线占位、`custom=API_BASE_URL`），构建脚本 `scripts/build.js` 支持 `build:weapp:local|lan|prod|custom` 与 `build:tt:*`；不在界面展示或提供运行时切换。
+- 目录与构建：`miniprogram/` 是 Taro 4.3 + React 18 + TypeScript 独立跨端前端；`src/` 含 `app.tsx/app.config.ts/app.scss`、`platform/`（请求无关的平台适配：登录、存储、设备与导航栏）、`services/`、`utils/`、`types/`、`components/`、`pages/`、`styles/`；`config/index.ts` 按目标平台输出 `dist/weapp`、`dist/tt`、`dist/h5`；`project.config.json` 的 `miniprogramRoot` 指向 `dist/weapp/`（保留本地 appid/projectname，不覆盖用户本地配置）；API 地址由构建期预设决定（`config/env.js`：`local=http://127.0.0.1:8080`、`lan=http://10.0.0.114:8080`、`prod=https://ceyan.ccwu.cc` 正式地址、`custom=API_BASE_URL`），构建脚本 `scripts/build.js` 支持 `build:weapp:local|lan|prod|custom` 与 `build:tt:*`；不在界面展示或提供运行时切换。
 - 平台适配与跨端约定：页面不直接调用 `wx.*`；登录使用 `platform/auth` + `Taro.login` 并预留 `douyin` provider（当前仅启用微信 provider，抖音登录待服务端 provider 接入）；请求使用 `platform`/`utils/request`（`Taro.request`）；存储使用 `platform/storage`；设备信息与导航栏颜色使用 `platform/device`。一套页面代码同时编译到微信与抖音小程序目标。
 - 请求与鉴权：`utils/request.ts` 统一基址 `API_BASE_URL`、GET 查询序列化、`Authorization: Bearer <token>`、统一 `ApiError`/`NetworkError` 与错误 Toast；受保护请求 401 时清除本地 `gl_token`/`gl_user` 并 `reLaunch` 到 `pages/login/index`（保留原路由 `redirect`）；`utils/session.ts` 管理会话与本地开发身份；`utils/authGuard.ts` 为受保护页面提供登录守卫与登录后回跳。所有接口均使用真实后端，用户数据隔离完全由 Bearer token 与后端 `user_<id>` schema 决定。
 - 游客浏览：未登录可直接使用首页市场概览、个股搜索、个股详情与 K 线、盘面涨跌停/停牌名单；这些页面只调用公开接口（`/api/miniprogram/public/*`），不调用个人数据接口；个人指标、策略指标/追踪/管理、回测、复盘与密码设置需要登录。
@@ -1093,7 +1093,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET /api/miniprogram/public/overview ［已实现·T-133］　公开；游客首页精简聚合 `{date, market:{date,up,down,flat,suspended,limit_up,limit_down,limit_down_from_pool,coverage_complete,bars_ratio}}`，不返回个人策略指标；date 参数规则同 overview
 - GET /api/miniprogram/public/market ［已实现·T-133］　公开；语义同 `GET /api/market/overview`（含涨跌停/停牌名单与覆盖信息）
 - GET /api/miniprogram/public/stocks/search、GET /api/miniprogram/public/stocks/:code、GET /api/miniprogram/public/stocks/:code/bars ［已实现·T-133］　公开；语义分别同 `/api/stocks/*`，只读公共行情，不含个人数据
-- GET /api/miniprogram/public/dates?limit= ［已实现·T-133］　公开；返回 `{dates:[{date,bars}], earliest, latest, total, reference_rows}`：仅列有 `daily_bars` 数据的交易日（按日期倒序，limit 1..1000 缺省 500），`bars` 为当日日线行数，`total` 为历史有数据交易日总数，`reference_rows` 为当前活跃证券数，用于前端日期选择器仅提供有数据日期并提示覆盖较少的交易日；limit 非法 400 `invalid_params`
+- GET /api/miniprogram/public/dates?limit= ［已实现·T-133］　公开；返回 `{dates:[{date,bars}], earliest, latest, total, reference_rows}`：读取 `datasource.dataset_days` 台账（`dataset=daily_bars AND status=success AND rows>0`），仅列有日线数据的交易日（按日期倒序，limit 1..1000 缺省 500），`bars` 为当日日线行数，`total` 为历史有数据交易日总数，`reference_rows` 为当前活跃证券数，用于前端日期选择器仅提供有数据日期并提示覆盖较少的交易日；limit 非法 400 `invalid_params`
   - 涨跌停清单与计数同源：清单由统计涨跌停的同一根 `daily_bars` 循环产出，`limit_up_stocks.length === limit_up`、`limit_down_stocks.length === limit_down`；排序：涨跌幅档位（北交所 30% > 创业板/科创板 20% > 主板 10%）优先，同档位内按 `consecutive_count` 降序，最后才比精确涨跌幅（涨停降序、跌停升序）；`consecutive_count` 仅在涨停池/跌停池提供该行时有值，价格推算的跌停为 `null`；`industry` 优先取 `limit_pool.industry`（上游池自带），为空时回退 `securities_industry`；`reason` / `limit_type` 来自 `limit_reason`（无采集或上游无原因时为空串）
   - 涨跌家数：按 `daily_bars.pct_chg` 正/负/零统计；停牌股当日无行情，计入 `flat`，并单独计入 `suspended`
   - 涨停家数：取 `limit_pool.status='limit_up'` 的代码集合（只统计当日有 `daily_bars` 的代码；日线未齐时 `coverage.complete=false`，前端提示涨跌停名单少于全市场）
@@ -1104,4 +1104,5 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 
 ### 通用约定
 - 错误响应统一为 `{ "error": "...", "code": "..." }`
+- 跨域（CORS）：后端全局中间件处理浏览器跨域；默认允许来源 `https://ceyan.ccwu.cc`、`http://ceyan.ccwu.cc`、`http://localhost`、`http://127.0.0.1` 及本地开发端口 `5173/10086`，可通过 `CORS_ALLOWED_ORIGINS`（逗号分隔）追加；对允许来源回显 `Origin` 并返回 `Access-Control-Allow-Credentials: true`、`Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS`、`Access-Control-Allow-Headers: Authorization, Content-Type`、`Access-Control-Max-Age: 600` 与 `Vary: Origin`；`OPTIONS /*` 返回 204；未授权来源不回显允许头；无 `Origin` 的原生小程序请求不受影响
 - 冲突响应（409）需在 body 中携带足够前端做决策的上下文（如已有记录的 id 与关键数字）

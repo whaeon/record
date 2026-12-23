@@ -1122,12 +1122,15 @@ func (r *DatasourceRepository) DailyBarCounts(ctx context.Context, from, to stri
 
 // DailyBarDateStats lists dates that have stored daily bars, newest first,
 // together with the total number of distinct dates and the overall date span.
+// It reads the maintained dataset_days ledger (not the hypertable) so the
+// public date picker stays fast on large production databases.
 func (r *DatasourceRepository) DailyBarDateStats(ctx context.Context, limit int) ([]model.DateBarCount, int, string, string, error) {
 	var total int
 	var earliest, latest string
 	if err := q(ctx, r.db).QueryRowContext(ctx,
-		`SELECT COUNT(DISTINCT date), COALESCE(MIN(date), ''), COALESCE(MAX(date), '')
-		 FROM datasource.daily_bars`,
+		`SELECT COUNT(*), COALESCE(MIN(date), ''), COALESCE(MAX(date), '')
+		 FROM datasource.dataset_days
+		 WHERE dataset = 'daily_bars' AND status = 'success' AND rows > 0`,
 	).Scan(&total, &earliest, &latest); err != nil {
 		return nil, 0, "", "", err
 	}
@@ -1138,8 +1141,9 @@ func (r *DatasourceRepository) DailyBarDateStats(ctx context.Context, limit int)
 		limit = 500
 	}
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT date, COUNT(*) FROM datasource.daily_bars
-		 GROUP BY date ORDER BY date DESC LIMIT $1`, limit)
+		`SELECT date, rows FROM datasource.dataset_days
+		 WHERE dataset = 'daily_bars' AND status = 'success' AND rows > 0
+		 ORDER BY date DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, 0, "", "", err
 	}

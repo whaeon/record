@@ -86,7 +86,7 @@ docker run --rm -v "$PWD":/app -w /app node:22-bookworm sh -c "npm run build:tt"
 |---|---|---|
 | `local` | `http://127.0.0.1:8080` | 本机微信开发者工具模拟器 |
 | `lan` | `http://10.0.0.114:8080` | 真机局域网测试（手机与开发机在同一局域网） |
-| `prod` | `https://your-domain.example.com` | 实际上线地址占位，发布前替换为已备案并配置到小程序合法域名的 HTTPS 地址 |
+| `prod` | `https://ceyan.ccwu.cc` | 正式环境（Web 与 `/api` 同域反向代理；需加入微信小程序 request 合法域名） |
 | `custom` | 环境变量 `API_BASE_URL` | 临时指定其他地址 |
 
 常用命令：
@@ -98,7 +98,7 @@ docker run --rm -v "$PWD":/app -w /app node:22-bookworm sh -c "npm run build:wea
 # 真机局域网测试（10.0.0.114）
 docker run --rm -v "$PWD":/app -w /app node:22-bookworm sh -c "npm run build:weapp:lan"
 
-# 生产构建（替换 config/env.js 中的 prod 占位地址后执行，或直接覆盖 API_BASE_URL）
+# 生产构建（已指向 https://ceyan.ccwu.cc；也可用 API_BASE_URL 临时覆盖）
 docker run --rm -v "$PWD":/app -w /app -e API_BASE_URL=https://api.example.com node:22-bookworm sh -c "npm run build:weapp:custom"
 
 # 抖音目标同样支持环境后缀
@@ -108,7 +108,8 @@ npm run build:tt:prod
 ```
 
 - 真机局域网测试前确认：后端监听 `0.0.0.0:8080`（Docker compose 已映射 8080 端口）、手机与电脑在同一局域网、Windows 防火墙允许 8080 端口入站；若开发机局域网 IP 变化，请修改 `config/env.js` 的 `lan` 预设。
-- 真机/微信开发者工具调试时需在「详情 → 本地设置」勾选「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」；正式上线必须替换 `prod` 占位地址为已配置到小程序后台的 HTTPS 合法域名。
+- 正式环境 `prod=https://ceyan.ccwu.cc`（Web 与 `/api` 同域反向代理）；真机调试/正式发布前需在微信公众平台将该域名加入「request 合法域名」。
+- 跨域：原生小程序请求不受浏览器 CORS 限制；H5/浏览器跨域由后端 CORS 中间件处理，默认允许 `https://ceyan.ccwu.cc`、`http://ceyan.ccwu.cc` 与本地开发地址，额外来源通过 `CORS_ALLOWED_ORIGINS` 配置。
 
 ## 微信开发者工具启动
 

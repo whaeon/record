@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"strconv"
 
@@ -109,6 +110,8 @@ func main() {
 	cookieAuth := auth.NewCookie(database, secret)
 
 	r := gin.Default()
+	r.Use(handler.CORSMiddleware(handler.ParseCORSOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"))))
+	r.OPTIONS("/*path", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	h := handler.New(svc, userSvc)
 	h.SetVersionService(versionSvc)
 	h.SetPlatformAuthService(platformAuthSvc)

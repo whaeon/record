@@ -149,6 +149,20 @@ func TestMiniProgramOverviewCompactPayload(t *testing.T) {
 		date, code, now); err != nil {
 		t.Fatalf("insert daily bar fixture: %v", err)
 	}
+	// The available-dates endpoint reads the maintained dataset_days ledger.
+	if _, err := database.ExecContext(ctx,
+		`INSERT INTO datasource.dataset_days (dataset, date, status, rows, fetched_at, last_attempt_at)
+		 VALUES ('daily_bars', $1, 'success', 1, $2, $2)
+		 ON CONFLICT (dataset, date) DO UPDATE
+		 SET status = 'success', rows = GREATEST(datasource.dataset_days.rows, 1),
+		     fetched_at = EXCLUDED.fetched_at, last_attempt_at = EXCLUDED.last_attempt_at`,
+		date, now); err != nil {
+		t.Fatalf("insert dataset_days fixture: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = database.ExecContext(context.Background(),
+			`DELETE FROM datasource.dataset_days WHERE dataset = 'daily_bars' AND date = $1`, date)
+	})
 	if _, err := database.ExecContext(ctx,
 		`INSERT INTO datasource.limit_pool
 		 (date, code, status, limit_price, close, pct, consecutive_count, industry, schema_version, fetched_at)

@@ -4,8 +4,8 @@ const API_BASE_PRESETS = {
   local: "http://127.0.0.1:8080",
   // 真机局域网调试：使用运行 API 的电脑局域网 IP（当前为 10.0.0.114）
   lan: "http://10.0.0.114:8080",
-  // 实际上线地址占位：正式发布前替换为已配置 HTTPS 合法域名的地址
-  prod: "https://your-domain.example.com",
+  // 正式环境（web 与 /api 同域反向代理；需配置到微信小程序 request 合法域名）
+  prod: "https://ceyan.ccwu.cc",
 }
 
 function normalizeBaseUrl(value) {
