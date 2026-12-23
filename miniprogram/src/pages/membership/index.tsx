@@ -1,12 +1,40 @@
-import { Button, Text, View } from "@tarojs/components"
+import { Button, Input, Text, View } from "@tarojs/components"
 import Taro, { useLoad, usePullDownRefresh } from "@tarojs/taro"
 import { useCallback, useState } from "react"
 import { PageShell } from "../../components/PageShell"
 import { ErrorPanel, LoadingPanel } from "../../components/StatePanel"
 import { checkin, getMembershipMe, getPointsLedger, listMembershipPlans } from "../../services/membership"
-import type { MembershipLimits, MembershipMe, MembershipPlan, MembershipQuota, PointsLedger } from "../../types/api"
+import {
+  closePaymentOrder,
+  createCustomPaymentOrder,
+  createPaymentOrder,
+  getPaymentConfig,
+  getPaymentOrder,
+  listPaymentProducts,
+  redeemCode,
+} from "../../services/payment"
+import type {
+  MembershipLimits,
+  MembershipMe,
+  MembershipPlan,
+  MembershipQuota,
+  PaymentConfig,
+  PaymentOrder,
+  PaymentParams,
+  PaymentProduct,
+  PointsLedger,
+} from "../../types/api"
 import { requireLoginOrRedirect } from "../../utils/authGuard"
 import { formatDateTime, formatShortDateTime } from "../../utils/format"
+import {
+  canUseOnlinePayment,
+  detectPaymentPlatform,
+  formatYuan,
+  isPaymentCancel,
+  paymentErrorMessage,
+  paymentUnavailableText,
+  requestWeChatPayment,
+} from "../../utils/payment"
 import { ApiError, getErrorMessage, showErrorToast } from "../../utils/request"
 
 function quotaText(quota: MembershipQuota): string {
@@ -47,6 +75,17 @@ export default function MembershipPage() {
   const [ledgerError, setLedgerError] = useState("")
   const [checking, setChecking] = useState(false)
   const [checkinError, setCheckinError] = useState("")
+  const [platform] = useState(() => detectPaymentPlatform())
+  const [products, setProducts] = useState<PaymentProduct[]>([])
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig | null>(null)
+  const [payingCode, setPayingCode] = useState("")
+  const [payStatus, setPayStatus] = useState("")
+  const [purchaseError, setPurchaseError] = useState("")
+  const [redeemInput, setRedeemInput] = useState("")
+  const [redeeming, setRedeeming] = useState(false)
+  const [redeemError, setRedeemError] = useState("")
+  const [redeemSuccess, setRedeemSuccess] = useState("")
+  const [customAmount, setCustomAmount] = useState("")
 
   const loadLedger = useCallback(async (showError = false) => {
     setLedgerLoading(true)
@@ -74,6 +113,12 @@ export default function MembershipPage() {
       const ledgerRes = await getPointsLedger(20)
       setLedger(ledgerRes)
       setLedgerError("")
+      const [productList, payConfig] = await Promise.all([
+        listPaymentProducts().catch(() => [] as PaymentProduct[]),
+        getPaymentConfig().catch(() => null),
+      ])
+      setProducts(productList)
+      setPaymentConfig(payConfig)
       setLoaded(true)
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) {
@@ -98,6 +143,123 @@ export default function MembershipPage() {
   })
 
   if (!authorized) return null
+
+  const onlinePayEnabled = canUseOnlinePayment(paymentConfig, platform)
+
+  const waitForOrder = async (orderId: number): Promise<PaymentOrder | null> => {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      try {
+        const order = await getPaymentOrder(orderId)
+        if (order.status === "delivered" || order.status === "closed" || order.status === "failed" || order.status === "refunded") {
+          return order
+        }
+      } catch {
+        // transient poll failure: retry until the loop ends
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+    }
+    return null
+  }
+
+  const completePurchase = async (
+    payingKey: string,
+    createOrder: () => Promise<{ order: PaymentOrder; payment: PaymentParams }>,
+  ): Promise<boolean> => {
+    if (payingCode) return false
+    setPayingCode(payingKey)
+    setPurchaseError("")
+    setPayStatus("正在创建订单…")
+    try {
+      const result = await createOrder()
+      setPayStatus("等待微信支付…")
+      try {
+        await requestWeChatPayment(result.payment)
+      } catch (payErr) {
+        try {
+          const state = await getPaymentOrder(result.order.id)
+          if (state.status === "delivered") {
+            showErrorToast("支付成功，权益已到账")
+            setPayStatus("")
+            await load()
+            return true
+          }
+          if (state.status === "pending" || state.status === "failed" || state.status === "paid") {
+            await closePaymentOrder(result.order.id).catch(() => undefined)
+          }
+        } catch {
+          // ignore cleanup close failure; order can be closed by admin/timeout
+        }
+        setPayStatus("")
+        setPurchaseError(isPaymentCancel(payErr) ? "已取消支付" : "支付未完成，请稍后重试或联系客服。")
+        return false
+      }
+      setPayStatus("正在确认支付结果…")
+      const order = await waitForOrder(result.order.id)
+      if (order?.status === "delivered") {
+        showErrorToast("支付成功，权益已到账")
+        setPayStatus("")
+        await load()
+        return true
+      }
+      if (order && (order.status === "closed" || order.status === "failed")) {
+        setPurchaseError("订单未完成，请重新尝试或联系客服。")
+        setPayStatus("")
+        return false
+      }
+      setPayStatus("支付结果确认中，请稍后下拉刷新会员状态。")
+      return false
+    } catch (err) {
+      setPurchaseError(paymentErrorMessage(err, "创建支付订单失败，请稍后重试"))
+      setPayStatus("")
+      return false
+    } finally {
+      setPayingCode("")
+    }
+  }
+
+  const onBuyProduct = async (product: PaymentProduct) => {
+    await completePurchase(product.code, () => createPaymentOrder(product.code, platform.key))
+  }
+
+  const customYuan = Number(customAmount)
+  const customPoints = Number.isInteger(customYuan) && customYuan > 0
+    ? customYuan * (paymentConfig?.points_per_yuan || 10)
+    : 0
+
+  const onBuyCustom = async () => {
+    if (!Number.isInteger(customYuan) || customYuan < 1 || customYuan > 100000) {
+      setPurchaseError("请输入最低 1 元的整数充值金额")
+      return
+    }
+    const ok = await completePurchase("custom", () => createCustomPaymentOrder(customYuan, platform.key))
+    if (ok) setCustomAmount("")
+  }
+
+  const onRedeem = async () => {
+    const code = redeemInput.trim()
+    if (!code) {
+      setRedeemError("请输入兑换码")
+      return
+    }
+    setRedeeming(true)
+    setRedeemError("")
+    setRedeemSuccess("")
+    try {
+      const res = await redeemCode(code)
+      if (res.kind === "membership") {
+        setRedeemSuccess("会员兑换成功，权益已生效。")
+      } else {
+        setRedeemSuccess(`积分兑换成功，当前积分 ${res.points_balance ?? 0}。`)
+      }
+      setRedeemInput("")
+      showErrorToast(res.kind === "membership" ? "会员兑换成功" : "积分兑换成功")
+      await load()
+    } catch (err) {
+      setRedeemError(paymentErrorMessage(err, "兑换失败，请稍后重试"))
+    } finally {
+      setRedeeming(false)
+    }
+  }
 
   const onCheckin = async () => {
     if (!me || checking || me.checkin.checked_in_today) return
@@ -165,6 +327,109 @@ export default function MembershipPage() {
             {me.membership.expired && me.membership.expires_at ? (
               <View className="gl-membership-expired-note">会员已到期，当前按免费版额度使用；已有数据仍可查看和管理。</View>
             ) : null}
+          </View>
+
+          <View className="gl-card">
+            <View className="gl-section-head">
+              <Text className="gl-section-title">开通会员 / 充值积分</Text>
+              <Text className="gl-section-note">{platform.label}</Text>
+            </View>
+            {onlinePayEnabled ? (
+              <>
+                {products.length > 0 ? (
+                  <View className="gl-product-grid">
+                    {products.map((product) => (
+                      <View className="gl-product-card" key={product.code}>
+                        <View className="gl-product-head">
+                          <Text className="gl-product-name">{product.name}</Text>
+                          <Text className={`gl-badge ${product.kind === "membership" ? "info" : "neutral"}`}>
+                            {product.kind === "membership" ? "会员" : "积分"}
+                          </Text>
+                        </View>
+                        <Text className="gl-product-desc">
+                          {product.kind === "membership"
+                            ? `开通 ${product.duration_days} 天专业版权益`
+                            : `充值 ${product.points} 积分`}
+                        </Text>
+                        <View className="gl-product-foot">
+                          <Text className="gl-product-price gl-mono">{formatYuan(product.price_cents)}</Text>
+                          <Button
+                            className="gl-btn small"
+                            loading={payingCode === product.code}
+                            disabled={!!payingCode}
+                            onClick={() => void onBuyProduct(product)}
+                          >
+                            购买
+                          </Button>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <View className="gl-caption">暂无可购买商品。</View>
+                )}
+                <View className="gl-custom-recharge">
+                  <View className="gl-section-head">
+                    <Text className="gl-section-title">自定义充值</Text>
+                    <Text className="gl-section-note">1 元 = {paymentConfig?.points_per_yuan || 10} 积分</Text>
+                  </View>
+                  <View className="gl-redeem-row">
+                    <Input
+                      className="gl-input gl-grow gl-mono"
+                      type="number"
+                      value={customAmount}
+                      placeholder="输入充值金额（最低 1 元）"
+                      placeholderClass="gl-placeholder"
+                      onInput={(e) => setCustomAmount(e.detail.value)}
+                    />
+                    <Button
+                      className="gl-btn small"
+                      loading={payingCode === "custom"}
+                      disabled={!!payingCode}
+                      onClick={() => void onBuyCustom()}
+                    >
+                      充值
+                    </Button>
+                  </View>
+                  <View className="gl-foot-note">
+                    {customPoints > 0
+                      ? `预计到账 ${customPoints} 积分（实际到账以支付结果为准）。`
+                      : "最低充值 1 元，按整数元充值；到账积分以支付成功后的订单为准。"}
+                  </View>
+                </View>
+                {payStatus ? <View className="gl-pay-status">{payStatus}</View> : null}
+                {purchaseError ? <View className="gl-field-error">{purchaseError}</View> : null}
+              </>
+            ) : (
+              <View className="gl-pay-note">{paymentUnavailableText(paymentConfig, platform)}</View>
+            )}
+
+            <View className="gl-divider" />
+            <View className="gl-section-head">
+              <Text className="gl-section-title">兑换码</Text>
+              <Text className="gl-section-note">会员 / 积分</Text>
+            </View>
+            <View className="gl-redeem-row">
+              <Input
+                className="gl-input gl-mono gl-grow"
+                value={redeemInput}
+                placeholder="输入兑换码"
+                placeholderClass="gl-placeholder"
+                maxlength={40}
+                onInput={(e) => setRedeemInput(e.detail.value)}
+              />
+              <Button className="gl-btn small" loading={redeeming} disabled={redeeming} onClick={() => void onRedeem()}>
+                兑换
+              </Button>
+            </View>
+            {redeemError ? <View className="gl-field-error">{redeemError}</View> : null}
+            {redeemSuccess ? <View className="gl-pay-success">{redeemSuccess}</View> : null}
+            <View className="gl-action-wrap">
+              <Button className="gl-btn secondary small" onClick={() => Taro.navigateTo({ url: "/pages/contact/index" })}>
+                联系客服
+              </Button>
+            </View>
+            <View className="gl-foot-note">购买咨询或兑换码问题可通过「联系我们」提交，我们会尽快处理。</View>
           </View>
 
           <View className="gl-card">

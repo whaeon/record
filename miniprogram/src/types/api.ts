@@ -533,3 +533,73 @@ export interface CheckinResult {
   balance: number
   already_checked_in: boolean
 }
+
+export interface PaymentConfig {
+  enabled: boolean
+  ios_enabled: boolean
+  configured: boolean
+  redemption_enabled: boolean
+  points_per_yuan: number
+}
+
+export interface PaymentProduct {
+  code: string
+  kind: "membership" | "points"
+  name: string
+  price_cents: number
+  duration_days: number
+  points: number
+  plan_code: string
+  active: boolean
+  sort_order: number
+}
+
+export interface PaymentParams {
+  timeStamp: string
+  nonceStr: string
+  package: string
+  signType: string
+  paySign: string
+}
+
+export interface PaymentOrder {
+  id: number
+  order_no: string
+  user_id: number
+  username: string
+  product_code: string
+  product_kind: "membership" | "points"
+  product_name: string
+  price_cents: number
+  duration_days: number
+  points: number
+  plan_code: string
+  platform: string
+  status: "pending" | "paid" | "delivered" | "closed" | "failed" | "refunding" | "refunded"
+  transaction_id: string
+  paid_at: string
+  delivered_at: string
+  closed_at: string
+  error: string
+  refund_no: string
+  refund_id: string
+  refund_amount_cents: number
+  refund_reason: string
+  refund_status: string
+  refunded_at: string
+  created_at: string
+  updated_at: string
+}
+
+export interface PaymentOrderResult {
+  order: PaymentOrder
+  payment: PaymentParams
+}
+
+export interface RedeemResult {
+  kind: "membership" | "points"
+  membership?: MembershipStatus
+  points_balance?: number
+  batch_no: string
+  note: string
+}

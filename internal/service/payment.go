@@ -32,12 +32,14 @@ var (
 
 const paymentEnabledKey = "payment_enabled"
 const paymentIOSEnabledKey = "payment_ios_enabled"
+const pointsPerYuanKey = "points_per_yuan"
 
 type PaymentConfigView struct {
 	Enabled           bool `json:"enabled"`
 	IOSEnabled        bool `json:"ios_enabled"`
 	Configured        bool `json:"configured"`
 	RedemptionEnabled bool `json:"redemption_enabled"`
+	PointsPerYuan     int  `json:"points_per_yuan"`
 }
 
 type PaymentProduct struct {
@@ -189,17 +191,39 @@ func paymentSetting(ctx context.Context, q interface {
 	return strings.EqualFold(strings.TrimSpace(value), "true"), nil
 }
 
-func setPaymentSetting(ctx context.Context, database *sql.DB, key string, enabled bool, now string) error {
-	value := "false"
-	if enabled {
-		value = "true"
-	}
+func setPaymentSettingValue(ctx context.Context, database *sql.DB, key, value, now string) error {
 	_, err := userQ(ctx, database).ExecContext(ctx,
 		`INSERT INTO public.app_settings (key, value, updated_at)
 		 VALUES ($1, $2, $3)
 		 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
 		key, value, now)
 	return err
+}
+
+func setPaymentSetting(ctx context.Context, database *sql.DB, key string, enabled bool, now string) error {
+	value := "false"
+	if enabled {
+		value = "true"
+	}
+	return setPaymentSettingValue(ctx, database, key, value, now)
+}
+
+func paymentIntSetting(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, key string, fallback int) (int, error) {
+	var value string
+	err := q.QueryRowContext(ctx, `SELECT value FROM public.app_settings WHERE key = $1`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fallback, nil
+	}
+	if err != nil {
+		return fallback, err
+	}
+	parsed, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || parsed <= 0 {
+		return fallback, nil
+	}
+	return parsed, nil
 }
 
 func (s *PaymentService) GetConfig(ctx context.Context) (*PaymentConfigView, error) {
@@ -215,15 +239,20 @@ func (s *PaymentService) GetConfig(ctx context.Context) (*PaymentConfigView, err
 	if err != nil {
 		return nil, err
 	}
+	pointsPerYuan, err := paymentIntSetting(ctx, q, pointsPerYuanKey, 10)
+	if err != nil {
+		return nil, err
+	}
 	return &PaymentConfigView{
 		Enabled:           enabled,
 		IOSEnabled:        iosEnabled,
 		Configured:        s.wechat != nil,
 		RedemptionEnabled: true,
+		PointsPerYuan:     pointsPerYuan,
 	}, nil
 }
 
-func (s *PaymentService) UpdateConfig(ctx context.Context, enabled, iosEnabled *bool) (*PaymentConfigView, error) {
+func (s *PaymentService) UpdateConfig(ctx context.Context, enabled, iosEnabled *bool, pointsPerYuan *int) (*PaymentConfigView, error) {
 	if s == nil || s.db == nil {
 		return nil, ErrPaymentNotConfigured
 	}
@@ -235,6 +264,14 @@ func (s *PaymentService) UpdateConfig(ctx context.Context, enabled, iosEnabled *
 	}
 	if iosEnabled != nil {
 		if err := setPaymentSetting(ctx, s.db, paymentIOSEnabledKey, *iosEnabled, now); err != nil {
+			return nil, err
+		}
+	}
+	if pointsPerYuan != nil {
+		if *pointsPerYuan <= 0 || *pointsPerYuan > 1000 {
+			return nil, fmt.Errorf("%w: points_per_yuan must be 1..1000", ErrPaymentInvalid)
+		}
+		if err := setPaymentSettingValue(ctx, s.db, pointsPerYuanKey, strconv.Itoa(*pointsPerYuan), now); err != nil {
 			return nil, err
 		}
 	}
@@ -443,15 +480,8 @@ func truncatePaymentError(err error) string {
 	return text
 }
 
-func (s *PaymentService) CreateOrder(ctx context.Context, userID int64, productCode, platform string) (*PaymentOrderResult, error) {
-	if s == nil || s.db == nil || userID <= 0 {
-		return nil, ErrPaymentInvalid
-	}
-	productCode = strings.TrimSpace(productCode)
+func (s *PaymentService) validateOnlinePayment(ctx context.Context, platform string) (*PaymentConfigView, error) {
 	platform = strings.ToLower(strings.TrimSpace(platform))
-	if productCode == "" {
-		return nil, fmt.Errorf("%w: product_code is required", ErrPaymentInvalid)
-	}
 	cfg, err := s.GetConfig(ctx)
 	if err != nil {
 		return nil, err
@@ -465,6 +495,21 @@ func (s *PaymentService) CreateOrder(ctx context.Context, userID int64, productC
 	if s.wechat == nil {
 		return nil, ErrPaymentNotConfigured
 	}
+	return cfg, nil
+}
+
+func (s *PaymentService) CreateOrder(ctx context.Context, userID int64, productCode, platform string) (*PaymentOrderResult, error) {
+	if s == nil || s.db == nil || userID <= 0 {
+		return nil, ErrPaymentInvalid
+	}
+	productCode = strings.TrimSpace(productCode)
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	if productCode == "" {
+		return nil, fmt.Errorf("%w: product_code is required", ErrPaymentInvalid)
+	}
+	if _, err := s.validateOnlinePayment(ctx, platform); err != nil {
+		return nil, err
+	}
 	product, err := scanPaymentProduct(userQ(ctx, s.db).QueryRowContext(ctx,
 		`SELECT `+paymentProductColumns+` FROM public.payment_products WHERE code = $1 AND active = TRUE`, productCode))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -473,8 +518,45 @@ func (s *PaymentService) CreateOrder(ctx context.Context, userID int64, productC
 	if err != nil {
 		return nil, err
 	}
+	return s.createOrderForProduct(ctx, userID, *product, platform)
+}
+
+// CreateCustomPointsOrder creates a points order for an arbitrary whole-yuan
+// amount using the configured points_per_yuan rate.
+func (s *PaymentService) CreateCustomPointsOrder(ctx context.Context, userID int64, amountYuan int, platform string) (*PaymentOrderResult, error) {
+	if s == nil || s.db == nil || userID <= 0 {
+		return nil, ErrPaymentInvalid
+	}
+	if amountYuan < 1 || amountYuan > 100000 {
+		return nil, fmt.Errorf("%w: custom_amount_yuan must be at least 1 yuan", ErrPaymentInvalid)
+	}
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	cfg, err := s.validateOnlinePayment(ctx, platform)
+	if err != nil {
+		return nil, err
+	}
+	rate := cfg.PointsPerYuan
+	if rate <= 0 {
+		rate = 10
+	}
+	points := amountYuan * rate
+	if points <= 0 || points > 100_000_000 {
+		return nil, fmt.Errorf("%w: custom points out of range", ErrPaymentInvalid)
+	}
+	product := PaymentProduct{
+		Code:       "custom_points",
+		Kind:       "points",
+		Name:       fmt.Sprintf("自定义充值 %d 元", amountYuan),
+		PriceCents: amountYuan * 100,
+		Points:     points,
+		Active:     true,
+	}
+	return s.createOrderForProduct(ctx, userID, product, platform)
+}
+
+func (s *PaymentService) createOrderForProduct(ctx context.Context, userID int64, product PaymentProduct, platform string) (*PaymentOrderResult, error) {
 	var openID string
-	err = userQ(ctx, s.db).QueryRowContext(ctx,
+	err := userQ(ctx, s.db).QueryRowContext(ctx,
 		`SELECT openid FROM public.user_identities
 		 WHERE user_id = $1 AND provider = 'wechat' ORDER BY id ASC LIMIT 1`, userID,
 	).Scan(&openID)

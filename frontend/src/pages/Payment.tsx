@@ -145,6 +145,7 @@ export default function PaymentPage() {
   const [codesLoading, setCodesLoading] = useState(false)
   const [error, setError] = useState("")
   const [configBusy, setConfigBusy] = useState(false)
+  const [rateInput, setRateInput] = useState("10")
 
   const [orderStatus, setOrderStatus] = useState("")
   const [orderQuery, setOrderQuery] = useState("")
@@ -180,6 +181,7 @@ export default function PaymentPage() {
   const loadBase = useCallback(async () => {
     const [cfg, prods] = await Promise.all([getAdminPaymentConfig(), listAdminPaymentProducts()])
     setConfig(cfg)
+    setRateInput(String(cfg.points_per_yuan || 10))
     setProducts(prods)
   }, [])
 
@@ -233,7 +235,7 @@ export default function PaymentPage() {
     await Promise.all([loadBase(), loadOrders(), loadCodes()])
   }
 
-  async function toggleConfig(patch: { enabled?: boolean; ios_enabled?: boolean }) {
+  async function toggleConfig(patch: { enabled?: boolean; ios_enabled?: boolean; points_per_yuan?: number }) {
     setConfigBusy(true)
     try {
       const next = await updateAdminPaymentConfig(patch)
@@ -244,6 +246,15 @@ export default function PaymentPage() {
     } finally {
       setConfigBusy(false)
     }
+  }
+
+  async function saveRate() {
+    const rate = Number(rateInput)
+    if (!Number.isInteger(rate) || rate <= 0 || rate > 1000) {
+      toast.error("积分兑换比例需为 1-1000 的整数")
+      return
+    }
+    await toggleConfig({ points_per_yuan: rate })
   }
 
   function openProduct(p: PaymentProduct) {
@@ -426,7 +437,7 @@ export default function PaymentPage() {
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
             开关用于维护、故障降级、灰度或支付能力未就绪阶段；提审版本的展示能力须与线上真实能力一致。
           </p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="mt-4 grid gap-3 lg:grid-cols-3">
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-[var(--ui-surface-subtle)] px-3.5 py-3">
               <div>
                 <div className="text-xs font-medium">在线支付总开关</div>
@@ -457,6 +468,24 @@ export default function PaymentPage() {
               >
                 {config?.ios_enabled ? "已开启" : "已关闭"}
               </Button>
+            </div>
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-[var(--ui-surface-subtle)] px-3.5 py-3 lg:col-span-1">
+              <div className="min-w-0">
+                <div className="text-xs font-medium">自定义充值比例</div>
+                <div className="mt-0.5 text-[11px] text-muted-foreground">每 1 元充值多少积分</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Input
+                  value={rateInput}
+                  onChange={(e) => setRateInput(e.target.value)}
+                  inputMode="numeric"
+                  className="h-8 w-16 rounded-full bg-background px-2 text-center font-mono text-xs"
+                  aria-label="每元积分"
+                />
+                <Button type="button" size="sm" variant="outline" disabled={configBusy} onClick={() => void saveRate()}>
+                  保存
+                </Button>
+              </div>
             </div>
           </div>
         </section>

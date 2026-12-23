@@ -76,8 +76,9 @@ func (h *Handler) GetPaymentConfig(c *gin.Context) {
 }
 
 type createPaymentOrderRequest struct {
-	ProductCode string `json:"product_code"`
-	Platform    string `json:"platform"`
+	ProductCode      string `json:"product_code"`
+	CustomAmountYuan *int   `json:"custom_amount_yuan"`
+	Platform         string `json:"platform"`
 }
 
 func (h *Handler) CreatePaymentOrder(c *gin.Context) {
@@ -93,7 +94,17 @@ func (h *Handler) CreatePaymentOrder(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
 		return
 	}
-	result, err := h.payment.CreateOrder(c.Request.Context(), userID, req.ProductCode, req.Platform)
+	var result *service.PaymentOrderResult
+	var err error
+	if req.CustomAmountYuan != nil {
+		if req.ProductCode != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "product_code and custom_amount_yuan are mutually exclusive", "code": "invalid_params"})
+			return
+		}
+		result, err = h.payment.CreateCustomPointsOrder(c.Request.Context(), userID, *req.CustomAmountYuan, req.Platform)
+	} else {
+		result, err = h.payment.CreateOrder(c.Request.Context(), userID, req.ProductCode, req.Platform)
+	}
 	if err != nil {
 		writePaymentError(c, err)
 		return
@@ -225,8 +236,9 @@ func (h *Handler) AdminGetPaymentConfig(c *gin.Context) {
 }
 
 type updatePaymentConfigRequest struct {
-	Enabled    *bool `json:"enabled"`
-	IOSEnabled *bool `json:"ios_enabled"`
+	Enabled       *bool `json:"enabled"`
+	IOSEnabled    *bool `json:"ios_enabled"`
+	PointsPerYuan *int  `json:"points_per_yuan"`
 }
 
 func (h *Handler) AdminUpdatePaymentConfig(c *gin.Context) {
@@ -234,11 +246,11 @@ func (h *Handler) AdminUpdatePaymentConfig(c *gin.Context) {
 		return
 	}
 	var req updatePaymentConfigRequest
-	if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.IOSEnabled == nil) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "enabled or ios_enabled is required", "code": "invalid_params"})
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.IOSEnabled == nil && req.PointsPerYuan == nil) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "enabled, ios_enabled or points_per_yuan is required", "code": "invalid_params"})
 		return
 	}
-	cfg, err := h.payment.UpdateConfig(c.Request.Context(), req.Enabled, req.IOSEnabled)
+	cfg, err := h.payment.UpdateConfig(c.Request.Context(), req.Enabled, req.IOSEnabled, req.PointsPerYuan)
 	if err != nil {
 		writePaymentError(c, err)
 		return

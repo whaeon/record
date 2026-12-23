@@ -131,11 +131,22 @@ func createPaymentHTTPUser(t *testing.T, database *sql.DB, users *service.UserSe
 func TestPaymentHTTPFlowOrdersNotifyRefundAndRedemption(t *testing.T) {
 	database := openUserTestDB(t)
 	ctx := context.Background()
-	_, _ = database.ExecContext(ctx, `DELETE FROM public.app_settings WHERE key IN ('payment_enabled','payment_ios_enabled')`)
+	lockConn, err := database.Conn(ctx)
+	if err != nil {
+		t.Fatalf("payment test lock conn: %v", err)
+	}
+	if _, err := lockConn.ExecContext(ctx, `SELECT pg_advisory_lock(918273645)`); err != nil {
+		t.Fatalf("payment test advisory lock: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = lockConn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(918273645)`)
+		_ = lockConn.Close()
+	})
+	_, _ = database.ExecContext(ctx, `DELETE FROM public.app_settings WHERE key IN ('payment_enabled','payment_ios_enabled','points_per_yuan')`)
 	_, _ = database.ExecContext(ctx, `UPDATE public.payment_products SET price_cents=1000, active=TRUE WHERE code='points_100'`)
 	_, _ = database.ExecContext(ctx, `UPDATE public.payment_products SET price_cents=1900 WHERE code='pro_month'`)
 	t.Cleanup(func() {
-		_, _ = database.ExecContext(context.Background(), `DELETE FROM public.app_settings WHERE key IN ('payment_enabled','payment_ios_enabled')`)
+		_, _ = database.ExecContext(context.Background(), `DELETE FROM public.app_settings WHERE key IN ('payment_enabled','payment_ios_enabled','points_per_yuan')`)
 		_, _ = database.ExecContext(context.Background(), `UPDATE public.payment_products SET price_cents=1000, active=TRUE WHERE code='points_100'`)
 	})
 	users := service.NewUserService(database)
@@ -284,6 +295,23 @@ func TestPaymentHTTPFlowOrdersNotifyRefundAndRedemption(t *testing.T) {
 	})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"price_cents":1200`) {
 		t.Fatalf("admin update product status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Admin can adjust points_per_yuan; custom recharge order uses it.
+	w = userTestAdminRequest(t, router, http.MethodPut, "/api/admin/payment/config", adminToken, map[string]any{"points_per_yuan": 20})
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"points_per_yuan":20`) {
+		t.Fatalf("admin update rate status=%d body=%s", w.Code, w.Body.String())
+	}
+	w = userTestAdminRequest(t, router, http.MethodPost, "/api/membership/orders", userToken, map[string]any{
+		"custom_amount_yuan": 12, "platform": "android",
+	})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("custom order status=%d body=%s", w.Code, w.Body.String())
+	}
+	var customResult service.PaymentOrderResult
+	if err := json.Unmarshal(w.Body.Bytes(), &customResult); err != nil || customResult.Order.PriceCents != 1200 ||
+		customResult.Order.Points != 240 || customResult.Order.ProductCode != "custom_points" {
+		t.Fatalf("custom order result = %+v err=%v", customResult, err)
 	}
 
 	// Redemption codes: admin batch generate, user redeem, wrong code rejected.

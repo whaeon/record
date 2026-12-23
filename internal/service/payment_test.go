@@ -16,9 +16,22 @@ import (
 func clearPaymentTestSettings(t *testing.T, db *sql.DB) {
 	t.Helper()
 	ctx := context.Background()
-	_, _ = db.ExecContext(ctx, `DELETE FROM public.app_settings WHERE key IN ('payment_enabled','payment_ios_enabled')`)
+	// Payment settings and products are shared public fixtures across test
+	// packages; serialize payment tests with a session advisory lock.
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("payment test lock conn: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(918273645)`); err != nil {
+		t.Fatalf("payment test advisory lock: %v", err)
+	}
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(context.Background(), `DELETE FROM public.app_settings WHERE key IN ('payment_enabled','payment_ios_enabled')`)
+		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(918273645)`)
+		_ = conn.Close()
+	})
+	_, _ = db.ExecContext(ctx, `DELETE FROM public.app_settings WHERE key IN ('payment_enabled','payment_ios_enabled','points_per_yuan')`)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM public.app_settings WHERE key IN ('payment_enabled','payment_ios_enabled','points_per_yuan')`)
 	})
 }
 
@@ -150,14 +163,14 @@ func TestPaymentOrdersDeliveryIdempotencyAndRefund(t *testing.T) {
 		_, _ = database.ExecContext(context.Background(), `UPDATE public.payment_products SET price_cents=1000, active=TRUE WHERE code='points_100'`)
 	})
 	cfg, err := ps.GetConfig(ctx)
-	if err != nil || cfg.Enabled || cfg.IOSEnabled || !cfg.Configured {
+	if err != nil || cfg.Enabled || cfg.IOSEnabled || !cfg.Configured || cfg.PointsPerYuan != 10 {
 		t.Fatalf("initial config = %+v err=%v", cfg, err)
 	}
 	if _, err := ps.CreateOrder(ctx, user.ID, "points_100", "android"); !errors.Is(err, ErrPaymentDisabled) {
 		t.Fatalf("disabled order err = %v, want ErrPaymentDisabled", err)
 	}
 	yes := true
-	cfg, err = ps.UpdateConfig(ctx, &yes, nil)
+	cfg, err = ps.UpdateConfig(ctx, &yes, nil, nil)
 	if err != nil || !cfg.Enabled || cfg.IOSEnabled {
 		t.Fatalf("enabled config = %+v err=%v", cfg, err)
 	}
@@ -274,6 +287,48 @@ func TestPaymentOrdersDeliveryIdempotencyAndRefund(t *testing.T) {
 		t.Fatalf("duplicate notify extended membership: %s -> %s", me.Membership.ExpiresAt, expiry2)
 	}
 
+	// Custom recharge uses configured points_per_yuan and validates bounds/platform.
+	customOrder, err := ps.CreateCustomPointsOrder(ctx, user.ID, 25, "android")
+	if err != nil || customOrder.Order.PriceCents != 2500 || customOrder.Order.Points != 250 ||
+		customOrder.Order.ProductCode != "custom_points" || customOrder.Order.ProductKind != "points" {
+		t.Fatalf("custom order = %+v err=%v", customOrder, err)
+	}
+	payer.queryTr = &WeChatPayTransaction{
+		AppID: "wx-test", MchID: "mch-test", OutTradeNo: customOrder.Order.OrderNo,
+		TransactionID: "tx-custom-1", TradeState: "SUCCESS", Amount: WeChatPayAmount{Total: 2500},
+	}
+	customDelivered, err := ps.SyncOrder(ctx, customOrder.Order.ID)
+	if err != nil || customDelivered.Status != "delivered" {
+		t.Fatalf("custom sync = %+v err=%v", customDelivered, err)
+	}
+	me, _ = ms.GetMe(ctx, user.ID)
+	if me.Points.Balance != 450 {
+		t.Fatalf("balance after custom = %d, want 450", me.Points.Balance)
+	}
+	if _, err := ps.CreateCustomPointsOrder(ctx, user.ID, 0, "android"); !errors.Is(err, ErrPaymentInvalid) {
+		t.Fatalf("custom 0 err = %v, want ErrPaymentInvalid", err)
+	}
+	if _, err := ps.CreateCustomPointsOrder(ctx, user.ID, 100001, "android"); !errors.Is(err, ErrPaymentInvalid) {
+		t.Fatalf("custom too large err = %v, want ErrPaymentInvalid", err)
+	}
+	maxOrder, err := ps.CreateCustomPointsOrder(ctx, user.ID, 100000, "android")
+	if err != nil || maxOrder.Order.PriceCents != 10_000_000 || maxOrder.Order.Points != 1_000_000 {
+		t.Fatalf("max custom order = %+v err=%v", maxOrder, err)
+	}
+	if _, err := ps.CreateCustomPointsOrder(ctx, user.ID, 10, "ios"); !errors.Is(err, ErrPaymentPlatformDisabled) {
+		t.Fatalf("custom ios err = %v, want ErrPaymentPlatformDisabled", err)
+	}
+	rate := 12
+	if cfg, err = ps.UpdateConfig(ctx, nil, nil, &rate); err != nil || cfg.PointsPerYuan != 12 {
+		t.Fatalf("update rate = %+v err=%v", cfg, err)
+	}
+	customRate, err := ps.CreateCustomPointsOrder(ctx, user.ID, 10, "android")
+	if err != nil || customRate.Order.PriceCents != 1000 || customRate.Order.Points != 120 {
+		t.Fatalf("custom at rate 12 = %+v err=%v", customRate, err)
+	}
+	restoreRate := 10
+	_, _ = ps.UpdateConfig(ctx, nil, nil, &restoreRate)
+
 	// Refund: processing -> query success -> refunded; refunds do not auto-claw rights.
 	payer.refundRes = &WeChatPayRefund{RefundID: "refund-1", Status: "PROCESSING"}
 	refunding, err := ps.RefundOrder(ctx, admin.ID, membershipResult.Order.ID, "测试退款")
@@ -288,7 +343,7 @@ func TestPaymentOrdersDeliveryIdempotencyAndRefund(t *testing.T) {
 	if _, err := ps.RefundOrder(ctx, admin.ID, membershipResult.Order.ID, "重复退款"); !errors.Is(err, ErrPaymentOrderState) {
 		t.Fatalf("double refund err = %v, want ErrPaymentOrderState", err)
 	}
-	if got, _ := ms.GetMe(ctx, user.ID); !got.Membership.Active || got.Points.Balance != 200 {
+	if got, _ := ms.GetMe(ctx, user.ID); !got.Membership.Active || got.Points.Balance != 450 {
 		t.Fatalf("refund should not auto-revoke rights: %+v", got)
 	}
 	// Refund provider error restores delivered state and records failed refund.

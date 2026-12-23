@@ -5,6 +5,7 @@ export type PaymentConfig = {
   ios_enabled: boolean
   configured: boolean
   redemption_enabled: boolean
+  points_per_yuan: number
 }
 
 export type PaymentProduct = {
@@ -71,7 +72,7 @@ export async function getAdminPaymentConfig(): Promise<PaymentConfig> {
   return parseJson<PaymentConfig>(res)
 }
 
-export async function updateAdminPaymentConfig(input: { enabled?: boolean; ios_enabled?: boolean }): Promise<PaymentConfig> {
+export async function updateAdminPaymentConfig(input: { enabled?: boolean; ios_enabled?: boolean; points_per_yuan?: number }): Promise<PaymentConfig> {
   const res = await apiFetch("/api/admin/payment/config", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
