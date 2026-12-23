@@ -15,6 +15,7 @@ export default defineAppConfig({
     "pages/notes/index",
     "pages/note-detail/index",
     "pages/profile-edit/index",
+    "pages/membership/index",
     "pages/contact/index",
   ],
   window: {

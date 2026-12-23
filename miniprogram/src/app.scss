@@ -1740,3 +1740,243 @@ view, text, input, textarea, button, scroll-view, canvas {
   font-size: 21px;
   color: var(--ink-3);
 }
+
+/* ---------- page: membership & points (T-136) ---------- */
+.gl-member-card { cursor: pointer; }
+.gl-member-summary {
+  display: flex;
+  align-items: stretch;
+  gap: 28px;
+}
+.gl-member-stat { min-width: 0; flex: 1; }
+.gl-member-plan-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+.gl-member-plan {
+  font-size: 32px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+.gl-member-points {
+  display: block;
+  margin-top: 10px;
+  font-size: 42px;
+  line-height: 1.2;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gl-member-foot {
+  display: block;
+  margin-top: 10px;
+  font-size: 21px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  word-break: break-word;
+}
+
+.gl-membership-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+}
+.gl-membership-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+}
+.gl-membership-plan {
+  font-size: 36px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+.gl-membership-sub {
+  display: block;
+  margin-top: 12px;
+  font-size: 22px;
+  line-height: 1.55;
+  color: var(--ink-3);
+  word-break: break-word;
+}
+.gl-membership-points-box {
+  min-width: 180px;
+  flex-shrink: 0;
+  text-align: right;
+}
+.gl-membership-points {
+  display: block;
+  margin-top: 8px;
+  font-size: 48px;
+  line-height: 1.15;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gl-membership-expired-note {
+  margin-top: 22px;
+  padding: 18px 22px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  font-size: 22px;
+  line-height: 1.55;
+  color: var(--warn);
+}
+
+.gl-quota-list { display: flex; flex-direction: column; }
+.gl-quota-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px 0;
+  border-top: 1px solid var(--line);
+}
+.gl-quota-row:first-child { border-top: none; padding-top: 0; }
+.gl-quota-row:last-child { padding-bottom: 0; }
+.gl-quota-key {
+  min-width: 0;
+  font-size: 24px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  word-break: break-word;
+}
+.gl-quota-value {
+  flex-shrink: 0;
+  max-width: 55%;
+  text-align: right;
+  font-size: 24px;
+  line-height: 1.5;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.gl-checkin-row {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+.gl-checkin-title {
+  display: block;
+  font-size: 28px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.gl-plan-card {
+  margin-top: 18px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+}
+.gl-plan-card:first-of-type { margin-top: 0; }
+.gl-plan-card.active {
+  border-color: var(--line-strong);
+  background: var(--surface-sunken);
+}
+.gl-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.gl-plan-name {
+  font-size: 28px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gl-plan-limits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+  margin-top: 18px;
+}
+.gl-plan-limit {
+  font-size: 22px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  word-break: break-word;
+}
+
+.gl-ledger-list { display: flex; flex-direction: column; }
+.gl-ledger-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 22px 0;
+  border-top: 1px solid var(--line);
+}
+.gl-ledger-row:first-child { border-top: none; padding-top: 0; }
+.gl-ledger-row:last-child { padding-bottom: 0; }
+.gl-ledger-reason {
+  display: block;
+  font-size: 25px;
+  line-height: 1.5;
+  color: var(--ink);
+  word-break: break-word;
+}
+.gl-ledger-time {
+  display: block;
+  margin-top: 6px;
+  font-size: 19px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.gl-ledger-delta {
+  flex-shrink: 0;
+  font-size: 28px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.gl-ledger-delta.plus { color: var(--success); }
+.gl-ledger-delta.minus { color: var(--ink-2); }
+
+.gl-limit-cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 72px;
+  margin-top: 16px;
+  padding: 0 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--pill);
+  background: var(--surface-sunken);
+  font-size: 23px;
+  line-height: 1.4;
+  color: var(--ink);
+  text-align: center;
+}
+.gl-limit-banner {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 22px;
+  padding: 22px 26px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+}
+.gl-limit-banner-text {
+  min-width: 0;
+  flex: 1;
+  font-size: 23px;
+  line-height: 1.55;
+  color: var(--ink);
+  word-break: break-word;
+}
+.gl-limit-banner-action {
+  flex-shrink: 0;
+  font-size: 22px;
+  font-weight: 500;
+  color: var(--warn);
+}

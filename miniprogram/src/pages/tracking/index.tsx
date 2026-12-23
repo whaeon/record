@@ -12,6 +12,7 @@ import { getStrategyPickDays, getStrategyPicks } from "../../services/tracking"
 import type { FunnelStep, SelectionPick, SelectionPickList, Strategy } from "../../types/api"
 import { requireLoginOrRedirect } from "../../utils/authGuard"
 import { formatShortDateTime } from "../../utils/format"
+import { membershipLimitError } from "../../utils/membership"
 import { ApiError, getErrorMessage, showErrorToast } from "../../utils/request"
 
 const PICK_PAGE_SIZE = 50
@@ -180,6 +181,7 @@ export default function TrackingPage() {
   const [recoverStatusText, setRecoverStatusText] = useState("")
   const [recoverError, setRecoverError] = useState("")
   const [recoverSubmitting, setRecoverSubmitting] = useState(false)
+  const [limitNotice, setLimitNotice] = useState("")
   const rawPicks = useRef<SelectionPick[]>([])
 
   const pickWindow = (start: number): PickView[] => rawPicks.current.slice(start, start + PICK_PAGE_SIZE).map(mapPick)
@@ -189,6 +191,7 @@ export default function TrackingPage() {
     if (!strategyId || !targetDate) return
     setLoadingPicks(true)
     setPicksError("")
+    setLimitNotice("")
     try {
       const res = await getStrategyPicks(strategyId, targetDate, 3)
       rawPicks.current = res.picks || []
@@ -201,7 +204,13 @@ export default function TrackingPage() {
       setSelectedPick(nextPicks.length > 0 ? nextPicks[0] : null)
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) {
-        setPicksError(getErrorMessage(err, "加载命中池快照失败"))
+        const limit = membershipLimitError(err)
+        if (limit) {
+          setPicksError(limit.message)
+          setLimitNotice(limit.message)
+        } else {
+          setPicksError(getErrorMessage(err, "加载命中池快照失败"))
+        }
       }
     } finally {
       setLoadingPicks(false)
@@ -211,6 +220,7 @@ export default function TrackingPage() {
 
   const loadDates = useCallback(async (strategyId: number) => {
     setLoadingMeta(true)
+    setLimitNotice("")
     try {
       const dates = await getStrategyPickDays(strategyId)
       const sorted = dates.map((d) => d.date).filter((d) => !!d).sort().reverse()
@@ -230,7 +240,9 @@ export default function TrackingPage() {
       }
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) {
-        setMetaError(getErrorMessage(err, "加载快照日期失败"))
+        const limit = membershipLimitError(err)
+        setMetaError(limit ? limit.message : getErrorMessage(err, "加载快照日期失败"))
+        if (limit) setLimitNotice(limit.message)
       }
     } finally {
       setLoadingMeta(false)
@@ -329,10 +341,13 @@ export default function TrackingPage() {
     try {
       await runStrategyAutoMetrics(strategyId, selectedDate)
       showErrorToast(`已重算 ${selectedDate} 快照与自动指标`)
+      setLimitNotice("")
       await loadDates(strategyId)
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) {
-        showErrorToast(getErrorMessage(err, "重算失败"))
+        const limit = membershipLimitError(err)
+        if (limit) setLimitNotice(limit.message)
+        else showErrorToast(getErrorMessage(err, "重算失败"))
       }
     } finally {
       setRecomputing(false)
@@ -394,9 +409,15 @@ export default function TrackingPage() {
       showErrorToast("已创建历史补齐任务")
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) {
-        let message = getErrorMessage(err, "创建补齐任务失败")
-        if (err instanceof ApiError && err.status === 409) message = "当前已有补齐任务在执行，请等待完成或取消"
-        setRecoverError(message)
+        const limit = membershipLimitError(err)
+        if (limit) {
+          setRecoverError(limit.message)
+          setLimitNotice(limit.message)
+        } else {
+          let message = getErrorMessage(err, "创建补齐任务失败")
+          if (err instanceof ApiError && err.status === 409) message = "当前已有补齐任务在执行，请等待完成或取消"
+          setRecoverError(message)
+        }
       }
     } finally {
       setRecoverSubmitting(false)
@@ -450,6 +471,13 @@ export default function TrackingPage() {
         <View className="gl-tab-switch-item" onClick={() => switchMode("metrics")}>策略指标</View>
         <View className="gl-tab-switch-item active" onClick={() => switchMode("tracking")}>策略追踪</View>
       </View>
+
+      {limitNotice ? (
+        <View className="gl-limit-banner" onClick={() => Taro.navigateTo({ url: "/pages/membership/index" })}>
+          <Text className="gl-limit-banner-text">{limitNotice}</Text>
+          <Text className="gl-limit-banner-action">会员中心 →</Text>
+        </View>
+      ) : null}
 
       <View className="gl-card tight">
         <View className="gl-section-head">

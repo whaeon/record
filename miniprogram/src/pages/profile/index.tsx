@@ -7,9 +7,11 @@ import { getMe, hasSession, logout } from "../../services/auth"
 import { listBacktests } from "../../services/backtests"
 import { listNotes } from "../../services/notes"
 import { listStrategies } from "../../services/strategies"
+import { getMembershipMe } from "../../services/membership"
 import { checkMiniProgramVersion } from "../../services/version"
-import type { Me, VersionCheckResult } from "../../types/api"
+import type { Me, MembershipMe, VersionCheckResult } from "../../types/api"
 import { goLogin } from "../../utils/authGuard"
+import { formatDateTime } from "../../utils/format"
 import { getStoredUser } from "../../utils/session"
 import { ApiError, getErrorMessage, showErrorToast } from "../../utils/request"
 
@@ -41,6 +43,7 @@ export default function ProfilePage() {
   const [strategyCount, setStrategyCount] = useState(0)
   const [backtestCount, setBacktestCount] = useState(0)
   const [noteCount, setNoteCount] = useState(0)
+  const [membership, setMembership] = useState<MembershipMe | null>(null)
   const [version, setVersion] = useState<VersionCheckResult | null>(null)
   const [versionText, setVersionText] = useState("检查中…")
   const [versionBadge, setVersionBadge] = useState("neutral")
@@ -90,6 +93,16 @@ export default function ProfilePage() {
     }
   }, [])
 
+  const loadMembership = useCallback(async () => {
+    if (!hasSession()) return
+    try {
+      const fresh = await getMembershipMe()
+      setMembership(fresh)
+    } catch {
+      setMembership(null)
+    }
+  }, [])
+
   const refreshUser = useCallback(async () => {
     try {
       const fresh = await getMe()
@@ -110,11 +123,13 @@ export default function ProfilePage() {
       if (stored) applyUser(stored)
       void refreshUser()
       void loadStats()
+      void loadMembership()
     } else {
       setUser(EMPTY_USER)
       setStrategyCount(0)
       setBacktestCount(0)
       setNoteCount(0)
+      setMembership(null)
     }
     void loadVersion(false)
   })
@@ -123,6 +138,7 @@ export default function ProfilePage() {
     if (loggedIn) {
       void refreshUser()
       void loadStats()
+      void loadMembership()
     }
     void loadVersion(false)
   })
@@ -175,6 +191,44 @@ export default function ProfilePage() {
               <View className="gl-stat"><View className="gl-stat-label">回测记录</View><View className="gl-stat-value sm">{backtestCount}</View></View>
               <View className="gl-stat"><View className="gl-stat-label">复盘记录</View><View className="gl-stat-value sm">{noteCount}</View></View>
             </View>
+          </View>
+
+          <View className="gl-card gl-member-card" onClick={() => Taro.navigateTo({ url: "/pages/membership/index" })}>
+            <View className="gl-section-head">
+              <Text className="gl-section-title">会员与积分</Text>
+              <Text className="gl-section-note">会员中心 →</Text>
+            </View>
+            {membership ? (
+              <View className="gl-member-summary">
+                <View className="gl-member-stat">
+                  <Text className="gl-stat-label">当前会员</Text>
+                  <View className="gl-member-plan-row">
+                    <Text className="gl-member-plan">
+                      {membership.membership.active ? membership.membership.plan_name : membership.membership.expired ? "会员已过期" : "免费版"}
+                    </Text>
+                    <Text className={`gl-badge ${membership.membership.active ? "success" : membership.membership.expired ? "warning" : "neutral"}`}>
+                      {membership.membership.active ? "生效中" : membership.membership.expired ? "已过期" : "基础版"}
+                    </Text>
+                  </View>
+                  <Text className="gl-member-foot">
+                    {membership.membership.active && membership.membership.expires_at
+                      ? `有效期至 ${formatDateTime(membership.membership.expires_at)}`
+                      : "基础行情与个人数据功能免费使用"}
+                  </Text>
+                </View>
+                <View className="gl-member-stat">
+                  <Text className="gl-stat-label">积分余额</Text>
+                  <Text className="gl-member-points gl-mono">{membership.points.balance}</Text>
+                  <Text className="gl-member-foot">
+                    {membership.checkin.checked_in_today
+                      ? `今日已签到 · 连续 ${membership.checkin.current_streak} 天`
+                      : `今日签到 +${membership.checkin.next_reward} 积分`}
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <Text className="gl-caption">正在读取会员与积分信息…</Text>
+            )}
           </View>
 
         </>

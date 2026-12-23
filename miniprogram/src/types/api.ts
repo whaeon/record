@@ -449,3 +449,87 @@ export interface ContactMessage {
   created_at: string
   updated_at: string
 }
+
+export interface MembershipLimits {
+  strategy_limit: number
+  monthly_backtest_limit: number
+  backtest_max_days: number
+  tracking_history_days: number
+}
+
+export interface MembershipPlan {
+  code: string
+  name: string
+  is_paid: boolean
+  sort_order: number
+  limits: MembershipLimits
+}
+
+export interface MembershipStatus {
+  active: boolean
+  plan_code: string
+  plan_name: string
+  is_paid: boolean
+  started_at: string
+  expires_at: string
+  expired: boolean
+  source: string
+}
+
+export interface MembershipQuota {
+  used: number
+  limit: number
+  remaining: number
+}
+
+export interface MembershipUsage {
+  strategies: MembershipQuota
+  backtests_this_month: MembershipQuota
+  backtest_month: string
+  tracking_history_days: number
+  tracking_earliest_date: string
+  tracking_unlimited: boolean
+}
+
+export interface MembershipPoints {
+  balance: number
+}
+
+export interface MembershipCheckin {
+  checked_in_today: boolean
+  current_streak: number
+  next_streak: number
+  next_reward: number
+  last_checkin_date: string
+}
+
+export interface MembershipMe {
+  membership: MembershipStatus
+  limits: MembershipLimits
+  usage: MembershipUsage
+  points: MembershipPoints
+  checkin: MembershipCheckin
+}
+
+export interface PointTransaction {
+  id: number
+  delta: number
+  balance_after: number
+  type: string
+  reason: string
+  ref_type?: string
+  ref_id?: string
+  created_at: string
+}
+
+export interface PointsLedger {
+  balance: number
+  transactions: PointTransaction[]
+}
+
+export interface CheckinResult {
+  checkin: MembershipCheckin
+  reward: number
+  balance: number
+  already_checked_in: boolean
+}

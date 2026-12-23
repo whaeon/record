@@ -9,6 +9,7 @@ import { getAvailableDates } from "../../services/dates"
 import { listStrategies } from "../../services/strategies"
 import type { BacktestConfig, Strategy } from "../../types/api"
 import { requireLoginOrRedirect } from "../../utils/authGuard"
+import { membershipLimitError, type MembershipLimitInfo } from "../../utils/membership"
 import { ApiError, getErrorMessage, showErrorToast } from "../../utils/request"
 
 interface StrategyChip {
@@ -50,6 +51,7 @@ export default function BacktestCreatePage() {
   const [error, setError] = useState("")
   const [creating, setCreating] = useState(false)
   const [formError, setFormError] = useState("")
+  const [formLimit, setFormLimit] = useState<MembershipLimitInfo | null>(null)
 
   const init = useCallback(async () => {
     setLoading(true)
@@ -131,13 +133,20 @@ export default function BacktestCreatePage() {
     }
     setCreating(true)
     setFormError("")
+    setFormLimit(null)
     try {
       const run = await createBacktest({ strategy_id: strategyId, from: fromDate, to: toDate, config })
       showErrorToast("回测已创建并开始执行")
       Taro.redirectTo({ url: `/pages/backtest-detail/index?id=${run.id}` })
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) {
-        setFormError(backtestError(err, "创建回测失败"))
+        const limit = membershipLimitError(err)
+        if (limit) {
+          setFormError(limit.message)
+          setFormLimit(limit)
+        } else {
+          setFormError(backtestError(err, "创建回测失败"))
+        }
       }
     } finally {
       setCreating(false)
@@ -229,6 +238,11 @@ export default function BacktestCreatePage() {
           </View>
 
           {formError ? <View className="gl-field-error">{formError}</View> : null}
+          {formLimit ? (
+            <View className="gl-limit-cta" onClick={() => Taro.navigateTo({ url: "/pages/membership/index" })}>
+              查看会员权益与额度 →
+            </View>
+          ) : null}
           <View className="gl-mt-24">
             <Button className="gl-btn" loading={creating} disabled={creating} onClick={onCreate}>开始回测</Button>
           </View>

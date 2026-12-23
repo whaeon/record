@@ -7,6 +7,7 @@ import { createStrategy, deleteStrategy, listStrategies, setStrategyActive, upda
 import type { Strategy } from "../../types/api"
 import { requireLoginOrRedirect } from "../../utils/authGuard"
 import { formatDateTime } from "../../utils/format"
+import { membershipLimitError, type MembershipLimitInfo } from "../../utils/membership"
 import { ApiError, getErrorMessage, showErrorToast } from "../../utils/request"
 
 interface StrategyView {
@@ -46,6 +47,7 @@ export default function StrategyManagePage() {
   const [name, setName] = useState("")
   const [detail, setDetail] = useState("")
   const [formError, setFormError] = useState("")
+  const [formLimit, setFormLimit] = useState<MembershipLimitInfo | null>(null)
   const [saving, setSaving] = useState(false)
   const [togglingId, setTogglingId] = useState(0)
 
@@ -81,6 +83,7 @@ export default function StrategyManagePage() {
     setName("")
     setDetail("")
     setFormError("")
+    setFormLimit(null)
   }
 
   const openEdit = (item: StrategyView) => {
@@ -89,6 +92,7 @@ export default function StrategyManagePage() {
     setName(item.name)
     setDetail(item.detail)
     setFormError("")
+    setFormLimit(null)
   }
 
   const onSave = async () => {
@@ -104,6 +108,7 @@ export default function StrategyManagePage() {
     }
     setSaving(true)
     setFormError("")
+    setFormLimit(null)
     try {
       if (editingId > 0) {
         await updateStrategy(editingId, { name: nextName, current_detail: nextDetail })
@@ -116,7 +121,13 @@ export default function StrategyManagePage() {
       setFormOpen(false)
       await load()
     } catch (err) {
-      setFormError(strategyError(err, "保存策略失败"))
+      const limit = membershipLimitError(err)
+      if (limit) {
+        setFormError(limit.message)
+        setFormLimit(limit)
+      } else {
+        setFormError(strategyError(err, "保存策略失败"))
+      }
     } finally {
       setSaving(false)
     }
@@ -181,8 +192,13 @@ export default function StrategyManagePage() {
             />
           </View>
           {formError ? <View className="gl-field-error">{formError}</View> : null}
+          {formLimit ? (
+            <View className="gl-limit-cta" onClick={() => Taro.navigateTo({ url: "/pages/membership/index" })}>
+              查看会员权益与额度 →
+            </View>
+          ) : null}
           <View className="gl-form-actions">
-            <Button className="gl-btn secondary" onClick={() => { setFormOpen(false); setFormError("") }} disabled={saving}>取消</Button>
+            <Button className="gl-btn secondary" onClick={() => { setFormOpen(false); setFormError(""); setFormLimit(null) }} disabled={saving}>取消</Button>
             <Button className="gl-btn" loading={saving} disabled={saving} onClick={onSave}>保存策略</Button>
           </View>
         </View>
