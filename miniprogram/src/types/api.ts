@@ -603,3 +603,25 @@ export interface RedeemResult {
   batch_no: string
   note: string
 }
+
+export interface IndexSummary {
+  symbol: string
+  name: string
+  market: string
+  sort_order: number
+  price: number
+  pre_close: number
+  open: number
+  high: number
+  low: number
+  pct_chg: number
+  volume: number
+  amount: number
+  quote_time?: string
+  date: string
+}
+
+export interface IndexListResponse {
+  date: string
+  indices: IndexSummary[]
+}

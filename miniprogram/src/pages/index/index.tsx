@@ -9,7 +9,8 @@ import { getMarketOverview } from "../../services/market"
 import { getMiniOverview, getMiniPublicOverview } from "../../services/overview"
 import { searchStocks } from "../../services/stocks"
 import { getAvailableDates } from "../../services/dates"
-import type { LimitStock, MiniMarketSummary, StrategyMetric, SuspendedStock } from "../../types/api"
+import { getIndices } from "../../services/indices"
+import type { IndexSummary, LimitStock, MiniMarketSummary, StrategyMetric, SuspendedStock } from "../../types/api"
 import { clearSession } from "../../utils/session"
 import { ApiError, getErrorMessage } from "../../utils/request"
 
@@ -49,6 +50,17 @@ interface MarketListRow {
 const EMPTY_MARKET: MiniMarketSummary = {
   date: "", up: 0, down: 0, flat: 0, suspended: 0, limit_up: 0, limit_down: 0,
   limit_down_from_pool: false, coverage_complete: false, bars_ratio: 0,
+}
+
+const HOME_INDEX_SYMBOLS = ["sh000001", "sz399001", "sz399006", "sh000300"] as const
+
+function indexPointText(value: number): string {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value.toFixed(2) : "—"
+}
+
+function indexPctText(value: number): string {
+  if (!Number.isFinite(value)) return "—"
+  return `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`
 }
 
 function percent(value: number): string {
@@ -108,6 +120,10 @@ export default function IndexPage() {
   const [date, setDate] = useState("")
   const [marketDate, setMarketDate] = useState("")
   const [market, setMarket] = useState<MiniMarketSummary>(EMPTY_MARKET)
+  const [indices, setIndices] = useState<IndexSummary[]>([])
+  const [indicesDate, setIndicesDate] = useState("")
+  const [indicesLoading, setIndicesLoading] = useState(false)
+  const [indicesError, setIndicesError] = useState("")
   const [hasOverview, setHasOverview] = useState(false)
   const [metricsDate, setMetricsDate] = useState("")
   const [metrics, setMetrics] = useState<MetricView[]>([])
@@ -146,6 +162,26 @@ export default function IndexPage() {
       }
     } finally {
       setMarketDetailLoading(false)
+    }
+  }, [])
+
+  const loadIndices = useCallback(async () => {
+    setIndicesLoading(true)
+    setIndicesError("")
+    try {
+      const res = await getIndices()
+      const bySymbol = new Map((res.indices || []).map((item) => [item.symbol, item]))
+      const core = HOME_INDEX_SYMBOLS.map((symbol) => bySymbol.get(symbol)).filter((item): item is IndexSummary => !!item)
+      setIndices(core)
+      setIndicesDate(res.date || core[0]?.date || "")
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setIndicesError("指数行情暂不可用")
+      }
+      // Keep any already loaded indices visible; a failure must not block the
+      // market overview or other homepage modules.
+    } finally {
+      setIndicesLoading(false)
     }
   }, [])
 
@@ -214,10 +250,12 @@ export default function IndexPage() {
   useDidShow(() => {
     setIsLoggedIn(hasSession())
     void loadOverview(date)
+    void loadIndices()
   })
 
   usePullDownRefresh(() => {
     void loadOverview(date)
+    void loadIndices()
   })
 
   const onDateChange = (value: string) => {
@@ -305,6 +343,44 @@ export default function IndexPage() {
           emptyText="暂无可用历史交易日数据"
         />
         <Button className="gl-btn ghost" onClick={onLatestDate}>回到最新</Button>
+      </View>
+
+      <View className="gl-card tight">
+        <View className="gl-section-head">
+          <Text className="gl-section-title">核心指数</Text>
+          <Text className="gl-section-note gl-mono">{indicesDate || "最新"}</Text>
+        </View>
+        {indicesLoading && indices.length === 0 ? (
+          <View className="gl-empty-line">正在读取指数行情…</View>
+        ) : indices.length === 0 && indicesError ? (
+          <View className="gl-index-error" onClick={() => void loadIndices()}>
+            <Text className="gl-index-error-text">{indicesError}</Text>
+            <Text className="gl-index-retry">重试</Text>
+          </View>
+        ) : indices.length === 0 ? (
+          <View className="gl-empty-line">暂无指数行情</View>
+        ) : (
+          <View className="gl-index-grid">
+            {indices.map((item) => {
+              const up = item.pct_chg > 0
+              const down = item.pct_chg < 0
+              const pctClass = up ? "gl-up" : down ? "gl-down" : "gl-muted"
+              return (
+                <View className="gl-index-item" key={item.symbol}>
+                  <Text className="gl-index-name">{item.name}</Text>
+                  <Text className={`gl-index-point gl-mono ${pctClass}`}>{indexPointText(item.price)}</Text>
+                  <Text className={`gl-index-pct gl-mono ${pctClass}`}>{indexPctText(item.pct_chg)}</Text>
+                </View>
+              )
+            })}
+          </View>
+        )}
+        {indices.length > 0 && indicesError ? (
+          <View className="gl-index-inline-error" onClick={() => void loadIndices()}>
+            <Text>{indicesError}</Text>
+            <Text className="gl-index-retry">重试</Text>
+          </View>
+        ) : null}
       </View>
 
       <View className="gl-card tight">

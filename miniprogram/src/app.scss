@@ -2075,3 +2075,53 @@ view, text, input, textarea, button, scroll-view, canvas {
 .gl-custom-recharge .gl-section-head {
   margin-bottom: 16px;
 }
+
+
+/* ---------- home core indices (T-140) ---------- */
+.gl-index-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.gl-index-item {
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+.gl-index-name {
+  display: block;
+  font-size: 22px;
+  line-height: 1.4;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gl-index-point {
+  display: block;
+  margin-top: 6px;
+  font-size: 30px;
+  line-height: 1.25;
+  font-weight: 600;
+}
+.gl-index-pct {
+  display: block;
+  margin-top: 4px;
+  font-size: 22px;
+  line-height: 1.4;
+}
+.gl-index-error,
+.gl-index-inline-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 22px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.gl-index-inline-error { margin-top: 14px; }
+.gl-index-error-text { min-width: 0; word-break: break-word; }
+.gl-index-retry { flex-shrink: 0; color: var(--ink); font-weight: 500; }
