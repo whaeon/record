@@ -190,6 +190,107 @@ VALUES
 ON CONFLICT (code) DO NOTHING
 `
 
+const paymentDDL = `
+CREATE TABLE IF NOT EXISTS public.payment_products (
+	code TEXT PRIMARY KEY,
+	kind TEXT NOT NULL CHECK (kind IN ('membership', 'points')),
+	name TEXT NOT NULL,
+	price_cents INTEGER NOT NULL CHECK (price_cents > 0),
+	duration_days INTEGER NOT NULL DEFAULT 0 CHECK (duration_days >= 0),
+	points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0),
+	plan_code TEXT NOT NULL DEFAULT '',
+	active BOOLEAN NOT NULL DEFAULT TRUE,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS public.payment_orders (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	order_no TEXT NOT NULL UNIQUE,
+	user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+	product_code TEXT NOT NULL,
+	product_kind TEXT NOT NULL CHECK (product_kind IN ('membership', 'points')),
+	product_name TEXT NOT NULL,
+	price_cents INTEGER NOT NULL CHECK (price_cents > 0),
+	duration_days INTEGER NOT NULL DEFAULT 0 CHECK (duration_days >= 0),
+	points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0),
+	plan_code TEXT NOT NULL DEFAULT '',
+	platform TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending'
+		CHECK (status IN ('pending', 'paid', 'delivered', 'closed', 'failed', 'refunding', 'refunded')),
+	prepay_id TEXT NOT NULL DEFAULT '',
+	transaction_id TEXT NOT NULL DEFAULT '',
+	paid_at TEXT NOT NULL DEFAULT '',
+	delivered_at TEXT NOT NULL DEFAULT '',
+	closed_at TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	refund_no TEXT NOT NULL DEFAULT '',
+	refund_id TEXT NOT NULL DEFAULT '',
+	refund_amount_cents INTEGER NOT NULL DEFAULT 0,
+	refund_reason TEXT NOT NULL DEFAULT '',
+	refund_status TEXT NOT NULL DEFAULT '',
+	refunded_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_orders_transaction
+	ON public.payment_orders (transaction_id) WHERE transaction_id <> '';
+CREATE INDEX IF NOT EXISTS idx_payment_orders_user
+	ON public.payment_orders (user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_payment_orders_status
+	ON public.payment_orders (status, id DESC);
+CREATE TABLE IF NOT EXISTS public.payment_refunds (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	order_id INTEGER NOT NULL REFERENCES public.payment_orders(id) ON DELETE CASCADE,
+	out_refund_no TEXT NOT NULL UNIQUE,
+	refund_id TEXT NOT NULL DEFAULT '',
+	amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+	status TEXT NOT NULL CHECK (status IN ('processing', 'success', 'failed')),
+	reason TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	created_by INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payment_refunds_order
+	ON public.payment_refunds (order_id, id DESC);
+CREATE TABLE IF NOT EXISTS public.redemption_codes (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	code TEXT NOT NULL UNIQUE,
+	kind TEXT NOT NULL CHECK (kind IN ('membership', 'points')),
+	plan_code TEXT NOT NULL DEFAULT '',
+	duration_days INTEGER NOT NULL DEFAULT 0 CHECK (duration_days >= 0),
+	points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0),
+	status TEXT NOT NULL DEFAULT 'unused' CHECK (status IN ('unused', 'used', 'disabled')),
+	batch_no TEXT NOT NULL DEFAULT '',
+	note TEXT NOT NULL DEFAULT '',
+	expires_at TEXT NOT NULL DEFAULT '',
+	created_by INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	used_by INTEGER NOT NULL DEFAULT 0,
+	used_at TEXT NOT NULL DEFAULT '',
+	disabled_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE public.redemption_codes ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_redemption_codes_status
+	ON public.redemption_codes (status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_redemption_codes_batch
+	ON public.redemption_codes (batch_no, id DESC);
+`
+
+const paymentProductSeed = `
+INSERT INTO public.payment_products
+	(code, kind, name, price_cents, duration_days, points, plan_code, active, sort_order, updated_at)
+VALUES
+	('pro_month', 'membership', '专业版月卡', 1900, 30, 0, 'pro', TRUE, 10, $1),
+	('pro_quarter', 'membership', '专业版季卡', 4900, 90, 0, 'pro', TRUE, 20, $1),
+	('pro_year', 'membership', '专业版年卡', 16800, 365, 0, 'pro', TRUE, 30, $1),
+	('points_100', 'points', '100 积分', 1000, 0, 100, '', TRUE, 40, $1),
+	('points_500', 'points', '500 积分', 4500, 0, 500, '', TRUE, 50, $1),
+	('points_2000', 'points', '2000 积分', 16000, 0, 2000, '', TRUE, 60, $1)
+ON CONFLICT (code) DO NOTHING
+`
+
 func Open(dsn string) (*sql.DB, error) {
 	var lastErr error
 	for attempt := 1; attempt <= maxConnectAttempts; attempt++ {
@@ -310,8 +411,15 @@ func EnsureAuthSchema(ctx context.Context, database *sql.DB) error {
 	if _, err := conn.ExecContext(ctx, membershipDDL); err != nil {
 		return fmt.Errorf("create membership tables: %w", err)
 	}
-	if _, err := conn.ExecContext(ctx, membershipPlanSeed, time.Now().UTC().Format(time.RFC3339)); err != nil {
+	nowText := time.Now().UTC().Format(time.RFC3339)
+	if _, err := conn.ExecContext(ctx, membershipPlanSeed, nowText); err != nil {
 		return fmt.Errorf("seed membership plans: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, paymentDDL); err != nil {
+		return fmt.Errorf("create payment tables: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, paymentProductSeed, nowText); err != nil {
+		return fmt.Errorf("seed payment products: %w", err)
 	}
 	return nil
 }

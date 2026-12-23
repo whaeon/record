@@ -101,6 +101,14 @@ func main() {
 	platformAuthSvc := service.NewPlatformAuthService(database, service.NewWechatProviderFromEnv())
 	contactSvc := service.NewContactService(database)
 	membershipSvc := service.NewMembershipService(database)
+	var wechatPayer service.WeChatPayer
+	wechatClient, werr := service.NewWeChatPayClientFromEnv()
+	if werr != nil {
+		log.Printf("wechat pay configuration error: %v (online payment disabled)", werr)
+	} else if wechatClient != nil {
+		wechatPayer = wechatClient
+	}
+	paymentSvc := service.NewPaymentService(database, membershipSvc, wechatPayer)
 	svc.SetMembership(membershipSvc)
 	backtestSvc.SetMembership(membershipSvc)
 
@@ -120,6 +128,7 @@ func main() {
 	h.SetPlatformAuthService(platformAuthSvc)
 	h.SetContactService(contactSvc)
 	h.SetMembershipService(membershipSvc)
+	h.SetPaymentService(paymentSvc)
 	h.RegisterPublic(r, cookieAuth)
 	h.Register(r, auth.Middleware(cookieAuth), db.WithUserSchema(database))
 	if err := r.Run(":8080"); err != nil {

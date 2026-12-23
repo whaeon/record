@@ -116,6 +116,7 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - 复盘悬浮入口与归档：复盘从底部导航抽离为 `components/ReviewFab` 可拖动小型胶囊悬浮按钮（带笔图标），显示在首页、策略、回测及主要业务页，隐藏于“我的”、登录、文档、密码、复盘归档/详情页及纯表单页；支持触摸拖动、松手吸附屏幕左右边缘、避开底部导航与安全区并持久化位置；点击打开底部快速复盘弹层（默认当天、可改日期、编辑/预览、保存失败保留草稿、查看全部复盘）；未登录点击跳登录；归档页 `pages/notes/index` 与详情/编辑页 `pages/note-detail/index` 保留完整 Markdown 预览/原文切换。
 - 日期控件与历史数据联动：新增 `components/DateSheetPicker` 底部选择弹层；首页交易日、指标筛选/录入日期、策略追踪补齐日期范围、新建回测日期范围均只从 `GET /api/miniprogram/public/dates`（或指标日期列表）返回的有历史数据交易日中选择，显示当日行情条数与覆盖较少提示；无历史数据时给出明确空态/不可提交提示，回测默认区间优先选择覆盖充足的交易日。
 - 联系我们与反馈：用户中心平台文档区提供「联系我们」入口（游客与登录用户均可用），`pages/contact/index` 支持类型（功能建议/问题反馈/数据疑问/其他）、可选联系方式、反馈正文（5–2000 字）提交与成功态；后端存入 `public.contact_messages`。网页版管理端新增 `/contact-messages` 用户反馈管理页（状态筛选、搜索、查看详情、处理状态/管理员备注、删除）。
+- 支付管理（T-137）：网页版管理员页面 `/payment`（导航「管理 → 支付管理」）提供在线支付总开关/iOS 在线支付开关与商户配置状态、商品名称/价格/天数/积分/上下架编辑、订单列表与状态搜索/同步/关闭/退款、兑换码批量生成/筛选/复制/停用；普通用户不可见并受管理员路由守卫。
 - 视觉约定：按 `docs/DESIGN.md` 的浅/深双主题单色 tokens 独立设计移动端玻璃界面：冷灰渐变画布、半透明玻璃卡片与柔和阴影、反色胶囊主操作、无边框数据瓦片、玻璃胶囊悬浮四栏 Dock（本地位图线性图标）、可拖动小型胶囊式复盘悬浮入口与底部玻璃复盘弹层、列表卡片替代桌面宽表、Canvas 2D 折线图 `components/LineChart`、底部交易日选择弹层；字体采用系统中文无衬线 + 等宽数字，避免负字距与过细字重；**行情涨跌色采用红涨绿跌**（`--up` 红、`--down` 绿，错误/危险使用独立 `--danger`）；不复用 Web 端、Web 手机端或旧版原生页面样式类，页面样式由 `app.scss` 的 `--gl-*` tokens 派生，不硬编码主题色。
 - 业务接口范围：登录/注册 `GET /api/miniprogram/auth/config`、`POST /api/miniprogram/auth/wechat/login`、`POST /api/login`；公共游客 `GET /api/miniprogram/public/overview`、`GET /api/miniprogram/public/market`、`GET /api/miniprogram/public/stocks/search`、`GET /api/miniprogram/public/stocks/:code`、`GET /api/miniprogram/public/stocks/:code/bars`；登录后 `GET /api/me`、`PUT /api/me`、`POST /api/me/password`、`GET /api/miniprogram/overview`、策略 CRUD 与启停/删除、`GET /api/metrics/dates`、`GET/POST/PUT /api/metrics*`、`GET /api/strategies/:id/pick-days`、`GET /api/strategies/:id/picks`、`POST /api/strategies/:id/auto`、`POST/GET /api/screening/jobs*` 与取消、回测列表/详情/成交/逐日/创建/取消/收藏/删除、复盘列表/详情/保存、`GET /api/version/check`、`GET /api/legal/docs*`、`GET /api/membership/plans`（公开）、`GET /api/membership/me`、`POST /api/membership/checkin`、`GET /api/membership/points/ledger`。不包含任何管理端入口或管理员 API 适配。
 - 启动说明：`miniprogram/README.md` 记录 Taro 多端构建、本地微信 DevTools 导入 `dist/weapp/`、抖音产物 `dist/tt/`、登录双模式、游客与受保护页面、悬浮复盘、版本门禁、合法域名与 API 适配清单。
@@ -164,6 +165,7 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - 调度遍历与容错（T-130）：每日采集会话在公共数据齐全后遍历 `public.users` 中 `status=active` 的账号，逐用户绑定 schema 执行自动选股，候选/指标/漏斗/命中快照只写该用户 schema；无启用策略的用户记为成功空操作，单用户失败只记录该用户失败并继续其余用户。`schedule_runs.steps` 为每个用户输出 `selection:user_<id>` 步骤，失败日志带 `user_id` 与 `task=selection`；任一用户失败时会话 `selection_done=false`、状态 `needs_attention`，但其他成功用户的结果保留。筛选补齐 worker 与启动自愈同样遍历活跃用户 schema，各用户队列独立，单用户失败日志带 `user_id` 与任务名；回测后台任务按创建者 `user_id` 显式绑定 schema 执行并记录带 `user_id` 的失败日志。
 - 任务边界历史：T-128 完成认证升级、角色/权限中间件、管理员创建用户、修改密码与全部用户 schema 幂等迁移；T-129 完成用户管理后台、注册开关与权限矩阵前端入口；T-130 完成多用户下的后台调度、公共数据单次采集与筛选/回测隔离。
 - 会员与积分（T-135）：会员套餐/额度、会员状态、积分账户/流水、签到与管理员审计数据均存 `public` schema（不入 `user_<id>` schema）；管理员账号默认拥有全量权益（额度返回 0 表示不限）。免费/专业版初始额度与权益由 `public.membership_plans` 种子维护：免费版策略 3、每月回测 3 次、单次回测最多 30 个交易日、策略追踪最近 20 个交易日；专业版策略 20、每月回测 100 次、回测与追踪不限。现有超额数据不追溯删除，仅限制新建/新操作；会员到期或撤销后已有数据可读可删，不能继续新建超额内容。
+- 支付与兑换（T-137）：`public.payment_products` 种子商品（专业版月卡/季卡/年卡与积分包，价格可在管理端调整）、`public.payment_orders`、`public.payment_refunds`、`public.redemption_codes` 均存 `public` schema；在线支付使用普通微信支付商户号小程序支付（API v3，`wx.requestPayment`），不使用小程序虚拟支付或外部支付链接。服务端配置：`WECHAT_APPID`（或 `WECHAT_PAY_APPID`）、`WECHAT_PAY_MCH_ID`、`WECHAT_PAY_API_V3_KEY`、`WECHAT_PAY_CERT_SERIAL_NO`、`WECHAT_PAY_PRIVATE_KEY`（PEM 文件路径或内容）、`WECHAT_PAY_PLATFORM_PUBLIC_KEY`/`WECHAT_PAY_PLATFORM_CERT`（验签公钥或平台证书，二选一）、`WECHAT_PAY_NOTIFY_URL`（缺省 `https://ceyan.ccwu.cc/api/payments/wechat/notify`）、`WECHAT_PAY_API_BASE`（缺省官方地址，可覆盖测试）；密钥只从部署环境读取，不入库、不入仓库、不进日志。支付开关默认关闭，管理员在 `/payment` 页面配置；Android/鸿蒙/Windows/开发者工具默认走在线支付，iOS 默认只展示兑换码/客服入口，配置 `payment_ios_enabled=true` 后才允许 iOS 下单；开关仅用于维护、故障降级、灰度或支付能力未就绪阶段，提审版本展示能力须与线上真实能力一致，不得用于审核期隐藏付费功能。
 
 ## 数据模型
 
@@ -195,7 +197,7 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - key TEXT PRIMARY KEY　—— 配置键
 - value TEXT NOT NULL DEFAULT ''　—— 配置值（文本/布尔字符串）
 - updated_at TEXT NOT NULL DEFAULT ''（ISO8601）
-- 规则：当前使用 `registration_enabled`（`true`/`false`，缺省关闭）；开放自助注册开关由管理员修改，立即生效
+- 规则：当前使用 `registration_enabled`（`true`/`false`，缺省关闭）；`payment_enabled`、`payment_ios_enabled`（`true`/`false`，缺省关闭，T-137）由管理员通过支付配置接口修改，立即生效
 
 ### app_versions（客户端版本管理，public schema）［已实现·T-131］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -272,6 +274,42 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - streak INTEGER NOT NULL DEFAULT 1、reward INTEGER NOT NULL DEFAULT 0、created_at TEXT NOT NULL
 - PRIMARY KEY (user_id, checkin_date)
 - 规则：每日签到基础 +5 积分，连续第 7 天（`streak % 7 == 0`）额外 +20；同一用户同一北京日期唯一，重复签到幂等返回 `already_checked_in=true`；签到与积分账户/流水同事务提交
+
+### payment_products（支付商品，public schema）［已实现·T-137］
+- code TEXT PRIMARY KEY　—— 如 `pro_month` / `pro_quarter` / `pro_year` / `points_100` / `points_500` / `points_2000`
+- kind TEXT NOT NULL　—— `membership` / `points`（CHECK）
+- name TEXT NOT NULL、price_cents INTEGER NOT NULL CHECK (price_cents > 0)
+- duration_days INTEGER NOT NULL DEFAULT 0（会员天数）、points INTEGER NOT NULL DEFAULT 0（积分数量）
+- plan_code TEXT NOT NULL DEFAULT ''（会员套餐 code）、active BOOLEAN NOT NULL DEFAULT TRUE、sort_order INTEGER NOT NULL DEFAULT 0、updated_at TEXT NOT NULL DEFAULT ''
+- 规则：启动种子仅在 code 不存在时写入，保留管理员已修改价格/名称/状态；管理端可编辑名称、价格（分）、天数/积分、排序与上下架；kind 与字段约束由服务校验
+
+### payment_orders（支付订单，public schema）［已实现·T-137］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY、order_no TEXT NOT NULL UNIQUE
+- user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE
+- product_code / product_kind / product_name / price_cents / duration_days / points / plan_code　—— 下单时商品快照
+- platform TEXT NOT NULL DEFAULT ''　—— 下单平台（android/ios/windows 等）；iOS 仅在 `payment_ios_enabled=true` 时允许
+- status TEXT NOT NULL DEFAULT 'pending'　—— `pending` / `paid` / `delivered` / `closed` / `failed` / `refunding` / `refunded`（CHECK）
+- prepay_id TEXT NOT NULL DEFAULT ''、transaction_id TEXT NOT NULL DEFAULT ''（部分唯一索引非空唯一）、paid_at / delivered_at / closed_at / error
+- refund_no / refund_id / refund_amount_cents / refund_reason / refund_status / refunded_at　—— 最近一次退款状态
+- created_at / updated_at TEXT NOT NULL
+- 规则：金额以分存储；创建时保存商品快照；仅有效微信支付回调或主动查单可流转到已支付并发货（会员调用 `grantMembershipTx` 顺延/开通，积分调用 `addPointsTx` 记账，同一事务内订单置 `delivered`）；重复回调/查单幂等，不重复发放；退款不自动回收已发放权益，需管理员另行调整；已发货订单仅允许退款，待支付/失败订单可关闭
+
+### payment_refunds（退款单，public schema）［已实现·T-137］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY、order_id INTEGER NOT NULL REFERENCES public.payment_orders(id) ON DELETE CASCADE
+- out_refund_no TEXT NOT NULL UNIQUE、refund_id TEXT NOT NULL DEFAULT ''、amount_cents INTEGER NOT NULL CHECK (amount_cents > 0)
+- status TEXT NOT NULL CHECK (status IN ('processing','success','failed'))、reason / error、created_by INTEGER NOT NULL DEFAULT 0
+- created_at / updated_at TEXT NOT NULL；索引 `idx_payment_refunds_order (order_id, id DESC)`
+- 规则：每笔退款创建独立单号并审计；微信退款回调或主动查询更新状态；失败时订单恢复为 `delivered` 并记录错误；退款成功后订单不回收权益
+
+### redemption_codes（兑换码，public schema）［已实现·T-137］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY、code TEXT NOT NULL UNIQUE（大写 `XXXX-XXXX-XXXX-XXXX`）
+- kind TEXT NOT NULL CHECK (kind IN ('membership','points'))
+- plan_code TEXT NOT NULL DEFAULT ''、duration_days INTEGER NOT NULL DEFAULT 0、points INTEGER NOT NULL DEFAULT 0
+- status TEXT NOT NULL DEFAULT 'unused' CHECK (status IN ('unused','used','disabled'))
+- batch_no / note / expires_at TEXT NOT NULL DEFAULT ''、created_by INTEGER NOT NULL DEFAULT 0、created_at TEXT NOT NULL
+- used_by INTEGER NOT NULL DEFAULT 0、used_at TEXT NOT NULL DEFAULT ''、disabled_at TEXT NOT NULL DEFAULT ''、updated_at TEXT NOT NULL DEFAULT ''
+- 索引：`idx_redemption_codes_status (status, id DESC)`、`idx_redemption_codes_batch (batch_no, id DESC)`
+- 规则：批量生成 1..200 个，会员码必须指向付费套餐与 1..3650 天，积分码必须为正积分；一次性核销在事务内锁定行并置 `used`，会员码调用 `grantMembershipTx`（source=redeem，extend=true），积分码调用 `addPointsTx`（type=redeem，幂等键 `redeem:<id>`）；已使用/停用/过期/不存在均拒绝；管理员可停用未使用兑换码并查看核销信息
 
 ### strategies（交易策略，可改名）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -1057,7 +1095,27 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/admin/users/:id/membership/revoke ［已实现·T-135］　需管理员；body `{reason}`（必填）；将当前会员置为 `revoked` 并写审计，返回 `MembershipStatus`（有效套餐回到 `free`）；用户不存在 404，无会员记录或参数缺失 400 `invalid_params`
 - POST /api/admin/users/:id/points ［已实现·T-135］　需管理员；body `{delta, reason}`；`delta` 非零整数（绝对值 ≤1,000,000）、`reason` 必填；事务内锁定/更新积分账户并写 `point_transactions`（`type=admin_adjust`, `actor_id`），返回 `{balance, transaction}`；扣减后余额为负 400 `insufficient_points` 且不落账；不存在 404，非法参数 400 `invalid_params`
 - GET  /api/admin/users/:id/points/ledger?limit= ［已实现·T-135］　需管理员；返回目标用户积分余额与流水（结构同 `/api/membership/points/ledger`）；用户不存在 404
-- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register`、`GET /api/version/check`、`GET /api/miniprogram/auth/config`、`POST /api/miniprogram/auth/wechat/login`、`GET /api/legal/docs`、`GET /api/legal/docs/:key`、`POST /api/contact/messages`、`GET /api/membership/plans`、`GET /api/miniprogram/public/dates`、`GET /api/miniprogram/public/overview`、`GET /api/miniprogram/public/market`、`GET /api/miniprogram/public/stocks/search`、`GET /api/miniprogram/public/stocks/:code`、`GET /api/miniprogram/public/stocks/:code/bars` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
+- GET  /api/membership/products ［已实现·T-137］　公开（无需登录）；返回上架商品数组 `[{code, kind, name, price_cents, duration_days, points, plan_code, active, sort_order}]`
+- GET  /api/membership/payment/config ［已实现·T-137］　公开（无需登录）；返回 `{enabled, ios_enabled, configured, redemption_enabled}`；不返回任何密钥
+- POST /api/membership/orders ［已实现·T-137］　需登录；body `{product_code, platform?}`；校验支付总开关（关闭 403 `payment_disabled`）、iOS 开关（iOS 且未启用 403 `payment_platform_disabled`）、商户配置（未配置 503 `payment_not_configured`）、商品上架与用户微信 openid（无 openid 400 `wechat_identity_required`）；创建待支付订单并调用微信支付 API v3 JSAPI 下单，成功 201 返回 `{order:PaymentOrder, payment:{timeStamp, nonceStr, package, signType:"RSA", paySign}}`；保存订单快照、prepay_id、平台；微信支付失败 502 `payment_provider_failed` 并记录订单错误（订单保持待支付以便查单/回调）
+- GET  /api/membership/orders?limit= ［已实现·T-137］　需登录；`limit` 1..200 缺省 50；返回当前用户订单数组（按 id 倒序）
+- GET  /api/membership/orders/:id ［已实现·T-137］　需登录；返回当前用户订单；非本人或不存在 404 `not_found`
+- POST /api/membership/orders/:id/close ［已实现·T-137］　需登录；仅 pending/failed 可关闭，调用微信关单并置 closed；返回订单；状态不允许 409 `invalid_state`
+- POST /api/membership/redeem ［已实现·T-137］　需登录；body `{code}`；兑换码一次性核销，返回 `{kind, membership?, points_balance?, batch_no, note}`；无效/已用/停用/不存在 400 `redemption_invalid`，过期 400 `redemption_expired`
+- GET  /api/admin/payment/config ［已实现·T-137］　需管理员；返回支付配置（含 `configured`）
+- PUT  /api/admin/payment/config ［已实现·T-137］　需管理员；body `{enabled?, ios_enabled?}`（至少一项）；写入 `app_settings` 并立即生效，返回最新配置
+- GET  /api/admin/payment/products ［已实现·T-137］　需管理员；返回全部商品（含下架）
+- PUT  /api/admin/payment/products/:code ［已实现·T-137］　需管理员；body 可含 `{name?, price_cents?, duration_days?, points?, active?, sort_order?}`；校验商品字段并更新，返回商品；商品不存在 404
+- GET  /api/admin/payment/orders?status=&q=&limit= ［已实现·T-137］　需管理员；`status` 可选订单状态，`q` 模糊匹配订单号/用户名/显示名/商品名，`limit` 1..500 缺省 100；返回订单数组（含 `username`，按 id 倒序）
+- GET  /api/admin/payment/orders/:id ［已实现·T-137］　需管理员；返回订单；不存在 404
+- POST /api/admin/payment/orders/:id/sync ［已实现·T-137］　需管理员；主动查微信订单/退款状态：支付成功则幂等发货、CLOSED/REVOKED 置 closed、PAYERROR 置 failed、退款中则查退款；返回更新后的订单
+- POST /api/admin/payment/orders/:id/close ［已实现·T-137］　需管理员；关闭 pending/failed 订单并调用微信关单，返回订单
+- POST /api/admin/payment/orders/:id/refund ［已实现·T-137］　需管理员；body `{reason}`（必填）；仅 delivered 订单可全额退款，生成退款单并调用微信支付退款 API；返回订单（`refunding` 或 `refunded`）；重复退款/状态不允许 409 `invalid_state`，商户未配置 503，微信调用失败 502 且订单恢复 delivered、退款单记 failed
+- GET  /api/admin/redemption-codes?status=&kind=&batch_no=&q=&limit= ［已实现·T-137］　需管理员；返回兑换码数组（按 id 倒序）
+- POST /api/admin/redemption-codes/batch ［已实现·T-137］　需管理员；body `{kind, plan_code?, duration_days?, points?, count, batch_no?, note?, expires_at?}`；`count` 1..200、`expires_at` 为未来日期/RFC3339；成功 201 返回新生成的兑换码数组（仅本次响应含完整码）
+- POST /api/admin/redemption-codes/:id/disable ［已实现·T-137］　需管理员；仅 unused 可停用，返回更新后的兑换码；已使用/已停用 409 `invalid_state`，不存在 404
+- POST /api/payments/wechat/notify ［已实现·T-137］　公开（微信支付回调，无需登录）；原始 body 验签（`Wechatpay-Timestamp/Nonce/Signature`，时间窗 5 分钟）、AES-256-GCM 解密资源；`TRANSACTION.SUCCESS` 校验 appid/mchid/金额后幂等发货，`REFUND.SUCCESS/ABNORMAL/CLOSED` 更新退款与订单；成功 200 `{code:"SUCCESS", message:"成功"}`，验签/参数/金额不匹配 400 `{code:"FAIL", message}`，处理失败 5xx 供微信重试；不写日志中的密钥/完整回调敏感字段
+- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register`、`GET /api/version/check`、`GET /api/miniprogram/auth/config`、`POST /api/miniprogram/auth/wechat/login`、`GET /api/legal/docs`、`GET /api/legal/docs/:key`、`POST /api/contact/messages`、`GET /api/membership/plans`、`GET /api/membership/products`、`GET /api/membership/payment/config`、`POST /api/payments/wechat/notify`、`GET /api/miniprogram/public/dates`、`GET /api/miniprogram/public/overview`、`GET /api/miniprogram/public/market`、`GET /api/miniprogram/public/stocks/search`、`GET /api/miniprogram/public/stocks/:code`、`GET /api/miniprogram/public/stocks/:code/bars` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
 
 ### 导出
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）
@@ -1158,6 +1216,6 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   - 停牌判定复用 `suspension` 数据集，不从日线推断
 
 ### 通用约定
-- 错误响应统一为 `{ "error": "...", "code": "..." }`；权益错误：数量超限 403 `quota_exceeded`（附 `feature`、`plan`、`limit`、`used`），范围/功能需会员 403 `membership_required`（附 `feature`、`plan`、`limit`、`required_plan:"pro"`），积分不足 400 `insufficient_points`
+- 错误响应统一为 `{ "error": "...", "code": "..." }`；权益错误：数量超限 403 `quota_exceeded`（附 `feature`、`plan`、`limit`、`used`），范围/功能需会员 403 `membership_required`（附 `feature`、`plan`、`limit`、`required_plan:"pro"`），积分不足 400 `insufficient_points`；支付错误：`payment_disabled`(403)、`payment_platform_disabled`(403)、`payment_not_configured`(503)、`wechat_identity_required`(400)、`payment_provider_failed`(502)、`invalid_state`(409)、`payment_mismatch`(400)、`redemption_invalid`(400)、`redemption_expired`(400)
 - 跨域（CORS）：后端全局中间件处理浏览器跨域；默认允许来源 `https://ceyan.ccwu.cc`、`http://ceyan.ccwu.cc`、`http://localhost`、`http://127.0.0.1` 及本地开发端口 `5173/10086`，可通过 `CORS_ALLOWED_ORIGINS`（逗号分隔）追加；对允许来源回显 `Origin` 并返回 `Access-Control-Allow-Credentials: true`、`Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS`、`Access-Control-Allow-Headers: Authorization, Content-Type`、`Access-Control-Max-Age: 600` 与 `Vary: Origin`；`OPTIONS /*` 返回 204；未授权来源不回显允许头；无 `Origin` 的原生小程序请求不受影响
 - 冲突响应（409）需在 body 中携带足够前端做决策的上下文（如已有记录的 id 与关键数字）

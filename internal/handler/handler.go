@@ -19,6 +19,7 @@ type Handler struct {
 	platformAuth *service.PlatformAuthService
 	contact      *service.ContactService
 	membership   *service.MembershipService
+	payment      *service.PaymentService
 	authn        *auth.CookieAuth
 }
 
@@ -50,6 +51,11 @@ func (h *Handler) SetMembershipService(membership *service.MembershipService) {
 	h.membership = membership
 }
 
+// SetPaymentService wires payment orders, redemption and admin payment tools.
+func (h *Handler) SetPaymentService(payment *service.PaymentService) {
+	h.payment = payment
+}
+
 func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
 	h.authn = a
 	api := r.Group("/api")
@@ -65,6 +71,9 @@ func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
 	api.GET("/legal/docs/:key", h.GetLegalDocument)
 	api.POST("/contact/messages", h.CreateContactMessage)
 	api.GET("/membership/plans", h.ListMembershipPlans)
+	api.GET("/membership/products", h.ListPaymentProducts)
+	api.GET("/membership/payment/config", h.GetPaymentConfig)
+	api.POST("/payments/wechat/notify", h.WechatPayNotify)
 	// Guest browse endpoints: public market data is readable before login.
 	api.GET("/miniprogram/public/overview", h.GetMiniProgramPublicOverview)
 	api.GET("/miniprogram/public/dates", h.GetMiniProgramAvailableDates)
@@ -105,6 +114,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 
 	h.registerUsers(api)
 	h.registerMembership(api)
+	h.registerPayment(api)
 	h.registerVersions(api)
 	h.registerContact(api)
 	h.registerMiniProgram(api)

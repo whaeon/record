@@ -497,6 +497,161 @@ func (s *MembershipService) ensurePointsAccount(ctx context.Context, tx *sql.Tx,
 	return err
 }
 
+// addPointsTx credits/debits a user's points inside the caller's transaction.
+// A non-empty idempotency_key makes repeated delivery/redemption a no-op.
+func (s *MembershipService) addPointsTx(
+	ctx context.Context, tx *sql.Tx, userID int64, delta int,
+	txType, refType, refID, reason, idempotencyKey string, actorID int64,
+) (int, error) {
+	if delta == 0 {
+		return 0, fmt.Errorf("%w: delta must not be zero", ErrMembershipInvalid)
+	}
+	if idempotencyKey != "" {
+		var existing int
+		err := tx.QueryRowContext(ctx,
+			`SELECT balance_after FROM public.point_transactions
+			 WHERE user_id = $1 AND idempotency_key = $2`, userID, idempotencyKey,
+		).Scan(&existing)
+		if err == nil {
+			return existing, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+	}
+	now := nowISO()
+	if err := s.ensurePointsAccount(ctx, tx, userID, now); err != nil {
+		return 0, err
+	}
+	var balance int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT balance FROM public.points_accounts WHERE user_id = $1 FOR UPDATE`, userID,
+	).Scan(&balance); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrUserNotFound
+		}
+		return 0, err
+	}
+	newBalance := balance + delta
+	if newBalance < 0 {
+		return 0, ErrInsufficientPoints
+	}
+	if delta > 0 {
+		_, err := tx.ExecContext(ctx,
+			`UPDATE public.points_accounts
+			 SET balance = $1, total_earned = total_earned + $2, updated_at = $3
+			 WHERE user_id = $4`, newBalance, delta, now, userID)
+		if err != nil {
+			return 0, err
+		}
+	} else {
+		_, err := tx.ExecContext(ctx,
+			`UPDATE public.points_accounts
+			 SET balance = $1, total_spent = total_spent + $2, updated_at = $3
+			 WHERE user_id = $4`, newBalance, -delta, now, userID)
+		if err != nil {
+			return 0, err
+		}
+	}
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO public.point_transactions
+		 (user_id, delta, balance_after, type, ref_type, ref_id, reason, actor_id, idempotency_key, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		userID, delta, newBalance, txType, refType, refID, reason, actorID, idempotencyKey, now)
+	if err != nil {
+		return 0, err
+	}
+	return newBalance, nil
+}
+
+// grantMembershipTx creates or extends a paid membership in the caller's tx.
+func (s *MembershipService) grantMembershipTx(
+	ctx context.Context, tx *sql.Tx, actorID, targetID int64,
+	planCode string, durationDays int, extend bool, reason, source string,
+) (action string, expiresAt string, err error) {
+	planCode = strings.TrimSpace(planCode)
+	reason = strings.TrimSpace(reason)
+	if targetID <= 0 || planCode == "" || durationDays <= 0 || durationDays > 3650 || reason == "" {
+		return "", "", fmt.Errorf("%w: plan_code, duration_days and reason are required", ErrMembershipInvalid)
+	}
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM public.users WHERE id = $1`, targetID).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", "", ErrUserNotFound
+		}
+		return "", "", err
+	}
+	var isPaid bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT is_paid FROM public.membership_plans WHERE code = $1`, planCode,
+	).Scan(&isPaid); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", "", fmt.Errorf("%w: plan_code must be a paid plan", ErrMembershipInvalid)
+		}
+		return "", "", err
+	}
+	if !isPaid {
+		return "", "", fmt.Errorf("%w: plan_code must be a paid plan", ErrMembershipInvalid)
+	}
+	now := time.Now().UTC()
+	nowText := now.Format(time.RFC3339)
+	var curPlan, curStatus, curExpires, oldStarted string
+	hasRow := true
+	err = tx.QueryRowContext(ctx,
+		`SELECT plan_code, status, started_at, expires_at FROM public.user_memberships
+		 WHERE user_id = $1 FOR UPDATE`, targetID,
+	).Scan(&curPlan, &curStatus, &oldStarted, &curExpires)
+	if errors.Is(err, sql.ErrNoRows) {
+		hasRow = false
+	} else if err != nil {
+		return "", "", err
+	}
+	base := now
+	action = "grant"
+	startedAt := nowText
+	if extend && hasRow && curStatus == "active" && curPlan == planCode {
+		if exp, ok := parseRFC3339(curExpires); ok && now.Before(exp) {
+			base = exp
+			action = "extend"
+			if oldStarted != "" {
+				startedAt = oldStarted
+			}
+		}
+	}
+	expires := base.Add(time.Duration(durationDays) * 24 * time.Hour).Format(time.RFC3339)
+	if source == "" {
+		source = "admin"
+	}
+	if hasRow {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE public.user_memberships
+			 SET plan_code = $1, status = 'active', started_at = $2, expires_at = $3,
+			     source = $4, updated_at = $5
+			 WHERE user_id = $6`, planCode, startedAt, expires, source, nowText, targetID,
+		); err != nil {
+			return "", "", err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO public.user_memberships
+			 (user_id, plan_code, status, started_at, expires_at, source, updated_at)
+			 VALUES ($1, $2, 'active', $3, $4, $5, $6)`,
+			targetID, planCode, startedAt, expires, source, nowText,
+		); err != nil {
+			return "", "", err
+		}
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO public.membership_audit
+		 (user_id, actor_id, action, plan_code, expires_at, reason, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		targetID, actorID, action, planCode, expires, reason, nowText)
+	if err != nil {
+		return "", "", err
+	}
+	return action, expires, nil
+}
+
 func (s *MembershipService) Checkin(ctx context.Context, userID int64) (*CheckinResult, error) {
 	if s == nil || s.db == nil || userID <= 0 {
 		return nil, ErrUserNotFound
@@ -646,71 +801,9 @@ func (s *MembershipService) GrantMembership(
 	if err := s.targetExists(ctx, targetID); err != nil {
 		return nil, err
 	}
-	var isPaid bool
-	err := userQ(ctx, s.db).QueryRowContext(ctx,
-		`SELECT is_paid FROM public.membership_plans WHERE code = $1`, planCode).Scan(&isPaid)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !isPaid) {
-		return nil, fmt.Errorf("%w: plan_code must be a paid plan", ErrMembershipInvalid)
-	}
-	if err != nil {
-		return nil, err
-	}
-	now := time.Now().UTC()
-	nowText := now.Format(time.RFC3339)
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
-		var curPlan, curStatus, curExpires string
-		hasRow := true
-		err := tx.QueryRowContext(ctx,
-			`SELECT plan_code, status, expires_at FROM public.user_memberships
-			 WHERE user_id = $1 FOR UPDATE`, targetID,
-		).Scan(&curPlan, &curStatus, &curExpires)
-		if errors.Is(err, sql.ErrNoRows) {
-			hasRow = false
-		} else if err != nil {
-			return err
-		}
-		base := now
-		action := "grant"
-		startedAt := nowText
-		if extend && hasRow && curStatus == "active" && curPlan == planCode {
-			if exp, ok := parseRFC3339(curExpires); ok && now.Before(exp) {
-				base = exp
-				action = "extend"
-				var oldStarted string
-				_ = tx.QueryRowContext(ctx,
-					`SELECT started_at FROM public.user_memberships WHERE user_id = $1`, targetID,
-				).Scan(&oldStarted)
-				if oldStarted != "" {
-					startedAt = oldStarted
-				}
-			}
-		}
-		expires := base.Add(time.Duration(durationDays) * 24 * time.Hour).Format(time.RFC3339)
-		if hasRow {
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE public.user_memberships
-				 SET plan_code = $1, status = 'active', started_at = $2, expires_at = $3,
-				     source = 'admin', updated_at = $4
-				 WHERE user_id = $5`, planCode, startedAt, expires, nowText, targetID,
-			); err != nil {
-				return err
-			}
-		} else {
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO public.user_memberships
-				 (user_id, plan_code, status, started_at, expires_at, source, updated_at)
-				 VALUES ($1, $2, 'active', $3, $4, 'admin', $5)`,
-				targetID, planCode, startedAt, expires, nowText,
-			); err != nil {
-				return err
-			}
-		}
-		_, err = tx.ExecContext(ctx,
-			`INSERT INTO public.membership_audit
-			 (user_id, actor_id, action, plan_code, expires_at, reason, created_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			targetID, actorID, action, planCode, expires, reason, nowText)
-		return err
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		_, _, gerr := s.grantMembershipTx(ctx, tx, actorID, targetID, planCode, durationDays, extend, reason, "admin")
+		return gerr
 	})
 	if err != nil {
 		return nil, err

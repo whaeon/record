@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { BookMarked, CircleUserRound, Database, FlaskConical, History, Layers, LineChart, LogOut, Menu, MessageSquareText, NotebookPen, Target, Upload, UserCog } from "lucide-react"
+import { Banknote, BookMarked, CircleUserRound, Database, FlaskConical, History, Layers, LineChart, LogOut, Menu, MessageSquareText, NotebookPen, Target, Upload, UserCog } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { APP_VERSION, checkVersion, type VersionCheckResult } from "@/api/versions"
 import { ConnectionBanner } from "@/components/connection-banner"
@@ -33,6 +33,7 @@ import ProfilePage from "@/pages/Profile"
 import UsersPage from "@/pages/Users"
 import VersionsPage from "@/pages/Versions"
 import ContactMessagesPage from "@/pages/ContactMessages"
+import PaymentPage from "@/pages/Payment"
 import { VersionUpdateBanner, VersionUpdateDialog } from "@/components/version-update-dialog"
 
 const mobileNavItems = [
@@ -57,6 +58,7 @@ function mobilePageTitle(pathname: string): string {
   if (pathname === "/users") return "用户管理"
   if (pathname === "/versions") return "版本管理"
   if (pathname === "/contact-messages") return "联系我们"
+  if (pathname === "/payment") return "支付管理"
   if (pathname === "/profile") return "个人中心"
   return "观澜"
 }
@@ -88,6 +90,7 @@ const adminNavGroup = {
     { to: "/users", label: "用户管理", icon: UserCog, end: true },
     { to: "/versions", label: "版本管理", icon: Layers, end: true },
     { to: "/contact-messages", label: "联系我们", icon: MessageSquareText, end: true },
+    { to: "/payment", label: "支付管理", icon: Banknote, end: true },
   ],
 } as const
 
@@ -321,6 +324,7 @@ function App() {
                 <Route path="/users" element={isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
                 <Route path="/versions" element={isAdmin ? <VersionsPage /> : <Navigate to="/" replace />} />
                 <Route path="/contact-messages" element={isAdmin ? <ContactMessagesPage /> : <Navigate to="/" replace />} />
+                <Route path="/payment" element={isAdmin ? <PaymentPage /> : <Navigate to="/" replace />} />
                 <Route path="/datasource/data" element={isAdmin ? <Navigate to="/datasource" replace /> : <Navigate to="/" replace />} />
                 <Route path="/datasource/:dataset" element={isAdmin ? <DatasetDetailPage /> : <Navigate to="/" replace />} />
                 <Route path="/schedule" element={isAdmin ? <Navigate to="/datasource/runs" replace /> : <Navigate to="/" replace />} />
