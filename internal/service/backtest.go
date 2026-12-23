@@ -31,6 +31,7 @@ type BacktestService struct {
 	ds         *repository.DatasourceRepository
 	dsSvc      *DatasourceService
 	selection  *SelectionService
+	membership *MembershipService
 }
 
 func NewBacktestService(
@@ -54,6 +55,8 @@ type BacktestRequest struct {
 
 // CreateRun validates and queues a backtest; execution happens in the
 // background because a full replay can cover many days.
+func (s *BacktestService) SetMembership(m *MembershipService) { s.membership = m }
+
 func (s *BacktestService) CreateRun(ctx context.Context, userID int64, req BacktestRequest) (*model.BacktestRun, error) {
 	if s == nil || s.db == nil {
 		return nil, ErrNotFound
@@ -63,6 +66,11 @@ func (s *BacktestService) CreateRun(ctx context.Context, userID int64, req Backt
 	}
 	if err := validateBacktestRange(req.From, req.To); err != nil {
 		return nil, err
+	}
+	if s.membership != nil {
+		if err := s.membership.CheckBacktestQuota(ctx, userID, req.From, req.To); err != nil {
+			return nil, err
+		}
 	}
 	active, err := s.runs.Active(ctx)
 	if err != nil {

@@ -161,6 +161,9 @@ func (h *Handler) RunStrategyAutoMetrics(c *gin.Context) {
 }
 
 func writeSelectionError(c *gin.Context, err error) {
+	if writeMembershipPolicyError(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, service.ErrParserUnavailable):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "parser service unavailable", "code": "parser_unavailable"})

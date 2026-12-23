@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import {
   CheckCircle2,
+  Coins,
+  Crown,
   KeyRound,
   Loader2,
   Pencil,
@@ -25,6 +27,15 @@ import {
   type UserRole,
   type UserSummary,
 } from "@/api/users"
+import {
+  adjustUserPoints,
+  getUserPointsLedger,
+  grantUserMembership,
+  listMembershipPlans,
+  revokeUserMembership,
+  type MembershipPlan,
+  type PointsLedger,
+} from "@/api/membership"
 import { EmptyState } from "@/components/empty-state"
 import { PageHeader } from "@/components/page-header"
 import { ListSkeleton } from "@/components/skeletons"
@@ -92,6 +103,16 @@ function userError(err: unknown, fallback: string): string {
   return errorMessage(err, fallback)
 }
 
+function memberError(err: unknown, fallback: string): string {
+  if (err instanceof ApiError && err.body && typeof err.body === "object") {
+    const code = (err.body as { code?: string }).code
+    if (code === "insufficient_points") return "积分余额不足，不能扣成负数"
+    if (code === "invalid_params") return (err.body as { error?: string }).error || "参数不合法"
+    if (code === "not_found") return "用户不存在"
+  }
+  return errorMessage(err, fallback)
+}
+
 function RoleBadge({ role }: { role: UserRole }) {
   return (
     <span
@@ -150,6 +171,19 @@ export default function UsersPage() {
   const [deleteTarget, setDeleteTarget] = useState<UserSummary | null>(null)
   const [deleteError, setDeleteError] = useState("")
   const [deleting, setDeleting] = useState(false)
+
+  const [memberTarget, setMemberTarget] = useState<UserSummary | null>(null)
+  const [plans, setPlans] = useState<MembershipPlan[]>([])
+  const [grantPlan, setGrantPlan] = useState("pro")
+  const [grantDays, setGrantDays] = useState("30")
+  const [grantReason, setGrantReason] = useState("")
+  const [membershipError, setMembershipError] = useState("")
+  const [membershipBusy, setMembershipBusy] = useState(false)
+  const [pointsDelta, setPointsDelta] = useState("")
+  const [pointsReason, setPointsReason] = useState("")
+  const [pointsError, setPointsError] = useState("")
+  const [pointsBusy, setPointsBusy] = useState(false)
+  const [pointsLedger, setPointsLedger] = useState<PointsLedger | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -304,12 +338,147 @@ export default function UsersPage() {
     }
   }
 
+  const paidPlans = plans.filter((p) => p.is_paid)
+  const planOptions = paidPlans.length > 0
+    ? paidPlans.map((p) => ({ value: p.code, label: p.name }))
+    : [{ value: "pro", label: "专业版" }]
+
+  async function refreshMemberTarget(targetId: number) {
+    const list = await listUsers({ q: query, role: roleFilter, status: statusFilter })
+    setUsers(list)
+    const fresh = list.find((item) => item.id === targetId) ?? null
+    setMemberTarget(fresh)
+    return fresh
+  }
+
+  async function loadPointsLedger(userId: number) {
+    try {
+      setPointsLedger(await getUserPointsLedger(userId, 10))
+    } catch {
+      setPointsLedger(null)
+    }
+  }
+
+  function openMember(u: UserSummary) {
+    setMemberTarget(u)
+    setGrantPlan("pro")
+    setGrantDays("30")
+    setGrantReason("")
+    setMembershipError("")
+    setPointsDelta("")
+    setPointsReason("")
+    setPointsError("")
+    setPointsLedger(null)
+    if (plans.length === 0) {
+      listMembershipPlans()
+        .then((list) => {
+          setPlans(list)
+          const firstPaid = list.find((p) => p.is_paid)
+          if (firstPaid) {
+            setGrantPlan((current) =>
+              list.some((p) => p.is_paid && p.code === current) ? current : firstPaid.code,
+            )
+          }
+        })
+        .catch(() => {})
+    }
+    void loadPointsLedger(u.id)
+  }
+
+  async function onGrantMembership() {
+    if (!memberTarget) return
+    const reason = grantReason.trim()
+    const days = Number(grantDays)
+    if (!grantPlan) {
+      setMembershipError("请选择会员套餐")
+      return
+    }
+    if (!Number.isInteger(days) || days <= 0 || days > 3650) {
+      setMembershipError("开通天数需为 1-3650 的整数")
+      return
+    }
+    if (!reason) {
+      setMembershipError("请填写开通/续期原因")
+      return
+    }
+    setMembershipError("")
+    setMembershipBusy(true)
+    try {
+      await grantUserMembership(memberTarget.id, {
+        plan_code: grantPlan,
+        duration_days: days,
+        extend: true,
+        reason,
+      })
+      toast.success(`已为 @${memberTarget.username} 开通/续期会员`)
+      setGrantReason("")
+      await refreshMemberTarget(memberTarget.id)
+    } catch (err) {
+      setMembershipError(memberError(err, "开通会员失败"))
+    } finally {
+      setMembershipBusy(false)
+    }
+  }
+
+  async function onRevokeMembership() {
+    if (!memberTarget) return
+    const reason = grantReason.trim()
+    if (!reason) {
+      setMembershipError("请填写撤销原因")
+      return
+    }
+    setMembershipError("")
+    setMembershipBusy(true)
+    try {
+      await revokeUserMembership(memberTarget.id, reason)
+      toast.success(`已撤销 @${memberTarget.username} 的会员`)
+      setGrantReason("")
+      await refreshMemberTarget(memberTarget.id)
+    } catch (err) {
+      setMembershipError(memberError(err, "撤销会员失败"))
+    } finally {
+      setMembershipBusy(false)
+    }
+  }
+
+  async function onAdjustPoints() {
+    if (!memberTarget) return
+    const delta = Number(pointsDelta)
+    const reason = pointsReason.trim()
+    if (!Number.isInteger(delta) || delta === 0) {
+      setPointsError("积分变动需为非零整数")
+      return
+    }
+    if (!reason) {
+      setPointsError("请填写调整原因")
+      return
+    }
+    setPointsError("")
+    setPointsBusy(true)
+    try {
+      const res = await adjustUserPoints(memberTarget.id, { delta, reason })
+      toast.success(`@${memberTarget.username} 积分已调整为 ${res.balance}`)
+      setPointsDelta("")
+      setPointsReason("")
+      await refreshMemberTarget(memberTarget.id)
+      await loadPointsLedger(memberTarget.id)
+    } catch (err) {
+      setPointsError(memberError(err, "调整积分失败"))
+    } finally {
+      setPointsBusy(false)
+    }
+  }
+
   function renderActions(u: UserSummary) {
     return (
       <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap xl:justify-end">
         <Button type="button" variant="outline" size="xs" onClick={() => openEdit(u)}>
           <Pencil />
           编辑
+        </Button>
+        <Button type="button" variant="outline" size="xs" onClick={() => openMember(u)}>
+          <Crown />
+          会员/积分
         </Button>
         <Button type="button" variant="outline" size="xs" onClick={() => void toggleStatus(u)}>
           {u.status === "active" ? <UserX /> : <UserCheck />}
@@ -470,6 +639,19 @@ export default function UsersPage() {
                             <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
                               @{u.username} · 创建于 {fmtTime(u.created_at)}
                             </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                              <span className="inline-flex items-center gap-1">
+                                <Crown className="size-3" />
+                                {u.membership_active ? (u.membership_plan === "pro" ? "专业版" : u.membership_plan) : u.membership_expired ? "会员已过期" : "免费版"}
+                              </span>
+                              {u.membership_active && u.membership_expires_at ? (
+                                <span>至 {fmtTime(u.membership_expires_at)}</span>
+                              ) : null}
+                              <span className="inline-flex items-center gap-1">
+                                <Coins className="size-3" />
+                                积分 {u.points_balance}
+                              </span>
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -502,6 +684,14 @@ export default function UsersPage() {
                         <span className="font-mono text-[11px] text-muted-foreground">@{u.username}</span>
                       </div>
                       <div className="mt-0.5 text-[11px] text-muted-foreground">创建于 {fmtTime(u.created_at)}</div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1">
+                          <Crown className="size-3" />
+                          {u.membership_active ? (u.membership_plan === "pro" ? "专业版" : u.membership_plan) : u.membership_expired ? "会员已过期" : "免费版"}
+                        </span>
+                        {u.membership_active && u.membership_expires_at ? <span>至 {fmtTime(u.membership_expires_at)}</span> : null}
+                        <span className="inline-flex items-center gap-1"><Coins className="size-3" />积分 {u.points_balance}</span>
+                      </div>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
@@ -683,6 +873,144 @@ export default function UsersPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={memberTarget !== null} onOpenChange={(open) => { if (!open && !membershipBusy && !pointsBusy) setMemberTarget(null) }}>
+        <DialogContent className="max-h-[86vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>会员与积分</DialogTitle>
+            <DialogDescription>
+              {memberTarget ? `管理 @${memberTarget.username} 的会员权益、到期时间与积分余额。` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {memberTarget ? (
+            <div className="grid gap-4">
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-[var(--ui-surface-subtle)] px-3.5 py-2.5 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <Crown className="size-3.5" />
+                  {memberTarget.membership_active
+                    ? `${memberTarget.membership_plan === "pro" ? "专业版" : memberTarget.membership_plan}会员`
+                    : memberTarget.membership_expired ? "会员已过期" : "免费版"}
+                </span>
+                {memberTarget.membership_active && memberTarget.membership_expires_at ? (
+                  <span className="text-muted-foreground">到期 {fmtTime(memberTarget.membership_expires_at)}</span>
+                ) : null}
+                <span className="ml-auto inline-flex items-center gap-1 text-muted-foreground">
+                  <Coins className="size-3.5" />
+                  当前积分 <span className="font-mono text-foreground">{memberTarget.points_balance}</span>
+                </span>
+              </div>
+
+              <section className="grid gap-3">
+                <div className="text-xs font-medium text-muted-foreground">会员管理</div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid gap-1.5">
+                    <Label className="text-xs text-muted-foreground">会员套餐</Label>
+                    <Select value={grantPlan} onChange={setGrantPlan} options={planOptions} aria-label="会员套餐" />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label className="text-xs text-muted-foreground">开通/续期天数</Label>
+                    <Input value={grantDays} onChange={(e) => setGrantDays(e.target.value)} inputMode="numeric" aria-label="开通天数" />
+                  </div>
+                </div>
+                <div className="grid gap-1.5">
+                  <Label className="text-xs text-muted-foreground">原因（必填）</Label>
+                  <Input
+                    value={grantReason}
+                    onChange={(e) => setGrantReason(e.target.value)}
+                    placeholder="例如：客服开通、活动赠送、手动续期"
+                    aria-label="会员操作原因"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" onClick={() => void onGrantMembership()} disabled={membershipBusy}>
+                    {membershipBusy ? <Loader2 className="animate-spin" /> : <Crown />}
+                    开通 / 续期
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void onRevokeMembership()}
+                    disabled={membershipBusy || !memberTarget.membership_active}
+                  >
+                    <UserX />
+                    撤销会员
+                  </Button>
+                </div>
+                <p className="text-[11px] leading-5 text-muted-foreground">
+                  已开通同套餐时从当前到期时间顺延；未开通或不同套餐时从当前时间起算。
+                </p>
+                {membershipError ? (
+                  <p className="rounded-2xl border border-error/25 bg-error/10 px-3.5 py-2.5 text-xs leading-5 text-error" role="alert">
+                    {membershipError}
+                  </p>
+                ) : null}
+              </section>
+
+              <section className="grid gap-3 border-t border-border pt-4">
+                <div className="text-xs font-medium text-muted-foreground">积分管理</div>
+                <div className="grid gap-2 sm:grid-cols-[140px_minmax(0,1fr)]">
+                  <div className="grid gap-1.5">
+                    <Label className="text-xs text-muted-foreground">变动积分</Label>
+                    <Input
+                      value={pointsDelta}
+                      onChange={(e) => setPointsDelta(e.target.value)}
+                      placeholder="正数增加，负数扣减"
+                      inputMode="numeric"
+                      aria-label="积分变动"
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label className="text-xs text-muted-foreground">原因（必填）</Label>
+                    <Input
+                      value={pointsReason}
+                      onChange={(e) => setPointsReason(e.target.value)}
+                      placeholder="例如：补偿、活动奖励、手工扣减"
+                      aria-label="积分调整原因"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <Button type="button" size="sm" onClick={() => void onAdjustPoints()} disabled={pointsBusy}>
+                    {pointsBusy ? <Loader2 className="animate-spin" /> : <Coins />}
+                    调整积分
+                  </Button>
+                </div>
+                {pointsError ? (
+                  <p className="rounded-2xl border border-error/25 bg-error/10 px-3.5 py-2.5 text-xs leading-5 text-error" role="alert">
+                    {pointsError}
+                  </p>
+                ) : null}
+                <div className="grid gap-1.5">
+                  <div className="text-[11px] text-muted-foreground">最近积分流水</div>
+                  {pointsLedger && pointsLedger.transactions.length > 0 ? (
+                    <div className="max-h-40 overflow-y-auto rounded-2xl border border-border bg-[var(--ui-surface-subtle)]">
+                      {pointsLedger.transactions.map((tx) => (
+                        <div key={tx.id} className="flex items-start justify-between gap-3 border-b border-border px-3 py-2 text-xs last:border-b-0">
+                          <div className="min-w-0">
+                            <div className="truncate text-foreground">{tx.reason || "积分变动"}</div>
+                            <div className="mt-0.5 text-[10px] text-muted-foreground">{fmtTime(tx.created_at)}</div>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <div className={`font-mono font-medium ${tx.delta > 0 ? "text-success" : "text-error"}`}>
+                              {tx.delta > 0 ? "+" : ""}{tx.delta}
+                            </div>
+                            <div className="font-mono text-[10px] text-muted-foreground">余额 {tx.balance_after}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-dashed border-border px-3 py-4 text-center text-[11px] text-muted-foreground">
+                      暂无积分流水
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          ) : null}
         </DialogContent>
       </Dialog>
 

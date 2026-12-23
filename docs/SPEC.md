@@ -158,10 +158,11 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
   - 普通用户访问管理员路由返回 `403 {"error":"forbidden","code":"forbidden"}`；未登录/失效凭证返回 401。权限校验统一由 `auth.AdminOnly` 中间件完成，不在各 handler 重复判断。
 - 用户创建：管理员通过 `POST /api/admin/users` 创建用户（默认 `role=user`），成功插入 `public.users`（bcrypt 密码哈希）、自动创建 `user_<id>` schema 与全部业务表；schema 初始化失败时清理用户行与半成品 schema。当前不开放自助注册接口。
 - `GET /api/me` 返回当前登录用户 `{id, username, name, role, status}`；未登录 401。
-- 用户管理与注册策略（T-129）：管理员在 `/users` 页面与 `/api/admin/*` API 管理用户（列表搜索/筛选、创建、改名/角色、启停、重置密码、删除保护）；默认不开放注册，`public.app_settings.registration_enabled` 控制开放自助注册开关，开放时 `POST /api/register` 创建普通用户并自动初始化独立 schema。所有登录用户可访问 `/profile` 个人中心查看账号/权限、修改自己的显示名与登录密码；前端导航侧栏提供个人入口与账号快捷区，手机端「更多」菜单提供个人中心入口；按角色隐藏「数据」「管理」分组，普通用户直接访问管理员路由重定向首页。
+- 用户管理与注册策略（T-129/T-135）：管理员在 `/users` 页面与 `/api/admin/*` API 管理用户（列表搜索/筛选、创建、改名/角色、启停、重置密码、删除保护，以及查看用户会员/积分、开通/续期/撤销会员、调整积分并显示流水理由）；默认不开放注册，`public.app_settings.registration_enabled` 控制开放自助注册开关，开放时 `POST /api/register` 创建普通用户并自动初始化独立 schema。所有登录用户可访问 `/profile` 个人中心查看账号/权限、修改自己的显示名与登录密码；前端导航侧栏提供个人入口与账号快捷区，手机端「更多」菜单提供个人中心入口；按角色隐藏「数据」「管理」分组，普通用户直接访问管理员路由重定向首页。
 - 平台/用户任务边界（T-130）：公共行情数据集采集、齐全判定、数据健康/覆盖台账自愈、公共数据回填与自动补齐均为平台任务，只执行一次；自动选股、指标与命中池快照、策略筛选历史补齐（screening jobs）与回测为用户任务，按 `user_<id>` schema 隔离执行。
 - 调度遍历与容错（T-130）：每日采集会话在公共数据齐全后遍历 `public.users` 中 `status=active` 的账号，逐用户绑定 schema 执行自动选股，候选/指标/漏斗/命中快照只写该用户 schema；无启用策略的用户记为成功空操作，单用户失败只记录该用户失败并继续其余用户。`schedule_runs.steps` 为每个用户输出 `selection:user_<id>` 步骤，失败日志带 `user_id` 与 `task=selection`；任一用户失败时会话 `selection_done=false`、状态 `needs_attention`，但其他成功用户的结果保留。筛选补齐 worker 与启动自愈同样遍历活跃用户 schema，各用户队列独立，单用户失败日志带 `user_id` 与任务名；回测后台任务按创建者 `user_id` 显式绑定 schema 执行并记录带 `user_id` 的失败日志。
 - 任务边界历史：T-128 完成认证升级、角色/权限中间件、管理员创建用户、修改密码与全部用户 schema 幂等迁移；T-129 完成用户管理后台、注册开关与权限矩阵前端入口；T-130 完成多用户下的后台调度、公共数据单次采集与筛选/回测隔离。
+- 会员与积分（T-135）：会员套餐/额度、会员状态、积分账户/流水、签到与管理员审计数据均存 `public` schema（不入 `user_<id>` schema）；管理员账号默认拥有全量权益（额度返回 0 表示不限）。免费/专业版初始额度与权益由 `public.membership_plans` 种子维护：免费版策略 3、每月回测 3 次、单次回测最多 30 个交易日、策略追踪最近 20 个交易日；专业版策略 20、每月回测 100 次、回测与追踪不限。现有超额数据不追溯删除，仅限制新建/新操作；会员到期或撤销后已有数据可读可删，不能继续新建超额内容。
 
 ## 数据模型
 
@@ -225,6 +226,51 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - created_at TEXT NOT NULL、updated_at TEXT NOT NULL（ISO8601）
 - 索引：`idx_contact_messages_status (status, id DESC)`
 - 规则：游客与登录用户均可提交；登录态有效时自动绑定当前用户信息；管理员可筛选/搜索、更新处理状态与备注、删除；普通用户不能访问管理接口
+
+### membership_plans（会员套餐与额度，public schema）［已实现·T-135］
+- code TEXT PRIMARY KEY　—— `free` / `pro`（`free` 免费版，`pro` 专业版）
+- name TEXT NOT NULL
+- is_paid BOOLEAN NOT NULL DEFAULT FALSE
+- strategy_limit INTEGER NOT NULL DEFAULT 0　—— 策略数量上限；0 表示不限
+- monthly_backtest_limit INTEGER NOT NULL DEFAULT 0　—— 每自然月（北京时间）回测次数上限；0 表示不限
+- backtest_max_days INTEGER NOT NULL DEFAULT 0　—— 单次回测最多交易日数；0 表示不限
+- tracking_history_days INTEGER NOT NULL DEFAULT 0　—— 策略追踪最近可查看交易日数；0 表示不限
+- sort_order INTEGER NOT NULL DEFAULT 0、updated_at TEXT NOT NULL DEFAULT ''
+- 规则：启动引导幂等种子写入 `free`（3/3/30/20）与 `pro`（20/100/0/0），`ON CONFLICT DO NOTHING` 保留已有配置；额度检查统一读本表，不在前端或 handler 复制限额
+
+### user_memberships（当前会员状态，public schema）［已实现·T-135］
+- user_id INTEGER PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE
+- plan_code TEXT NOT NULL、status TEXT NOT NULL DEFAULT 'active'　—— `active` / `revoked`（CHECK）
+- started_at TEXT NOT NULL DEFAULT ''、expires_at TEXT NOT NULL DEFAULT ''、source TEXT NOT NULL DEFAULT ''、updated_at TEXT NOT NULL DEFAULT ''
+- 规则：无行或 `status != 'active'` 或 `expires_at <= now` 时有效套餐为 `free`（过期行 `expired=true` 保留原到期时间）；管理员通过管理接口开通/续期/撤销并写入 `membership_audit`；管理员角色本身在权限解析中默认获得全量权益，无需会员行
+
+### membership_audit（会员操作审计，public schema）［已实现·T-135］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY、user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE
+- actor_id INTEGER NOT NULL DEFAULT 0、action TEXT NOT NULL（`grant` / `extend` / `revoke`）
+- plan_code TEXT NOT NULL DEFAULT ''、expires_at TEXT NOT NULL DEFAULT ''、reason TEXT NOT NULL DEFAULT ''、created_at TEXT NOT NULL
+- 索引：`idx_membership_audit_user (user_id, id DESC)`
+
+### points_accounts（积分账户，public schema）［已实现·T-135］
+- user_id INTEGER PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE
+- balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0)
+- total_earned INTEGER NOT NULL DEFAULT 0 CHECK (total_earned >= 0)、total_spent INTEGER NOT NULL DEFAULT 0 CHECK (total_spent >= 0)
+- updated_at TEXT NOT NULL DEFAULT ''
+- 规则：所有积分增加/扣减在事务内锁定本行；余额不得为负，无现金余额/提现概念
+
+### point_transactions（积分流水，public schema）［已实现·T-135］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY、user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE
+- delta INTEGER NOT NULL CHECK (delta <> 0)、balance_after INTEGER NOT NULL CHECK (balance_after >= 0)
+- type TEXT NOT NULL　—— 当前 `checkin` / `admin_adjust`（后续由支付/兑换任务扩展）
+- ref_type TEXT NOT NULL DEFAULT ''、ref_id TEXT NOT NULL DEFAULT ''、reason TEXT NOT NULL DEFAULT ''、actor_id INTEGER NOT NULL DEFAULT 0
+- idempotency_key TEXT NOT NULL DEFAULT ''、created_at TEXT NOT NULL
+- 索引：`idx_point_transactions_user (user_id, id DESC)`；部分唯一索引 `idx_point_transactions_idempotency (user_id, idempotency_key) WHERE idempotency_key <> ''`
+- 规则：流水只增不改；管理员调整需非空原因并记录 `actor_id`；签到使用 `checkin:<YYYY-MM-DD>` 幂等键
+
+### checkin_records（每日签到，public schema）［已实现·T-135］
+- user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE、checkin_date TEXT NOT NULL（北京日期 `YYYY-MM-DD`）
+- streak INTEGER NOT NULL DEFAULT 1、reward INTEGER NOT NULL DEFAULT 0、created_at TEXT NOT NULL
+- PRIMARY KEY (user_id, checkin_date)
+- 规则：每日签到基础 +5 积分，连续第 7 天（`streak % 7 == 0`）额外 +20；同一用户同一北京日期唯一，重复签到幂等返回 `already_checked_in=true`；签到与积分账户/流水同事务提交
 
 ### strategies（交易策略，可改名）［已确认］
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
@@ -767,8 +813,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PUT    /api/strategies/:id/active ［已实现］　body `{ "is_active": true|false }`；停用不删历史数据、不生成 revision
 - DELETE /api/strategies/:id?confirm=true ［已实现］　未带 confirm 且存在关联数据 409；带 confirm 级联删除
 - GET    /api/strategies/:id/revisions ［已实现］　changed_at 倒序，每条含 detail、ir 与 params 快照
-- GET    /api/strategies/:id/picks ［已实现·T-80/T-101］　查询参数 `date`（必填）、`forward_days`（可选，0–5，缺省 3）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, strategy_revision_id, ir_hash, snapshot_at, has_snapshot, latest_revision_id, stale, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`strategy_revision_id / ir_hash / snapshot_at` 为快照版本元数据（0 命中日来自 funnel 行），`has_snapshot` 表示该日是否已筛选（含 0 命中），`latest_revision_id` 为策略最新修订，`stale` 为快照版本与最新修订/当前 IR 指纹不一致或元数据未知；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照，`funnel` 为条件漏斗 `[{field, op, window?, window2?, offset?, value, explain, count}]`（累计通过票数与服务端中文条件说明），`picks[].evidence` 为逐条件判定明细 `[{field, op, window?, window2?, offset?, value, actual, pass, missing?}]`；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404。T-101：`forward_days` 指定「后续表现」列数（命中日之后的交易日数，缺省 3、最多 5）；返回 `forward_dates`（仅包含确有行情的日期）与每只票的 `forward:[{date, close, pct_chg}]`（逐日自身涨跌幅，不计算累计值/相邻差值）；某日无行情的票该日 `close=0`；越界 400。另返回同日指标的手动值 `metric_total / metric_limit_up / metric_failed_limit`，供「显示手动录入」使用
-- GET    /api/strategies/:id/pick-days ［已实现·T-80］　查询参数 `from` / `to`（可选）；返回有快照的日期列表 `[{date, total, limit_up, strategy_revision_id, ir_hash, snapshot_at, stale, latest_revision_id}]`，按日期倒序，最多 200 条；快照包含 `selection_funnels` 中已计算但 0 命中的日期（`total=0`），只有未计算的日子不出现在列表中；`stale` 规则同 `picks`；策略不存在 404
+- GET    /api/strategies/:id/picks ［已实现·T-80/T-101/T-135］　免费套餐仅允许查看最近 20 个有日线台账交易日（`tracking_earliest_date` 起），更早日期返回 403 `membership_required`（`feature:"tracking_history", limit:20`）；会员不限。　查询参数 `date`（必填）、`forward_days`（可选，0–5，缺省 3）；返回该策略该日的命中票快照 `{date, strategy_id, strategy_name, strategy_revision_id, ir_hash, snapshot_at, has_snapshot, latest_revision_id, stale, total, limit_up, failed_limit, metric_total, metric_source, detail, params, picks:[{date, strategy_id, code, name, board, close, pct_chg, amplitude, free_float_mktcap, consecutive_count, is_limit_up, is_failed_limit, strategy_revision_id, created_at}]}`；`strategy_revision_id / ir_hash / snapshot_at` 为快照版本元数据（0 命中日来自 funnel 行），`has_snapshot` 表示该日是否已筛选（含 0 命中），`latest_revision_id` 为策略最新修订，`stale` 为快照版本与最新修订/当前 IR 指纹不一致或元数据未知；`detail` 为快照时点的策略说明（取 `strategy_revision_id` 对应修订，缺失时为空），`ir` 为快照时点的条件树，`params` 为旧版参数快照，`funnel` 为条件漏斗 `[{field, op, window?, window2?, offset?, value, explain, count}]`（累计通过票数与服务端中文条件说明），`picks[].evidence` 为逐条件判定明细 `[{field, op, window?, window2?, offset?, value, actual, pass, missing?}]`；无该日快照时 `picks=[]`、`total=0`（不报错）；date 非法 400；策略不存在 404。T-101：`forward_days` 指定「后续表现」列数（命中日之后的交易日数，缺省 3、最多 5）；返回 `forward_dates`（仅包含确有行情的日期）与每只票的 `forward:[{date, close, pct_chg}]`（逐日自身涨跌幅，不计算累计值/相邻差值）；某日无行情的票该日 `close=0`；越界 400。另返回同日指标的手动值 `metric_total / metric_limit_up / metric_failed_limit`，供「显示手动录入」使用
+- GET    /api/strategies/:id/pick-days ［已实现·T-80/T-135］　查询参数 `from` / `to`（可选）；免费套餐省略 `from` 时自动截取最近 20 个有日线台账交易日，显式 `from` 早于该范围返回 403 `membership_required`（`feature:"tracking_history"`）；会员不限；返回有快照的日期列表 `[{date, total, limit_up, strategy_revision_id, ir_hash, snapshot_at, stale, latest_revision_id}]`，按日期倒序，最多 200 条；快照包含 `selection_funnels` 中已计算但 0 命中的日期（`total=0`），只有未计算的日子不出现在列表中；`stale` 规则同 `picks`；策略不存在 404
 
 ### 指标
 - GET  /api/metrics?from=&to=&strategy_id=&source= ［已实现］　strategy_id=all 按日聚合三列求和并重算 seal_rate/break_rate，数字为单策略、省略为未筛选明细；`source=manual|auto` 只看对应来源（回顾页通过「手动 / 自动」切换传入，默认 `auto`）：`auto` 返回自动计算结果——auto 行用当前值，manual 行若有 auto_* 留痕则投影为 source=auto 并使用 auto_* 三列（不返回 corrected_at 与 auto_* 审计字段），从未自动计算的 manual 行不出现；`manual` 返回 manual 行的手动值并保留 auto_*/corrected_at 审计字段；未传 source 返回原始行（当日聚合任一条 auto 则 source=auto）；strategy_id=all 的过滤/投影语义同上；返回体含 seal_rate、break_rate、strategy_name（JOIN 当前名）、source
@@ -794,8 +840,8 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 判定明细（T-84）：对每只命中票输出每个 IR 条件的实际值与是否通过（缺输入记 missing），随快照保存到 `selection_picks.evidence`；同时按条件顺序计算累计漏斗并存 `selection_funnels`，页面展示「非ST 5386 只」这类逐条件剩余票数。
 - 写库与幂等：按 (date, strategy_id) upsert 到 `strategy_metrics`，写 `source='auto'` 及 provenance；重复执行同参数结果为 update，不产生重复行；若目标行已是 `manual`，保留手工值并返回 `kept_manual`，同时把本次自动三列写入 auto_* 留痕（快照仍按引擎结果落库，`source=auto` 自动图表读取该留痕）。
 - 炸板口径与历史补算：选股输入优先使用 `limit_pool` 的 `status='failed'` 行（含其连板数）；若当日 `limit_pool` 没有任何 `failed` 行（历史同花顺回退源只有涨停/跌停、东财炸板池只保留最近 30 个交易日），则用当日日线 OHLC 按相同涨停价口径补算：排除 ST、`high >= 涨停价`（按板块/ST/日期比率四舍五入到分）且 `close < 涨停价` 的票标为 `is_failed_limit`，供 picks 快照与 `failed_limit_count` / `seal_rate` / `break_rate` 统计使用；有上游 `failed` 行的日期仍以上游池为准，补算结果不写回 `limit_pool` 数据集。封板率按 `limit_up_count / (limit_up_count + failed_limit_count)` 计算（历史日期不再因缺少炸板池而恒为 100%）。
-- POST /api/selection/run　［已实现］　body `{date, strategy_ids?}`；无 strategy_ids 时对全部启用策略计算。返回 `{date, results:[SelectionResult]}`；`SelectionResult` 含 date、strategy_id、strategy_name、status（computed / written / kept_manual）、total_picks、limit_up_count、failed_limit_count、funnel（条件累计计数）、picks、datasets（各数据集 schema_version / rows 版本快照）。错误：date 非法 400 `invalid_params`；`daily_bars` 缺失 422 `no_data`；无启用策略 422 `no_active_strategies`；数据源服务不可用 503 `datasource_unavailable`。
-- POST /api/strategies/:id/auto　［已实现］　body `{date}`；对单个策略计算并写库，返回单个 `SelectionResult`；策略不存在 404。错误码同上。
+- POST /api/selection/run　［已实现·T-135］　body `{date, strategy_ids?}`；免费套餐日期早于策略追踪范围返回 403 `membership_required`（`feature:"tracking_history"`）；无 strategy_ids 时对全部启用策略计算。返回 `{date, results:[SelectionResult]}`；`SelectionResult` 含 date、strategy_id、strategy_name、status（computed / written / kept_manual）、total_picks、limit_up_count、failed_limit_count、funnel（条件累计计数）、picks、datasets（各数据集 schema_version / rows 版本快照）。错误：date 非法 400 `invalid_params`；`daily_bars` 缺失 422 `no_data`；无启用策略 422 `no_active_strategies`；数据源服务不可用 503 `datasource_unavailable`。
+- POST /api/strategies/:id/auto　［已实现·T-135］　body `{date}`；对单个策略计算并写库，返回单个 `SelectionResult`；策略不存在 404。错误码同上；免费套餐日期早于策略追踪范围返回 403 `membership_required`（`feature:"tracking_history"`）。
 - 已移除（T-116）：普通用户解析词条/未识别接口 `GET/POST /api/parse/lexicon`、`PUT /api/parse/lexicon/:id/enabled`、`DELETE /api/parse/lexicon/:id`、`GET /api/parse/unknowns`、`POST /api/parse/unknowns/status` 与前端 `/parse-lexicon` 页面/导航/`api/parse.ts` 均已删除；未识别管理改走 `/api/admin/parse/unknowns*`。
 - POST /api/strategies/parse　［已实现·T-116/T-122］　body `{detail, date?}`（date 缺省最近交易日）；主应用调用 parser `POST /parse`（`record=false`，不写未识别统计）并校验 IR，再尝试试算该日，**不写策略表**；返回 `{detail, date, parser:"parser", grammar_version, ir, explanation:[可读条件], warnings:[未识别片段], preview:SelectionResult}`；解析结果始终返回，试算失败不使接口失败：`preview.status` 可为 `computed` / `no_data` / `unavailable` / `failed`，附带 `message` 且 `picks` 为空；全部未识别时返回空 IR 与 warnings，不报错；日期非法 400 `invalid_params`；parser 不可用/解析失败 503 `parser_unavailable`。
 - POST /api/selection/preview　［已实现·T-82］　body `{date, ir}`；按 IR 计算该日命中票但**不写任何表**，返回 `SelectionResult`（status=computed）；用于表单预览命中数与名单。date 非法 400 `invalid_params`；IR 非法 400 `invalid_ir`；`daily_bars` 缺失 422 `no_data`；数据源不可用 503。
@@ -871,7 +917,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   - POST /admin/unknowns/recheck　［已实现·T-115］　body `{grammar_id?, apply?: boolean}`；用指定版本（缺省 active）回放全部未解决/样本未识别片段；返回 `{grammar_version, checked, resolved:[normalized...], still_unrecognized:[normalized...]}`；`apply=true` 时把可识别片段状态置 `resolved` 并写 `resolved_version`（缺省 false 仅报告）。
 
 #### 主应用与管理代理
-- POST /api/strategies　［已实现·T-116］　创建策略：未提交 `ir` 时调用 parser `POST /parse`（`record=true`，记录未识别统计与样本），返回体附瞬态 `warnings`；显式提交 `ir` 时按统一条件核心校验后采用、不调用 parser；未识别不阻断保存；parser 不可用/解析失败 503 `parser_unavailable` 且不创建策略。
+- POST /api/strategies　［已实现·T-116/T-135］　创建策略：未提交 `ir` 时调用 parser `POST /parse`（`record=true`，记录未识别统计与样本），返回体附瞬态 `warnings`；显式提交 `ir` 时按统一条件核心校验后采用、不调用 parser；未识别不阻断保存；parser 不可用/解析失败 503 `parser_unavailable` 且不创建策略。免费/会员策略数量上限按 `membership_plans`；超出返回 403 `{error, code:"quota_exceeded", feature:"strategies", plan, limit, used}`；老数据不删除。
 - PUT  /api/strategies/:id　［已实现·T-116］　正文变化且未提交不同 IR 时调用 parser `record=true`，返回 `warnings`；显式提交与库中不同的 IR 按统一条件核心校验后采用；正文与 IR 均未变化不调用 parser；解析失败/parser 不可用 503 `parser_unavailable`，原策略与历史修订保持不变。
 - GET  /api/admin/parse/*　［已实现·T-116/T-117］　代理 parser 管理接口：`GET/POST /api/admin/parse/grammars`、`GET/PUT/DELETE /api/admin/parse/grammars/:id`、`POST /api/admin/parse/grammars/:id/{validate,test,publish,activate}`、`GET /api/admin/parse/unknowns`、`POST /api/admin/parse/unknowns/recheck`、`GET /api/admin/parse/unknowns/:normalized/samples`、`POST /api/admin/parse/unknowns/:normalized/status`。需登录且当前用户 `role=admin`（普通用户 403 `forbidden`）。代理在 validate/publish/activate 时用当前 `/api/ir/schema` 覆盖附加 `field_contract`；parser 不可用 503 `parser_unavailable`，其余状态码/错误体原样透传。
 - GET  /api/admin/parse/corpus　［已实现·T-116］　需登录；聚合当前用户 schema 中非空策略正文与历史修订正文，返回 `{strategies:[{id,name,detail,is_active,updated_at}], revisions:[{strategy_id,strategy_name,revision_id,detail,note,changed_at}]}`，供维护管理界面批量回归/回放；不读写 parser。
@@ -912,7 +958,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 前端 `/backtest`：左侧配置候选策略/修订/区间/资金/费用与四组买卖条件（建仓/加仓/减仓/清仓，组内可排序），并提供「日内风控：打板炸板熔断」开关与允许打板成交笔数 N 配置；规则编辑器字段、操作符、值控件、板块与收盘时点限制由 `GET /api/ir/schema` 动态生成（含「前日状态」「前一日策略封板率(%)」）；右侧自上而下为运行信息与汇总（含「本次配置（可回溯）」与买卖统计）、收益曲线、成交明细与跳过原因；收益曲线卡片可在「收益率」（相对初始资金的累计收益率，默认）与「资金」（权益金额）之间切换，保留入场动画，只展示所选运行 `from~to` 区间内的交易日（标题显示起止日期与交易日数，tooltip 显示完整日期）；切换运行记录时先清空上一条记录的结果并忽略过期响应，避免上一条曲线残留。左侧配置列禁止横向溢出，规则行在窄宽度下换行。桌面端页面固定、右侧整列与成交表各自滚动，成交明细卡片给固定约 420px 高的可视区域（表头吸顶、内部滚动），不再被上方卡片挤扁；手机端提供「配置与记录 / 回测结果」标签切换，配置字段/规则折叠展示，收益曲线与成交卡片列表可自然滚动。顶部固定标注「回测 · 模拟」。
 - 成交明细与 K 线（T-106/本次）：成交行可点击打开该股当日个股详情（含日 K）；明细表展示成交分钟与实际换手率（本次新增，供核对分钟累计换手是否满足条件；日线/回退路径分别显示空与全天近似并带说明提示，旧记录显示 `—`）；详情 K 线支持悬停读数（开盘/最高/最低/收盘/涨跌幅/成交量/成交额/涨停跌停状态），涨停、跌停、炸板分别用金/蓝/紫标记（普通涨跌仍为红绿）；从回测打开时按该股在该次运行的成交标注 `B`（买入）、`S`（卖出）、`T`（同日买卖）。
 - 运行记录星标（本次）：`backtest_runs.starred` 持久化收藏状态，运行记录列表按 `starred DESC, id DESC` 排序（收藏置顶）；列表每条记录与详情头部提供星标切换（收藏/取消收藏），调用 `POST /api/backtests/:id/star` 后同时更新列表与当前详情。
-- POST /api/backtests　［已实现·T-88］　创建并异步执行，返回 202 与 run；strategy_id 必填、revision 必须属于策略、日期/区间/config 非法 400；已有活动回测 409 `backtest_in_progress`；策略不存在 404。
+- POST /api/backtests　［已实现·T-88/T-135］　创建并异步执行，返回 202 与 run；strategy_id 必填、revision 必须属于策略、日期/区间/config 非法 400；已有活动回测 409 `backtest_in_progress`；策略不存在 404。免费套餐单次区间超过 30 个交易日返回 403 `membership_required`（`feature:"backtest_range", limit:30, required_plan:"pro"`）；每自然月（北京时间）创建数超过套餐上限返回 403 `quota_exceeded`（`feature:"backtests_monthly", limit, used`），状态 `failed` / `cancelled` 的运行不占月度次数。
 - GET /api/backtests?limit=　［已实现·T-88/本次］　最近运行记录（默认 50，上限 200，收藏优先 `starred DESC, id DESC`）；每项含 `starred`。
 - GET /api/backtests/:id　［已实现·T-88］　运行状态、配置、IR、汇总、数据版本；不存在 404。
 - GET /api/backtests/:id/orders　［已实现·T-88/本次］　成交明细（日期、代码、名称、side、tranche、价格、股数、金额、费用、盈亏、盈亏率 `pnl_rate`、成交分钟 `minute`、成交时点实际换手率 `free_float_turnover`、原因）。`pnl_rate` 仅在清仓/整票完整卖出成交行返回，为整票自首次建仓至清仓的累计收益率%（累计已实现盈亏 ÷ 累计买入及加仓成本 ×100，含买卖费用，与汇总单笔交易收益率同口径）；部分减仓/买入/加仓行不返回。`minute`/`free_float_turnover` 为新成交审计字段：分钟路径记录触发分钟与该分钟累计实际换手率（自由流通口径），日线/回退路径 `minute` 为空、`free_float_turnover` 为全天近似，旧记录两字段为空不返回；读取旧回测成交记录时按同一代码的成交流重放累计成本与已实现盈亏计算，无需迁移数据库。
@@ -926,7 +972,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - `screening_jobs`（用户 schema）：`id / trigger / status(pending|running|success|partial|failed|cancelled) / from_date / to_date / strategy_ids(JSON) / total_days / done_days / skipped_days / failed_days / current_day / skipped_detail(JSON) / error / created_at / started_at / finished_at / updated_at`
 - 规则：只处理「数据齐全」的交易日（按契约判定），不齐的日子跳过并记 `skipped_detail`（如 `2026-12-08: data incomplete (daily_bars)`）；不伪造快照。缺失或旧版本快照按当前策略修订重算覆盖该日快照及版本元数据，幂等；已有当前版本快照（含 0 命中日）跳过。同一时刻只允许一个 pending/running 作业；重启把遗留 running 复位为 pending 并从 `done_days` 继续。
 - 自愈：进程启动时按活跃用户 schema 检查最近 3 个交易日，任一启用策略缺少当前修订快照（含版本过期）且数据齐全则补算一次；每日会话成功后的当日筛选按活跃用户逐一执行。
-- API：`POST /api/screening/jobs {from,to,strategy_ids?}`（202；区间无交易日/非法 400，已有作业 409 `screening_in_progress`）、`GET /api/screening/jobs?limit=`、`GET /api/screening/jobs/:id`、`POST /api/screening/jobs/:id/cancel`
+- API：`POST /api/screening/jobs {from,to,strategy_ids?}`（202；区间无交易日/非法 400，已有作业 409 `screening_in_progress`；免费套餐 `from` 早于策略追踪范围返回 403 `membership_required`，`feature:"tracking_history"`）、`GET /api/screening/jobs?limit=`、`GET /api/screening/jobs/:id`、`POST /api/screening/jobs/:id/cancel`
 
 ### 定时调度（schedule）［已实现］
 盘后对交易日执行「采集 + 选股」全流程，并记录每次执行。每个交易日是一个采集会话（`schedule_sessions`），在时间窗内按轮次重试直到当日数据齐全或到截止。配置项（后端环境变量）：
@@ -994,7 +1040,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 普通用户访问任一 `/api/admin/versions*` 返回 403 `forbidden`；Web 前端版本号登记于 `frontend/package.json`（当前 `1.0.0`），启动时调用公开检查接口；不兼容或需强制更新时展示阻塞提示，可选更新展示提示条；管理员页面 `/versions`（导航「管理 → 版本管理」）提供草稿创建、编辑、发布/回滚、归档与当前 Web 版本检查状态，普通用户隐藏入口并守卫路由
 - POST /api/me/password ［已实现·T-128/T-133］　需登录（Cookie/Bearer）；body `{current_password, new_password}`；已有密码账号须校验当前密码；微信一键注册且尚未设置密码的账号（`password_hash` 为空）允许用空 `current_password` 设置初始密码（非空错误当前密码仍 400）；写入新 bcrypt 哈希、更新 `password_changed_at`、`token_version+1` 并清除 Cookie；成功 200 `{ok:true}`；当前密码错误 400 `invalid_current_password`，缺失参数 400 `invalid_params`，禁用/不存在用户拒绝；成功后旧 Cookie 与旧 Bearer token 立即 401，新密码可重新登录
 - POST /api/admin/users ［已实现·T-128/T-129］　需管理员（`auth.AdminOnly`）；body `{username, password, name?, role?}`（`role` 缺省 `user`，只允许 `admin`/`user`）；成功 201 返回 `{id, username, name, role, status}`（不含密码哈希/token_version）；自动创建 `user_<id>` schema 与全部业务表；用户名重复 409 `username_conflict`，非法/缺失参数 400 `invalid_params`，普通用户 403 `forbidden`
-- GET  /api/admin/users?q=&role=&status= ［已实现·T-129］　需管理员；`q` 模糊搜索用户名/显示名，`role=admin|user`、`status=active|disabled` 可筛选；返回用户摘要数组 `[{id, username, name, role, status, last_login_at, password_changed_at, created_at}]`，不返回密码哈希/token_version；非法筛选值 400 `invalid_params`
+- GET  /api/admin/users?q=&role=&status= ［已实现·T-129/T-135］　需管理员；`q` 模糊搜索用户名/显示名，`role=admin|user`、`status=active|disabled` 可筛选；返回用户摘要数组 `[{id, username, name, role, status, last_login_at, password_changed_at, created_at, membership_plan, membership_active, membership_expires_at, membership_expired, points_balance}]`，不返回密码哈希/token_version；`membership_plan` 为有效套餐（过期/撤销/无行时为 `free`）；非法筛选值 400 `invalid_params`
 - PUT  /api/admin/users/:id ［已实现·T-129］　需管理员；body 可含 `name` / `role` / `status` 任一或多项；返回更新后的用户摘要。保护规则：不能禁用自己（400 `cannot_disable_self`）；不能将最后一个启用管理员降级或禁用（400 `last_admin`）；用户不存在 404 `not_found`；非法角色/状态 400 `invalid_params`
 - DELETE /api/admin/users/:id ［已实现·T-129］　需管理员；删除用户行并 `DROP SCHEMA user_<id> CASCADE`；保护规则：不能删除自己（400 `cannot_delete_self`），不能删除最后一个启用管理员（400 `last_admin`）；不存在 404 `not_found`；成功 200 `{ok:true}`；被删用户既有 Cookie/Bearer 立即 401
 - POST /api/admin/users/:id/reset-password ［已实现·T-129］　需管理员；body `{new_password}`；写入 bcrypt 新哈希、更新 `password_changed_at`、`token_version+1`（目标用户旧 Cookie/Bearer 立即失效）；成功 200 `{ok:true}`；密码为空 400 `invalid_params`，不存在 404 `not_found`
@@ -1002,7 +1048,15 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/register ［已实现·T-129］　公开（无需登录）；body `{username, password, name?}`；仅当开放自助注册时可用，创建普通用户（role=user、status=active）并自动初始化独立 `user_<id>` schema 与业务表，成功 201 返回 `{id, username, name, role, status}`（不返回密码哈希）；关闭时 403 `registration_disabled`；用户名重复 409 `username_conflict`；非法/缺失参数 400 `invalid_params`
 - GET  /api/admin/registration ［已实现·T-129］　需管理员；返回 `{enabled: boolean}`
 - PUT  /api/admin/registration ［已实现·T-129］　需管理员；body `{enabled: boolean}`；更新开放自助注册开关并立即生效，返回 `{enabled}`
-- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register`、`GET /api/version/check`、`GET /api/miniprogram/auth/config`、`POST /api/miniprogram/auth/wechat/login`、`GET /api/legal/docs`、`GET /api/legal/docs/:key`、`POST /api/contact/messages`、`GET /api/miniprogram/public/dates`、`GET /api/miniprogram/public/overview`、`GET /api/miniprogram/public/market`、`GET /api/miniprogram/public/stocks/search`、`GET /api/miniprogram/public/stocks/:code`、`GET /api/miniprogram/public/stocks/:code/bars` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
+- GET  /api/membership/plans ［已实现·T-135］　公开（无需登录）；返回会员套餐数组 `[{code, name, is_paid, sort_order, limits:{strategy_limit, monthly_backtest_limit, backtest_max_days, tracking_history_days}}]`；额度字段 0 表示不限
+- GET  /api/membership/me ［已实现·T-135］　需登录；返回 `{membership:{active, plan_code, plan_name, is_paid, started_at, expires_at, expired, source}, limits:{...}, usage:{strategies:{used, limit, remaining}, backtests_this_month:{used, limit, remaining}, backtest_month, tracking_history_days, tracking_earliest_date, tracking_unlimited}, points:{balance}, checkin:{checked_in_today, current_streak, next_streak, next_reward, last_checkin_date}}`；`remaining=-1` 表示不限；免费策略追踪 `tracking_earliest_date` 为最近 20 个有日线成功台账交易日的起始日；管理员按全量权益返回、额度 0 表示不限
+- POST /api/membership/checkin ［已实现·T-135］　需登录；执行北京时间当日签到并返回 `{checkin:{...}, reward, balance, already_checked_in}`；重复签到幂等（`already_checked_in=true`, `reward=0`，余额不变）；签到奖励口径见 `checkin_records`
+- GET  /api/membership/points/ledger?limit= ［已实现·T-135］　需登录；`limit` 1..200 缺省 50；返回 `{balance, transactions:[{id, delta, balance_after, type, reason, ref_type?, ref_id?, created_at}]}`，按 id 倒序
+- POST /api/admin/users/:id/membership/grant ［已实现·T-135］　需管理员；body `{plan_code, duration_days, extend?, reason}`；`plan_code` 必须为付费套餐、`duration_days` 1..3650、`reason` 必填；`extend=true` 且当前为同套餐有效会员时从原到期时间顺延，否则从当前时间起算；写入 `user_memberships` 与 `membership_audit`，返回 `MembershipStatus`；不存在 404 `not_found`，非法参数 400 `invalid_params`
+- POST /api/admin/users/:id/membership/revoke ［已实现·T-135］　需管理员；body `{reason}`（必填）；将当前会员置为 `revoked` 并写审计，返回 `MembershipStatus`（有效套餐回到 `free`）；用户不存在 404，无会员记录或参数缺失 400 `invalid_params`
+- POST /api/admin/users/:id/points ［已实现·T-135］　需管理员；body `{delta, reason}`；`delta` 非零整数（绝对值 ≤1,000,000）、`reason` 必填；事务内锁定/更新积分账户并写 `point_transactions`（`type=admin_adjust`, `actor_id`），返回 `{balance, transaction}`；扣减后余额为负 400 `insufficient_points` 且不落账；不存在 404，非法参数 400 `invalid_params`
+- GET  /api/admin/users/:id/points/ledger?limit= ［已实现·T-135］　需管理员；返回目标用户积分余额与流水（结构同 `/api/membership/points/ledger`）；用户不存在 404
+- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register`、`GET /api/version/check`、`GET /api/miniprogram/auth/config`、`POST /api/miniprogram/auth/wechat/login`、`GET /api/legal/docs`、`GET /api/legal/docs/:key`、`POST /api/contact/messages`、`GET /api/membership/plans`、`GET /api/miniprogram/public/dates`、`GET /api/miniprogram/public/overview`、`GET /api/miniprogram/public/market`、`GET /api/miniprogram/public/stocks/search`、`GET /api/miniprogram/public/stocks/:code`、`GET /api/miniprogram/public/stocks/:code/bars` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
 
 ### 导出
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）
@@ -1103,6 +1157,6 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
   - 停牌判定复用 `suspension` 数据集，不从日线推断
 
 ### 通用约定
-- 错误响应统一为 `{ "error": "...", "code": "..." }`
+- 错误响应统一为 `{ "error": "...", "code": "..." }`；权益错误：数量超限 403 `quota_exceeded`（附 `feature`、`plan`、`limit`、`used`），范围/功能需会员 403 `membership_required`（附 `feature`、`plan`、`limit`、`required_plan:"pro"`），积分不足 400 `insufficient_points`
 - 跨域（CORS）：后端全局中间件处理浏览器跨域；默认允许来源 `https://ceyan.ccwu.cc`、`http://ceyan.ccwu.cc`、`http://localhost`、`http://127.0.0.1` 及本地开发端口 `5173/10086`，可通过 `CORS_ALLOWED_ORIGINS`（逗号分隔）追加；对允许来源回显 `Origin` 并返回 `Access-Control-Allow-Credentials: true`、`Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS`、`Access-Control-Allow-Headers: Authorization, Content-Type`、`Access-Control-Max-Age: 600` 与 `Vary: Origin`；`OPTIONS /*` 返回 204；未授权来源不回显允许头；无 `Origin` 的原生小程序请求不受影响
 - 冲突响应（409）需在 body 中携带足够前端做决策的上下文（如已有记录的 id 与关键数字）

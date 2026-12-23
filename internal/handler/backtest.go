@@ -169,6 +169,9 @@ func (h *Handler) DeleteBacktest(c *gin.Context) {
 }
 
 func writeBacktestError(c *gin.Context, err error) {
+	if writeMembershipPolicyError(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, service.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "not_found"})

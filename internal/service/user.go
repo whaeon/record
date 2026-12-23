@@ -161,14 +161,19 @@ func (s *UserService) ChangePassword(ctx context.Context, userID int64, currentP
 }
 
 type UserSummary struct {
-	ID                int64  `json:"id"`
-	Username          string `json:"username"`
-	Name              string `json:"name"`
-	Role              string `json:"role"`
-	Status            string `json:"status"`
-	LastLoginAt       string `json:"last_login_at"`
-	PasswordChangedAt string `json:"password_changed_at"`
-	CreatedAt         string `json:"created_at"`
+	ID                  int64  `json:"id"`
+	Username            string `json:"username"`
+	Name                string `json:"name"`
+	Role                string `json:"role"`
+	Status              string `json:"status"`
+	LastLoginAt         string `json:"last_login_at"`
+	PasswordChangedAt   string `json:"password_changed_at"`
+	CreatedAt           string `json:"created_at"`
+	MembershipPlan      string `json:"membership_plan"`       // effective plan code: free/pro
+	MembershipActive    bool   `json:"membership_active"`     // active paid membership
+	MembershipExpiresAt string `json:"membership_expires_at"` // stored expiry, empty if none
+	MembershipExpired   bool   `json:"membership_expired"`    // active row whose expiry passed
+	PointsBalance       int    `json:"points_balance"`
 }
 
 type ListUsersFilter struct {
@@ -183,17 +188,35 @@ type UpdateUserInput struct {
 	Status *string
 }
 
-const userSummaryColumns = `id, username, name, role, status,
-	COALESCE(last_login_at, ''), COALESCE(password_changed_at, ''), COALESCE(created_at, '')`
+const userSummarySelect = `SELECT u.id, u.username, u.name, u.role, u.status,
+	COALESCE(u.last_login_at, ''), COALESCE(u.password_changed_at, ''), COALESCE(u.created_at, ''),
+	COALESCE(m.plan_code, ''), COALESCE(m.status, ''), COALESCE(m.expires_at, ''),
+	COALESCE(p.balance, 0)
+	FROM public.users u
+	LEFT JOIN public.user_memberships m ON m.user_id = u.id
+	LEFT JOIN public.points_accounts p ON p.user_id = u.id`
 
 func scanUserSummary(scanner interface{ Scan(...any) error }) (*UserSummary, error) {
 	var u UserSummary
+	var storedPlan, membershipStatus string
 	err := scanner.Scan(
 		&u.ID, &u.Username, &u.Name, &u.Role, &u.Status,
 		&u.LastLoginAt, &u.PasswordChangedAt, &u.CreatedAt,
+		&storedPlan, &membershipStatus, &u.MembershipExpiresAt, &u.PointsBalance,
 	)
 	if err != nil {
 		return nil, err
+	}
+	u.MembershipPlan = "free"
+	if storedPlan != "" {
+		exp, hasExp := parseRFC3339(u.MembershipExpiresAt)
+		switch {
+		case membershipStatus == "active" && (!hasExp || time.Now().Before(exp)):
+			u.MembershipPlan = storedPlan
+			u.MembershipActive = true
+		case membershipStatus == "active" && hasExp && !time.Now().Before(exp):
+			u.MembershipExpired = true
+		}
 	}
 	return &u, nil
 }
@@ -207,25 +230,24 @@ func (s *UserService) ListUsers(ctx context.Context, filter ListUsersFilter) ([]
 	if query := strings.TrimSpace(filter.Query); query != "" {
 		args = append(args, "%"+query+"%")
 		n := len(args)
-		where = append(where, fmt.Sprintf("(username ILIKE $%d OR name ILIKE $%d)", n, n))
+		where = append(where, fmt.Sprintf("(u.username ILIKE $%d OR u.name ILIKE $%d)", n, n))
 	}
 	if role := strings.TrimSpace(filter.Role); role != "" {
 		if role != auth.RoleAdmin && role != auth.RoleUser {
 			return nil, ErrInvalidRole
 		}
 		args = append(args, role)
-		where = append(where, fmt.Sprintf("role = $%d", len(args)))
+		where = append(where, fmt.Sprintf("u.role = $%d", len(args)))
 	}
 	if status := strings.TrimSpace(filter.Status); status != "" {
 		if status != auth.StatusActive && status != auth.StatusDisabled {
 			return nil, fmt.Errorf("%w: status %q", ErrInvalidUser, status)
 		}
 		args = append(args, status)
-		where = append(where, fmt.Sprintf("status = $%d", len(args)))
+		where = append(where, fmt.Sprintf("u.status = $%d", len(args)))
 	}
 	rows, err := userQ(ctx, s.db).QueryContext(ctx,
-		`SELECT `+userSummaryColumns+` FROM public.users WHERE `+
-			strings.Join(where, " AND ")+` ORDER BY id ASC`, args...)
+		userSummarySelect+` WHERE `+strings.Join(where, " AND ")+` ORDER BY u.id ASC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +265,7 @@ func (s *UserService) ListUsers(ctx context.Context, filter ListUsersFilter) ([]
 
 func (s *UserService) getUserSummary(ctx context.Context, id int64) (*UserSummary, error) {
 	u, err := scanUserSummary(userQ(ctx, s.db).QueryRowContext(ctx,
-		`SELECT `+userSummaryColumns+` FROM public.users WHERE id = $1`, id))
+		userSummarySelect+` WHERE u.id = $1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}

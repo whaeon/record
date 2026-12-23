@@ -85,6 +85,9 @@ func (h *Handler) CancelScreeningJob(c *gin.Context) {
 }
 
 func writeScreeningError(c *gin.Context, err error) {
+	if writeMembershipPolicyError(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, service.ErrInvalidScreening):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})

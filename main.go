@@ -100,6 +100,9 @@ func main() {
 	versionSvc := service.NewVersionService(database)
 	platformAuthSvc := service.NewPlatformAuthService(database, service.NewWechatProviderFromEnv())
 	contactSvc := service.NewContactService(database)
+	membershipSvc := service.NewMembershipService(database)
+	svc.SetMembership(membershipSvc)
+	backtestSvc.SetMembership(membershipSvc)
 
 	backup.Start(dsn)
 
@@ -116,6 +119,7 @@ func main() {
 	h.SetVersionService(versionSvc)
 	h.SetPlatformAuthService(platformAuthSvc)
 	h.SetContactService(contactSvc)
+	h.SetMembershipService(membershipSvc)
 	h.RegisterPublic(r, cookieAuth)
 	h.Register(r, auth.Middleware(cookieAuth), db.WithUserSchema(database))
 	if err := r.Run(":8080"); err != nil {

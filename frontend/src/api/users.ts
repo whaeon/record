@@ -12,6 +12,11 @@ export type UserSummary = {
   last_login_at: string
   password_changed_at: string
   created_at: string
+  membership_plan: string
+  membership_active: boolean
+  membership_expires_at: string
+  membership_expired: boolean
+  points_balance: number
 }
 
 export type ListUsersParams = {

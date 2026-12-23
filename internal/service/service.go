@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whaeon/record/internal/auth"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
 )
@@ -45,6 +46,7 @@ type Service struct {
 	scheduler  *SchedulerService
 	backtest   *BacktestService
 	parser     *ParserClient
+	membership *MembershipService
 }
 
 func New(
@@ -79,6 +81,10 @@ func (s *Service) Backtest() *BacktestService { return s.backtest }
 
 func (s *Service) Parser() *ParserClient { return s.parser }
 
+// SetMembership wires membership/quota enforcement for user-scoped operations.
+// Existing unit tests that construct Service directly keep the nil no-op.
+func (s *Service) SetMembership(m *MembershipService) { s.membership = m }
+
 // ParserAdmin proxies one parser admin request (see handler parse_admin).
 func (s *Service) ParserAdmin(
 	ctx context.Context, method, path, rawQuery string, body []byte,
@@ -110,6 +116,13 @@ func (s *Service) RunSchedule(ctx context.Context, date, trigger string, retryOf
 func (s *Service) CreateScreeningJob(ctx context.Context, from, to string, strategyIDs []int64) (*model.ScreeningJob, error) {
 	if s.scheduler == nil {
 		return nil, ErrNotFound
+	}
+	if s.membership != nil {
+		if uid, ok := auth.UserIDFromContext(ctx); ok {
+			if err := s.membership.CheckTrackingRange(ctx, uid, from); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return s.scheduler.CreateScreeningJob(ctx, from, to, strategyIDs, "manual")
 }
@@ -153,6 +166,13 @@ func (s *Service) ScheduleSession(ctx context.Context, date string) (*model.Sche
 
 // RunAutoMetrics screens strategies for a date and writes source='auto' metrics.
 func (s *Service) RunAutoMetrics(ctx context.Context, req AutoMetricsRequest) ([]model.SelectionResult, error) {
+	if s.membership != nil && req.Date != "" {
+		if uid, ok := auth.UserIDFromContext(ctx); ok {
+			if err := s.membership.CheckTrackingDate(ctx, uid, req.Date); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return s.selection.RunAutoMetrics(ctx, req, s.ListStrategies)
 }
 
@@ -218,11 +238,27 @@ func (s *Service) PreviewSelection(ctx context.Context, date string, ir model.St
 
 // StrategyPicks returns one strategy/date pick snapshot.
 func (s *Service) StrategyPicks(ctx context.Context, strategyID int64, date string, forwardDays int) (model.SelectionPickList, error) {
+	if s.membership != nil {
+		if uid, ok := auth.UserIDFromContext(ctx); ok {
+			if err := s.membership.CheckTrackingDate(ctx, uid, date); err != nil {
+				return model.SelectionPickList{}, err
+			}
+		}
+	}
 	return s.selection.Picks(ctx, strategyID, date, forwardDays)
 }
 
 // StrategyPickDays lists dates that have pick snapshots for a strategy.
 func (s *Service) StrategyPickDays(ctx context.Context, strategyID int64, from, to string) ([]model.SelectionPickDay, error) {
+	if s.membership != nil {
+		if uid, ok := auth.UserIDFromContext(ctx); ok {
+			effectiveFrom, err := s.membership.ApplyTrackingRange(ctx, uid, from)
+			if err != nil {
+				return nil, err
+			}
+			from = effectiveFrom
+		}
+	}
 	return s.selection.PickDays(ctx, strategyID, from, to)
 }
 
@@ -256,6 +292,13 @@ func (s *Service) CreateStrategy(ctx context.Context, name, detail string, param
 	}
 	if existing != nil {
 		return nil, ErrNameConflict
+	}
+	if s.membership != nil {
+		if uid, ok := auth.UserIDFromContext(ctx); ok {
+			if err := s.membership.CheckStrategyQuota(ctx, uid); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var compiled model.StrategyIR
 	var warnings []string

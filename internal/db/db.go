@@ -112,6 +112,84 @@ CREATE INDEX IF NOT EXISTS idx_contact_messages_status
 	ON public.contact_messages (status, id DESC);
 `
 
+const membershipDDL = `
+CREATE TABLE IF NOT EXISTS public.membership_plans (
+	code TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	is_paid BOOLEAN NOT NULL DEFAULT FALSE,
+	strategy_limit INTEGER NOT NULL DEFAULT 0,
+	monthly_backtest_limit INTEGER NOT NULL DEFAULT 0,
+	backtest_max_days INTEGER NOT NULL DEFAULT 0,
+	tracking_history_days INTEGER NOT NULL DEFAULT 0,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS public.user_memberships (
+	user_id INTEGER PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+	plan_code TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
+	started_at TEXT NOT NULL DEFAULT '',
+	expires_at TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_user_memberships_plan ON public.user_memberships (plan_code);
+CREATE TABLE IF NOT EXISTS public.membership_audit (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+	actor_id INTEGER NOT NULL DEFAULT 0,
+	action TEXT NOT NULL,
+	plan_code TEXT NOT NULL DEFAULT '',
+	expires_at TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_membership_audit_user
+	ON public.membership_audit (user_id, id DESC);
+CREATE TABLE IF NOT EXISTS public.points_accounts (
+	user_id INTEGER PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+	balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
+	total_earned INTEGER NOT NULL DEFAULT 0 CHECK (total_earned >= 0),
+	total_spent INTEGER NOT NULL DEFAULT 0 CHECK (total_spent >= 0),
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS public.point_transactions (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+	delta INTEGER NOT NULL CHECK (delta <> 0),
+	balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
+	type TEXT NOT NULL,
+	ref_type TEXT NOT NULL DEFAULT '',
+	ref_id TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	actor_id INTEGER NOT NULL DEFAULT 0,
+	idempotency_key TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_point_transactions_user
+	ON public.point_transactions (user_id, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_point_transactions_idempotency
+	ON public.point_transactions (user_id, idempotency_key)
+	WHERE idempotency_key <> '';
+CREATE TABLE IF NOT EXISTS public.checkin_records (
+	user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+	checkin_date TEXT NOT NULL,
+	streak INTEGER NOT NULL DEFAULT 1,
+	reward INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (user_id, checkin_date)
+);
+`
+
+const membershipPlanSeed = `
+INSERT INTO public.membership_plans
+	(code, name, is_paid, strategy_limit, monthly_backtest_limit, backtest_max_days, tracking_history_days, sort_order, updated_at)
+VALUES
+	('free', '免费版', FALSE, 3, 3, 30, 20, 0, $1),
+	('pro', '专业版', TRUE, 20, 100, 0, 0, 1, $1)
+ON CONFLICT (code) DO NOTHING
+`
+
 func Open(dsn string) (*sql.DB, error) {
 	var lastErr error
 	for attempt := 1; attempt <= maxConnectAttempts; attempt++ {
@@ -228,6 +306,12 @@ func EnsureAuthSchema(ctx context.Context, database *sql.DB) error {
 	}
 	if _, err := conn.ExecContext(ctx, contactMessagesDDL); err != nil {
 		return fmt.Errorf("create contact_messages table: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, membershipDDL); err != nil {
+		return fmt.Errorf("create membership tables: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, membershipPlanSeed, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		return fmt.Errorf("seed membership plans: %w", err)
 	}
 	return nil
 }

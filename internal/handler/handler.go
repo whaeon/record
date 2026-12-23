@@ -18,6 +18,7 @@ type Handler struct {
 	versions     *service.VersionService
 	platformAuth *service.PlatformAuthService
 	contact      *service.ContactService
+	membership   *service.MembershipService
 	authn        *auth.CookieAuth
 }
 
@@ -44,6 +45,11 @@ func (h *Handler) SetContactService(contact *service.ContactService) {
 	h.contact = contact
 }
 
+// SetMembershipService wires membership, points and check-in endpoints.
+func (h *Handler) SetMembershipService(membership *service.MembershipService) {
+	h.membership = membership
+}
+
 func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
 	h.authn = a
 	api := r.Group("/api")
@@ -58,6 +64,7 @@ func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
 	api.GET("/legal/docs", h.ListLegalDocuments)
 	api.GET("/legal/docs/:key", h.GetLegalDocument)
 	api.POST("/contact/messages", h.CreateContactMessage)
+	api.GET("/membership/plans", h.ListMembershipPlans)
 	// Guest browse endpoints: public market data is readable before login.
 	api.GET("/miniprogram/public/overview", h.GetMiniProgramPublicOverview)
 	api.GET("/miniprogram/public/dates", h.GetMiniProgramAvailableDates)
@@ -97,6 +104,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	api.GET("/ir/schema", h.IRSchema)
 
 	h.registerUsers(api)
+	h.registerMembership(api)
 	h.registerVersions(api)
 	h.registerContact(api)
 	h.registerMiniProgram(api)
@@ -400,6 +408,9 @@ func pathID(c *gin.Context) (int64, bool) {
 }
 
 func writeError(c *gin.Context, err error) {
+	if writeMembershipPolicyError(c, err) {
+		return
+	}
 	var conflict *service.MetricConflictError
 	if errors.As(err, &conflict) {
 		c.JSON(http.StatusConflict, conflict.Existing)
