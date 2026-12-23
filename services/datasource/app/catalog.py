@@ -20,6 +20,7 @@ class ReadSpec:
     has_code: bool
     sort: tuple[str, ...]
     extra_eq: tuple[str, ...] = ()
+    code_col: str = "code"
 
 
 READ_SPECS: dict[str, ReadSpec] = {
@@ -146,6 +147,39 @@ READ_SPECS: dict[str, ReadSpec] = {
         has_code=True,
         sort=("date", "code"),
     ),
+    "indices": ReadSpec(
+        table="indices",
+        columns=("date", "symbol", "name", "market", "sort_order", "schema_version", "fetched_at"),
+        date_col="date",
+        has_code=False,
+        sort=("date", "sort_order", "symbol"),
+    ),
+    "index_daily_bars": ReadSpec(
+        table="index_daily_bars",
+        columns=("date", "symbol", "open", "high", "low", "close", "pre_close", "pct_chg",
+                 "volume", "amount", "schema_version", "fetched_at"),
+        date_col="date",
+        has_code=True,
+        sort=("date", "symbol"),
+        code_col="symbol",
+    ),
+    "index_minute_bars": ReadSpec(
+        table="index_minute_bars",
+        columns=("date", "ts", "symbol", "open", "high", "low", "close", "volume", "amount", "schema_version"),
+        date_col="date",
+        has_code=True,
+        sort=("date", "symbol", "ts"),
+        code_col="symbol",
+    ),
+    "index_quotes": ReadSpec(
+        table="index_quotes",
+        columns=("date", "symbol", "name", "price", "pre_close", "open", "high", "low", "pct_chg",
+                 "volume", "amount", "quote_time", "schema_version", "fetched_at"),
+        date_col="date",
+        has_code=True,
+        sort=("date", "symbol"),
+        code_col="symbol",
+    ),
 }
 
 # Guard the catalog against drift from the canonical dataset list.
@@ -174,6 +208,10 @@ DATASET_DISPLAY: dict[str, DatasetDisplay] = {
     "limit_reason": DatasetDisplay(label="涨跌停原因", purpose="涨跌停原因（来自同花顺）"),
     "free_float": DatasetDisplay(label="自由流通/总股本", purpose="用于算自由流通市值、总市值和真实换手"),
     "suspension": DatasetDisplay(label="停复牌", purpose="用于判断当日是否停牌"),
+    "indices": DatasetDisplay(label="指数清单", purpose="核心宽基指数代码、名称与市场前缀"),
+    "index_daily_bars": DatasetDisplay(label="指数日线", purpose="核心指数历史日线"),
+    "index_minute_bars": DatasetDisplay(label="指数分钟线", purpose="核心指数 1 分钟行情"),
+    "index_quotes": DatasetDisplay(label="指数最新快照", purpose="核心指数盘中/最新点位与涨跌幅"),
 }
 
 # Column labels used by the dataset browser and detail tables.
@@ -210,6 +248,10 @@ FIELD_LABELS: dict[str, str] = {
     "limit_type": "涨停类型",
     "market": "交易市场",
     "resume_date": "预计复牌日",
+    "symbol": "指数代码",
+    "price": "最新点位",
+    "quote_time": "行情时间",
+    "sort_order": "排序",
     "schema_version": "数据版本",
     "fetched_at": "最后更新时间",
 }
@@ -226,6 +268,7 @@ SOURCE_LABELS: dict[str, str] = {
     "eastmoney_ff": "东财 F10",
     "csv_free_float": "CSV 导入",
     "ths_limit": "同花顺",
+    "index_market": "指数行情",
 }
 
 assert set(DATASET_DISPLAY) == set(DATASETS), "dataset display metadata out of sync with DATASETS"
@@ -368,6 +411,29 @@ WRITE_SPECS: dict[str, WriteSpec] = {
             "schema_version",
         ),
         conflict_keys=("date", "code"),
+    ),
+    "indices": WriteSpec(
+        table="indices",
+        columns=("date", "symbol", "name", "market", "sort_order", "schema_version"),
+        conflict_keys=("date", "symbol"),
+    ),
+    "index_daily_bars": WriteSpec(
+        table="index_daily_bars",
+        columns=("date", "symbol", "open", "high", "low", "close", "pre_close", "pct_chg",
+                 "volume", "amount", "schema_version"),
+        conflict_keys=("date", "symbol"),
+    ),
+    "index_minute_bars": WriteSpec(
+        table="index_minute_bars",
+        columns=("date", "ts", "symbol", "open", "high", "low", "close", "volume", "amount", "schema_version"),
+        conflict_keys=("symbol", "ts"),
+        has_fetched_at=False,
+    ),
+    "index_quotes": WriteSpec(
+        table="index_quotes",
+        columns=("date", "symbol", "name", "price", "pre_close", "open", "high", "low", "pct_chg",
+                 "volume", "amount", "quote_time", "schema_version"),
+        conflict_keys=("date", "symbol"),
     ),
 }
 

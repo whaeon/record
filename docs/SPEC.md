@@ -706,6 +706,14 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - PRIMARY KEY (date, code)；索引：idx_suspension_code_date (code, date)
 - 口径：仅保留「当日处于停牌中」的记录，使表成为按日的干净停牌快照。
 
+#### indices / index_daily_bars / index_minute_bars / index_quotes（核心指数，T-139）
+- `indices`（每日清单快照）：`date`、`symbol`（带市场前缀 `sh/sz/bj`，如 `sh000001`）、`name`、`market`（`sh/sz/bj`）、`sort_order`、`schema_version`、`fetched_at`；PK `(date, symbol)`
+- `index_daily_bars`：`date`、`symbol`、`open`、`high`、`low`、`close`、`pre_close`、`pct_chg`、`volume`（股）、`amount`（元，可空：Sina 指数日线无成交额）、`schema_version`、`fetched_at`；PK `(date, symbol)`；索引 `(symbol, date DESC)`
+- `index_minute_bars`：`date`、`ts TIMESTAMPTZ`（Asia/Shanghai 分钟开始时间）、`symbol`、`open`、`high`、`low`、`close`、`volume`（股）、`amount`（元，可空）、`schema_version`；PK `(symbol, ts)`；索引 `date`、`(symbol, date)`；不存逐行 `fetched_at`
+- `index_quotes`：`date`、`symbol`、`name`、`price`、`pre_close`、`open`、`high`、`low`、`pct_chg`、`volume`（股）、`amount`（元）、`quote_time`（ISO8601）、`schema_version`、`fetched_at`；PK `(date, symbol)`
+- 核心清单：上证指数 `sh000001`、深证成指 `sz399001`、创业板指 `sz399006`、沪深 300 `sh000300`、中证 500 `sh000905`、中证 1000 `sh000852`、科创 50 `sh000688`、北证 50 `bj899050`、上证 50 `sh000016`；指数独立建表，不写入 `securities/daily_bars/minute_bars`，避免与股票 6 位代码冲突
+- 来源与范围：日线来自 akshare `index_zh_daily_sina`（全历史、无 amount，`pre_close/pct_chg` 由排序后上一收盘派生）；分钟线来自 Sina `getKLineData`（约最近 1023 根，可带 amount，窗口外 `out_of_range`）；快照来自腾讯批量报价 `qt.gtimg.cn`（实时）；清单为内置核心列表。`schema_version=1`
+
 #### import_jobs（手动文件导入，T-107）
 - id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 - source TEXT NOT NULL DEFAULT 'tdx_upload'
@@ -1116,7 +1124,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/admin/redemption-codes/batch ［已实现·T-137］　需管理员；body `{kind, plan_code?, duration_days?, points?, count, batch_no?, note?, expires_at?}`；`count` 1..200、`expires_at` 为未来日期/RFC3339；成功 201 返回新生成的兑换码数组（仅本次响应含完整码）
 - POST /api/admin/redemption-codes/:id/disable ［已实现·T-137］　需管理员；仅 unused 可停用，返回更新后的兑换码；已使用/已停用 409 `invalid_state`，不存在 404
 - POST /api/payments/wechat/notify ［已实现·T-137］　公开（微信支付回调，无需登录）；原始 body 验签（`Wechatpay-Timestamp/Nonce/Signature`，时间窗 5 分钟）、AES-256-GCM 解密资源；`TRANSACTION.SUCCESS` 校验 appid/mchid/金额后幂等发货，`REFUND.SUCCESS/ABNORMAL/CLOSED` 更新退款与订单；成功 200 `{code:"SUCCESS", message:"成功"}`，验签/参数/金额不匹配 400 `{code:"FAIL", message}`，处理失败 5xx 供微信重试；不写日志中的密钥/完整回调敏感字段
-- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register`、`GET /api/version/check`、`GET /api/miniprogram/auth/config`、`POST /api/miniprogram/auth/wechat/login`、`GET /api/legal/docs`、`GET /api/legal/docs/:key`、`POST /api/contact/messages`、`GET /api/membership/plans`、`GET /api/membership/products`、`GET /api/membership/payment/config`、`POST /api/payments/wechat/notify`、`GET /api/miniprogram/public/dates`、`GET /api/miniprogram/public/overview`、`GET /api/miniprogram/public/market`、`GET /api/miniprogram/public/stocks/search`、`GET /api/miniprogram/public/stocks/:code`、`GET /api/miniprogram/public/stocks/:code/bars` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
+- 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register`、`GET /api/version/check`、`GET /api/miniprogram/auth/config`、`POST /api/miniprogram/auth/wechat/login`、`GET /api/legal/docs`、`GET /api/legal/docs/:key`、`POST /api/contact/messages`、`GET /api/membership/plans`、`GET /api/membership/products`、`GET /api/membership/payment/config`、`POST /api/payments/wechat/notify`、`GET /api/indices`、`GET /api/indices/:symbol/bars`、`GET /api/miniprogram/public/dates`、`GET /api/miniprogram/public/overview`、`GET /api/miniprogram/public/market`、`GET /api/miniprogram/public/stocks/search`、`GET /api/miniprogram/public/stocks/:code`、`GET /api/miniprogram/public/stocks/:code/bars` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
 
 ### 导出
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）
@@ -1199,6 +1207,11 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - `turnover` 为行情换手率（流通口径），`free_float_turnover` 为自由流通换手率（volume / free_float_shares × 100），两者分别命名；`free_float_mktcap` 由当日 close × 最新变更点股本派生
 - 值由前端格式化（% / 亿 / 万 / 手），接口只回原始数值与状态标记
 - 前端个股详情弹窗：复用 `GET /api/stocks/{code}` 与 `/bars`，展示详情、日 K 线与区间切换；弹窗不改变当前页面与日期状态。首页大盘搜索、策略追踪命中票、涨跌停清单条目均打开该弹窗；原右侧 Sheet 抽屉已删除，`/stocks/:code` 独立页不保留；日 K 线初始按所选区间加载，用户用滚轮缩小或左移露出左侧空白（可见逻辑区间 `from < -6`）时自动以 `to=最早日期前一天`、`limit=500` 向前补载更早历史，最多连续 8 批，填补后按新增根数平移视口保持当前画面，回到数据起点后停止；切换股票或区间时丢弃在途结果
+
+#### 指数行情（Go，`/api/indices/*`）［已实现·T-139］
+公开只读接口，直接读取 `datasource` schema 的指数表，不要求登录：
+- GET /api/indices　返回 `{date, indices:[{symbol, name, market, sort_order, price, pre_close, open, high, low, pct_chg, volume, amount, quote_time?, date}]}`；清单取 `datasource.indices` 最新日期；每项优先取最新 `index_quotes`，无快照时回退最新 `index_daily_bars` 收盘；无数据时 `indices:[]`
+- GET /api/indices/:symbol/bars?period=daily|minute&from=&to=&limit=　`period` 缺省 `daily`；`from/to` 为 `YYYY-MM-DD` 可选（from ≤ to），`limit` 1..2000 缺省 500（取最近 N 根后按时间升序返回）；返回 `{symbol, period, bars:[{date, ts?, open, high, low, close, pre_close?, pct_chg?, volume, amount}]}`；`daily` 的 `amount` 可为 `null`，`minute` 带 `ts`（+08:00 ISO8601）；参数非法 400 `invalid_params`，未知指数 404 `not_found`
 
 #### 大盘全景（Go，`/api/market/*`）［已实现］
 主应用直接只读 `datasource` schema 聚合，不新增采集、不改表结构。默认最新交易日（`daily_bars` 最大 date）。

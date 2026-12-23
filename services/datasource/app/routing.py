@@ -42,6 +42,10 @@ DEFAULT_PRIORITY: dict[str, list[str]] = {
     # covers the Beijing exchange, so it leads the rescue path; Tencent is the
     # faster fallback (no amount, no BSE); Eastmoney is last (push2 limits).
     "minute_bars": ["sina_minute", "tencent_minute", "akshare"],
+    "indices": ["index_market"],
+    "index_daily_bars": ["index_market"],
+    "index_minute_bars": ["index_market"],
+    "index_quotes": ["index_market"],
 }
 
 

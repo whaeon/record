@@ -18,6 +18,10 @@ DATASETS: tuple[str, ...] = (
     "limit_reason",
     "free_float",
     "suspension",
+    "indices",
+    "index_daily_bars",
+    "index_minute_bars",
+    "index_quotes",
 )
 
 

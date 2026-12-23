@@ -1,13 +1,13 @@
 # DATASETS · 数据字典与上游映射
 
-> 最后更新：2026-12-15
+> 最后更新：2026-12-23
 > 本文件是数据源规范数据集「字段语义、上游来源、转换规则、范围限制、schema_version」的唯一来源；表结构以 `docs/SPEC.md` 为准。
 > 服务边界、数据集声明与跨层引用规则见 `docs/DATASOURCE.md`；变更留痕规则见 `docs/WORKFLOW.md`「数据字典与映射变更约定」。变更记录只增不改。
 > 上游具体字段以各适配任务的实测响应为准：T-46 akshare 证券/日线（已完成，见 `docs/archive/datasets/`），T-47 涨停池（已完成），T-48 自由流通（T-69 改为股本变更点），T-62 停复牌。
 
 ## 约定
 
-- 数据集名：`securities` / `daily_bars` / `minute_bars` / `limit_pool` / `limit_reason` / `free_float` / `suspension`。`securities_memberships` 是 `securities` 的派生历史表（非独立上游数据集），见下文。
+- 数据集名：`securities` / `daily_bars` / `minute_bars` / `limit_pool` / `limit_reason` / `free_float` / `suspension` / `indices` / `index_daily_bars` / `index_minute_bars` / `index_quotes`。`securities_memberships` 是 `securities` 的派生历史表（非独立上游数据集），见下文。
 - 每个数据集 `schema_version` 独立编号，从 1 起整数递增。
 - 时间一律 ISO8601 TEXT：日期 `YYYY-MM-DD`，时间戳带时区。唯一例外是 `minute_bars.ts`：`TIMESTAMPTZ`（分钟开始时间，`Asia/Shanghai`），用于 TimescaleDB 分块与压缩；见 SPEC「SQL 方言」。
 - 金额单位：元；比率单位：百分数（如涨跌幅 5.23 表示 5.23%）。
@@ -339,6 +339,107 @@
 |---|---|---|---|---|---|---|
 | 2026-12-12 | 2 | 范围限制变更 | 全部 | 范围限制补充：上游按日期返回历史公告，历史可按日回填；以响应内最早 `停牌时间` 为窗口起点，请求日早于起点抛 `out_of_range`（记 `no_data`），窗口内无停牌按成功 0 行；字段语义与映射不变 | 实测 `stock_tfp_em(date=20230105)` 返回 1167 条、最早开始 2022-12-26；`20100104` 最早开始 2012-02-22；`20240102` 取到 2023-12-21 停牌、2024-01-04 复牌的 000801 | T-72 |
 | 2026-12-10 | 1 | 初始定义 | 全部 | —— | akshare `stock_tfp_em`（东财停复牌信息）实测 | T-62 |
+
+---
+
+## indices · 核心宽基指数清单（T-139）
+
+**用途**：登记核心宽基指数清单，使用带市场前缀的 `symbol`（`sh/sz/bj`）与股票代码隔离。
+**更新频率**：每日或按需；清单为内置核心列表（非上游接口）。
+**范围限制**：首批 9 个核心宽基：`sh000001` 上证指数、`sz399001` 深证成指、`sz399006` 创业板指、`sh000300` 沪深300、`sh000905` 中证500、`sh000852` 中证1000、`sh000688` 科创50、`bj899050` 北证50、`sh000016` 上证50。
+
+| 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
+|---|---|---|---|---|---|
+| date | TEXT | 采集日期 | —— | 请求参数/北京日期 | YYYY-MM-DD |
+| symbol | TEXT | 带市场前缀指数代码 | —— | 内置核心清单 | `sh/sz/bj` + 6 位代码；不与股票表混用 |
+| name | TEXT | 指数名称 | —— | 内置核心清单 | 原样 |
+| market | TEXT | 市场前缀 | —— | `symbol` 前缀 | `sh` / `sz` / `bj` |
+| sort_order | INTEGER | 展示排序 | —— | 内置核心清单 | 10/20/…/90 |
+| schema_version | INTEGER | 字典版本 | —— | 派生 | 1 |
+| fetched_at | TEXT | 采集时间 | —— | 派生 | ISO8601 |
+
+**变更记录**
+
+| 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
+|---|---|---|---|---|---|---|
+| 2026-12-23 | 1 | 初始定义 | 全部 | 新增核心指数清单数据集（带市场前缀 symbol，独立于股票清单） | 内置核心指数清单；实测 9 个 symbol 均可取到日线/分钟/报价 | T-139 |
+
+---
+
+## index_daily_bars · 核心指数日线（T-139）
+
+**用途**：核心宽基指数历史日线。
+**更新频率**：每日盘后；支持区间/全历史回填。
+**范围限制**：akshare `index_zh_daily_sina` 返回各指数全部历史日线；`amount` 上游不提供，留空 `NULL`；`pre_close`/`pct_chg` 由按日期排序后的前一根 close 派生（首行 pct_chg=0）；实测 9 个指数合并历史 44,262 行（1990-12-19 起至最新）。
+
+| 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
+|---|---|---|---|---|---|
+| date | TEXT | 交易日 | —— | `date` | YYYY-MM-DD |
+| symbol | TEXT | 带市场前缀指数代码 | —— | 目标指数 | `sh/sz/bj` + code |
+| open/high/low/close | DOUBLE PRECISION | 开高低收 | 点 | `open/high/low/close` | 原样 |
+| pre_close | DOUBLE PRECISION | 前收盘 | 点 | 上游前一行 `close` 派生 | 首行等于 close |
+| pct_chg | DOUBLE PRECISION | 涨跌幅 | % | 派生 | `(close-pre_close)/pre_close*100`，首行 0 |
+| volume | DOUBLE PRECISION | 成交量 | 股 | `volume` | 原样 |
+| amount | DOUBLE PRECISION，可空 | 成交额 | 元 | 上游未提供 | 固定 `NULL`，不估算 |
+| schema_version | INTEGER | 字典版本 | —— | 派生 | 1 |
+| fetched_at | TEXT | 采集时间 | —— | 派生 | ISO8601 |
+
+**变更记录**
+
+| 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
+|---|---|---|---|---|---|---|
+| 2026-12-23 | 1 | 初始定义 | 全部 | 新增独立指数日线数据集；按 symbol 建键，避免与股票 daily_bars 代码冲突 | 实测 `akshare.index_zh_daily_sina('sh000300')` 返回 date/open/high/low/close/volume；样本 `docs/archive/datasets/indices-2026-12-23.json` | T-139 |
+
+---
+
+## index_minute_bars · 核心指数 1 分钟线（T-139）
+
+**用途**：核心宽基指数 1 分钟 OHLCV 与成交额，用于指数分时/后续展示与计算。
+**更新频率**：每日盘后调度采集；窗口内可回填，窗口外记 `no_data`。
+**范围限制**：新浪 `CN_MarketDataService.getKLineData`（`scale=1`，`datalen=1023`）每指数约最近 1023 根 1 分钟线（约 4 个交易日）；超出窗口无数据 `out_of_range`；`ts` 为 Asia/Shanghai 分钟开始时间。
+
+| 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
+|---|---|---|---|---|---|
+| date | TEXT | 交易日 | —— | `day` 日期部分 | YYYY-MM-DD |
+| ts | TIMESTAMPTZ | 分钟开始时间 | —— | `day` | 解析 `YYYY-MM-DD HH:MM:SS`，Asia/Shanghai |
+| symbol | TEXT | 带市场前缀指数代码 | —— | 目标指数 | `sh/sz/bj` + code |
+| open/high/low/close | DOUBLE PRECISION | 开高低收 | 点 | `open/high/low/close` | 原样 |
+| volume | DOUBLE PRECISION | 成交量 | 股 | `volume` | 原样 |
+| amount | DOUBLE PRECISION，可空 | 成交额 | 元 | `amount` | 缺失留空，不估算 |
+| schema_version | INTEGER | 字典版本 | —— | 派生 | 1 |
+
+**变更记录**
+
+| 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
+|---|---|---|---|---|---|---|
+| 2026-12-23 | 1 | 初始定义 | 全部 | 新增独立指数分钟线数据集（symbol + ts 主键，不写股票 minute_bars） | 实测新浪指数分钟接口返回约 1023 根（含 amount）；样本 `docs/archive/datasets/indices-2026-12-23.json` | T-139 |
+
+---
+
+## index_quotes · 核心指数最新报价快照（T-139）
+
+**用途**：提供核心指数盘中/最新点位、涨跌幅、成交量额与行情时间，供小程序首页核心指数展示。
+**更新频率**：每日调度/按需刷新；不做历史回填。
+**范围限制**：腾讯批量报价 `qt.gtimg.cn`，按内置 9 个指数 symbol 一次批量请求；快照只代表请求时点最新行情；请求日期与报价日期不一致时 `out_of_range`；字段 30 为 `YYYYMMDDHHMMSS`，成交量字段 6 为手（×100 转股），成交额字段 37 为万元（×10000 转元）。
+
+| 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
+|---|---|---|---|---|---|
+| date | TEXT | 快照日期 | —— | 字段 30 日期 / 请求日期 | YYYY-MM-DD |
+| symbol | TEXT | 带市场前缀指数代码 | —— | 响应 key `v_<symbol>` | `sh/sz/bj` + code |
+| name | TEXT | 指数名称 | —— | 字段 1 | 原样 |
+| price / pre_close / open / high / low | DOUBLE PRECISION | 最新点位/昨收/开/高/低 | 点 | 字段 3/4/5/33/34 | 原样 |
+| pct_chg | DOUBLE PRECISION | 涨跌幅 | % | 字段 32 | 原样 |
+| volume | DOUBLE PRECISION | 成交量 | 股 | 字段 6 | ×100 |
+| amount | DOUBLE PRECISION | 成交额 | 元 | 字段 37 | ×10000 |
+| quote_time | TEXT | 行情时间 | —— | 字段 30 | Asia/Shanghai ISO8601 |
+| schema_version | INTEGER | 字典版本 | —— | 派生 | 1 |
+| fetched_at | TEXT | 采集时间 | —— | 派生 | ISO8601 |
+
+**变更记录**
+
+| 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
+|---|---|---|---|---|---|---|
+| 2026-12-23 | 1 | 初始定义 | 全部 | 新增指数最新快照数据集（独立于股票 quote，不进入股票表） | 实测腾讯 `qt.gtimg.cn` 9 个指数返回 87-88 字段；样本 `docs/archive/datasets/indices-2026-12-23.json` | T-139 |
 
 ---
 

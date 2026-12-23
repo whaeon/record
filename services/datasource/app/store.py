@@ -48,12 +48,13 @@ def read_dataset(
             params["end"] = filters["end"]
 
     if spec.has_code:
+        code_col = sql.Identifier(spec.code_col)
         if filters.get("code"):
-            where.append(sql.SQL("code = %(code)s"))
+            where.append(sql.SQL("{} = %(code)s").format(code_col))
             params["code"] = filters["code"]
         codes = filters.get("codes")
         if codes:
-            where.append(sql.SQL("code = ANY(%(codes)s)"))
+            where.append(sql.SQL("{} = ANY(%(codes)s)").format(code_col))
             params["codes"] = codes
 
     for col in spec.extra_eq:

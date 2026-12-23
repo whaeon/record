@@ -152,6 +152,43 @@ DATASET_CONTRACTS: dict[str, DatasetContract] = {
         accept_empty_rows=True,
         backfill_unit="trading_day",
     ),
+    "indices": DatasetContract(
+        name="indices",
+        default_scheduled=True,
+        min_rows=1,
+        backfillable=False,
+        backfill_unit="day",
+        auto_backfill=False,
+    ),
+    "index_daily_bars": DatasetContract(
+        name="index_daily_bars",
+        default_scheduled=True,
+        min_rows=1,
+        supports_range=True,
+        backfillable=True,
+        close_check=True,
+        backfill_unit="range",
+        auto_backfill=False,
+    ),
+    "index_minute_bars": DatasetContract(
+        name="index_minute_bars",
+        default_scheduled=True,
+        min_rows=1,
+        supports_range=True,
+        backfillable=True,
+        close_check=True,
+        no_data_on_out_of_range=True,
+        backfill_unit="day",
+        auto_backfill=False,
+    ),
+    "index_quotes": DatasetContract(
+        name="index_quotes",
+        default_scheduled=True,
+        min_rows=1,
+        backfillable=False,
+        backfill_unit="day",
+        auto_backfill=False,
+    ),
 }
 
 # Guard the contract against drift from the canonical dataset list.

@@ -81,6 +81,8 @@ func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
 	api.GET("/miniprogram/public/stocks/search", h.SearchStocks)
 	api.GET("/miniprogram/public/stocks/:code/bars", h.StockBars)
 	api.GET("/miniprogram/public/stocks/:code", h.GetStock)
+	api.GET("/indices", h.ListIndices)
+	api.GET("/indices/:symbol/bars", h.IndexBars)
 }
 
 func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {

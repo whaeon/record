@@ -17,11 +17,13 @@ from .provider.tencent_batch import TencentBatchProvider
 from .provider.sina_minute import SinaMinuteProvider
 from .provider.ths_limit import ThsLimitProvider
 from .provider.tencent_minute import TencentMinuteProvider
+from .provider.index_market import IndexMarketProvider
 
 registry = ProviderRegistry()
 registry.register(TencentBatchProvider())
 registry.register(SinaBatchProvider())
 registry.register(TencentMinuteProvider())
+registry.register(IndexMarketProvider())
 registry.register(SinaMinuteProvider())
 registry.register(ThsLimitProvider())
 # akshare stays registered (and last) for daily_bars via routing priority.

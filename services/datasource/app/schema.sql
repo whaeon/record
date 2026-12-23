@@ -272,3 +272,68 @@ UPDATE __SCHEMA__.securities SET last_seen_date = substr(fetched_at, 1, 10)
 UPDATE __SCHEMA__.securities SET first_seen_date = '1970-01-01'
 	WHERE first_seen_date IS NULL;
 DELETE FROM __SCHEMA__.dataset_days WHERE dataset = 'securities' AND date = '1970-01-01';
+
+
+-- T-139: core broad-market index datasets. Symbols are market-prefixed
+-- (sh/sz/bj) so they never collide with stock codes.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.indices (
+	date TEXT NOT NULL,
+	symbol TEXT NOT NULL,
+	name TEXT NOT NULL,
+	market TEXT NOT NULL CHECK (market IN ('sh', 'sz', 'bj')),
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (date, symbol)
+);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.index_daily_bars (
+	date TEXT NOT NULL,
+	symbol TEXT NOT NULL,
+	open DOUBLE PRECISION NOT NULL,
+	high DOUBLE PRECISION NOT NULL,
+	low DOUBLE PRECISION NOT NULL,
+	close DOUBLE PRECISION NOT NULL,
+	pre_close DOUBLE PRECISION NOT NULL,
+	pct_chg DOUBLE PRECISION NOT NULL,
+	volume DOUBLE PRECISION NOT NULL,
+	amount DOUBLE PRECISION,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (date, symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_index_daily_bars_symbol_date ON __SCHEMA__.index_daily_bars (symbol, date DESC);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.index_minute_bars (
+	date TEXT NOT NULL,
+	ts TIMESTAMPTZ NOT NULL,
+	symbol TEXT NOT NULL,
+	open DOUBLE PRECISION NOT NULL,
+	high DOUBLE PRECISION NOT NULL,
+	low DOUBLE PRECISION NOT NULL,
+	close DOUBLE PRECISION NOT NULL,
+	volume DOUBLE PRECISION NOT NULL,
+	amount DOUBLE PRECISION,
+	schema_version INTEGER NOT NULL,
+	PRIMARY KEY (symbol, ts)
+);
+CREATE INDEX IF NOT EXISTS idx_index_minute_bars_date ON __SCHEMA__.index_minute_bars (date);
+CREATE INDEX IF NOT EXISTS idx_index_minute_bars_symbol_date ON __SCHEMA__.index_minute_bars (symbol, date);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.index_quotes (
+	date TEXT NOT NULL,
+	symbol TEXT NOT NULL,
+	name TEXT NOT NULL,
+	price DOUBLE PRECISION NOT NULL,
+	pre_close DOUBLE PRECISION NOT NULL,
+	open DOUBLE PRECISION NOT NULL,
+	high DOUBLE PRECISION NOT NULL,
+	low DOUBLE PRECISION NOT NULL,
+	pct_chg DOUBLE PRECISION NOT NULL,
+	volume DOUBLE PRECISION NOT NULL,
+	amount DOUBLE PRECISION NOT NULL,
+	quote_time TEXT NOT NULL,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (date, symbol)
+);

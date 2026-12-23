@@ -1,6 +1,6 @@
 # DATASOURCE · 数据源服务与数据集边界约定
 
-> 最后更新：2026-12-15 ｜ 本文件是数据源服务职责、数据集契约与跨层边界约定的唯一来源。
+> 最后更新：2026-12-23 ｜ 本文件是数据源服务职责、数据集契约与跨层边界约定的唯一来源。
 > 正式数据模型、表结构、技术栈与 API 契约见 `docs/SPEC.md`；数据集的字段语义与上游映射见 `docs/DATASETS.md`；解析与条件体系边界见 `docs/PARSER.md`。
 > 涉及数据源服务、数据集清单/契约、调度/补齐/健康判定、展示元数据或跨层服务边界的改动，开工前必读本文件，并按「维护清单」执行。
 
@@ -88,6 +88,11 @@ datasource 内的每个规范数据集只有一份声明（catalog / contract �
 ### F. 修改部署配置项
 1. 只改运行参数（时间窗口、配额、限速、熔断、并发等），同步 SPEC/README 的变量表。
 2. 增加校验：非法值、未知数据集/源显式告警或报错；默认值只在代码定义一处，compose 不复制缺省值。
+
+## 6.1 指数数据集边界（T-139）
+- 核心指数使用独立规范数据集 `indices` / `index_daily_bars` / `index_minute_bars` / `index_quotes`，`symbol` 必须带市场前缀（`sh/sz/bj`），不得写入股票数据集或复用裸 6 位代码。
+- 数据集声明、读写规格、字段中文名、契约与 Provider 均只落在 datasource 服务（`IndexMarketProvider`）；Go 主应用只通过公开只读 API 或 datasource 只读 schema 取数，不采集、不写入指数数据。
+- 指数日线/分钟线/快照的来源、字段映射、schema_version 与范围限制只登记在 `docs/DATASETS.md`；`docs/SPEC.md` 只登记表结构、对外 API 与数据摘要。
 
 ## 7. 禁止项
 
