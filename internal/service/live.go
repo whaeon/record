@@ -1255,13 +1255,8 @@ func entryTimingAllowed(lp model.LiveParams, risk model.LiveRiskConfig, hhmm str
 	if lp.NoOpenAfter != "" && hhmm > lp.NoOpenAfter {
 		return false
 	}
-	if risk.NoOpenBefore != "" && hhmm < risk.NoOpenBefore {
-		return false
-	}
-	if risk.NoOpenAfter != "" && hhmm > risk.NoOpenAfter {
-		return false
-	}
-	return true
+	ok, _ := trade.RiskTimingAllowed(risk, hhmm)
+	return ok
 }
 
 // capSignalPrice applies chase-slippage and account price-deviation guards to
@@ -1289,6 +1284,8 @@ func capSignalPrice(side string, price, current float64, lp model.LiveParams, ri
 
 // adjustBuyPlan applies account-level and strategy-level hard constraints to
 // a buy/add plan and returns the allowed shares/amount/fee or a skip reason.
+// The account risk arithmetic lives in trade.Engine.ApplyBuyRisk so backtests
+// and live execution enforce the same LiveRiskConfig semantics.
 func (l *LiveEngine) adjustBuyPlan(sh *liveScanShared, b liveConfigBundle, plan *trade.Plan, bar model.SelectionBar, eng *trade.Engine) (int64, float64, float64, string) {
 	lp := b.lp
 	price := plan.Price
@@ -1299,146 +1296,52 @@ func (l *LiveEngine) adjustBuyPlan(sh *liveScanShared, b liveConfigBundle, plan 
 		return 0, 0, 0, "price_deviation"
 	}
 	if lp.EvalMode == "snapshot" || lp.EvalMode == "minute" {
-		// Use the accepted price after chase checks for the intent.
 		if price != plan.Price {
 			plan.Price = price
 		}
 	}
-	// Daily risk guards (realized PnL and trailing losses).
-	if sh.risk.DailyMaxLoss > 0 && sh.dailyRealized <= -sh.risk.DailyMaxLoss {
-		return 0, 0, 0, "daily_max_loss"
-	}
-	if sh.risk.MaxConsecutiveLosses > 0 && sh.consecLosses >= sh.risk.MaxConsecutiveLosses {
-		return 0, 0, 0, "consecutive_losses"
-	}
-	if sh.risk.DailyMaxBuyCount > 0 && sh.dailyBuyCnt >= sh.risk.DailyMaxBuyCount {
-		return 0, 0, 0, "daily_max_buy_count"
-	}
-	// Add interval cooldown.
 	if plan.Action == "add" && lp.AddMinIntervalMinutes > 0 {
 		if last, ok := sh.lastBuyAt[plan.Code]; ok && sh.now.Sub(last) < time.Duration(lp.AddMinIntervalMinutes)*time.Minute {
 			return 0, 0, 0, "add_interval"
 		}
 	}
-	shares := plan.Shares
-	amount := price * float64(shares)
-	fee := eng.BuyFee(amount)
-	// Max positions for a new open (account-level).
-	if plan.Action == "open" && sh.risk.MaxPositions > 0 && sh.positions+sh.plannedOpens >= sh.risk.MaxPositions {
-		return 0, 0, 0, "max_positions"
-	}
-	// Account total exposure cap.
-	equity := sh.equity
-	capAmt := 0.0
-	if sh.risk.MaxTotalPct > 0 {
-		room := equity*sh.risk.MaxTotalPct - sh.exposure
-		if room <= 1e-9 {
-			return 0, 0, 0, "max_total"
-		}
-		capAmt = room
-	}
-	// Strategy capital weight cap.
-	weight := lp.CapitalWeight
-	if weight <= 0 || weight > 1 {
-		weight = 1
-	}
-	if weight < 1 {
-		room := equity*weight - sh.exposureCfg[b.row.ID]
-		if room <= 1e-9 {
-			return 0, 0, 0, "strategy_capital"
-		}
-		if capAmt <= 0 || room < capAmt {
-			capAmt = room
+	posValue := 0.0
+	if plan.Action == "add" {
+		if pos := eng.Positions[plan.Code]; pos != nil {
+			posValue = float64(pos.Shares) * price
 		}
 	}
-	// Account per-stock cap (existing position value for add).
-	if sh.risk.MaxPositionPct > 0 {
-		posVal := 0.0
-		if plan.Action == "add" {
-			if pos := eng.Positions[plan.Code]; pos != nil {
-				posVal = float64(pos.Shares) * price
-			}
-		}
-		room := equity*sh.risk.MaxPositionPct - posVal
-		if room <= 1e-9 {
-			return 0, 0, 0, "max_position"
-		}
-		if capAmt <= 0 || room < capAmt {
-			capAmt = room
-		}
+	decision := eng.ApplyBuyRisk(trade.BuyRiskInput{
+		Risk: sh.risk,
+		State: trade.AccountRiskState{
+			CashAvail:         sh.cashAvail,
+			Equity:            sh.equity,
+			Exposure:          sh.exposure,
+			Positions:         sh.positions,
+			PlannedOpens:      sh.plannedOpens,
+			DailyBuyAmount:    sh.dailyBuyAmt,
+			DailyBuyCount:     sh.dailyBuyCnt,
+			DailyRealized:     sh.dailyRealized,
+			ConsecutiveLosses: sh.consecLosses,
+		},
+		Action:           plan.Action,
+		Price:            price,
+		Shares:           plan.Shares,
+		PosValue:         posValue,
+		CurrentPrice:     bar.Close,
+		HHMM:             sh.nowHHMM,
+		CheckTiming:      true,
+		CapitalWeight:    lp.CapitalWeight,
+		StrategyExposure: sh.exposureCfg[b.row.ID],
+	})
+	if decision.Skip != "" {
+		return 0, 0, 0, decision.Skip
 	}
-	// Daily buy amount cap.
-	if sh.risk.DailyMaxBuyAmount > 0 {
-		room := sh.risk.DailyMaxBuyAmount - sh.dailyBuyAmt
-		if room <= 1e-9 {
-			return 0, 0, 0, "daily_max_buy_amount"
-		}
-		if capAmt <= 0 || room < capAmt {
-			capAmt = room
-		}
-	}
-	// Cash availability (already excludes active buy reservations).
-	if sh.cashAvail <= 0 {
-		return 0, 0, 0, "no_cash"
-	}
-	if capAmt <= 0 || sh.cashAvail < capAmt {
-		capAmt = sh.cashAvail
-	}
-	// Minimum cash reserve.
-	if sh.risk.MinCashReservePct > 0 {
-		reserve := equity * sh.risk.MinCashReservePct
-		room := sh.cashAvail - reserve
-		if room <= 1e-9 {
-			return 0, 0, 0, "min_cash_reserve"
-		}
-		if capAmt <= 0 || room < capAmt {
-			capAmt = room
-		}
-	}
-	if capAmt <= 0 {
-		return 0, 0, 0, "max_total"
-	}
-	// Max order amount / shares.
-	if sh.risk.MaxOrderAmount > 0 && capAmt > sh.risk.MaxOrderAmount {
-		capAmt = sh.risk.MaxOrderAmount
-	}
-	maxShares := shares
-	if sh.risk.MaxOrderShares > 0 && maxShares > sh.risk.MaxOrderShares {
-		maxShares = sh.risk.MaxOrderShares
-	}
-	if sh.risk.DailyMaxBuyAmount > 0 {
-		room := sh.risk.DailyMaxBuyAmount - sh.dailyBuyAmt
-		if room < capAmt {
-			capAmt = room
-		}
-	}
-	lot := int64(eng.Config.Size.Lot)
-	if lot < 1 {
-		lot = 100
-	}
-	byAmt := int64(math.Floor(capAmt/price/float64(lot))) * lot
-	if byAmt > maxShares {
-		byAmt = maxShares
-	}
-	// Ensure amount + fee fits cash and daily amount after rounding.
-	for byAmt > 0 {
-		amt := float64(byAmt) * price
-		f := eng.BuyFee(amt)
-		if amt+f <= sh.cashAvail+1e-6 && (sh.risk.DailyMaxBuyAmount <= 0 || sh.dailyBuyAmt+amt+f <= sh.risk.DailyMaxBuyAmount+1e-6) {
-			break
-		}
-		byAmt -= lot
-	}
-	if byAmt <= 0 {
-		return 0, 0, 0, "capacity"
-	}
-	amount = float64(byAmt) * price
-	fee = eng.BuyFee(amount)
-	plan.Shares = byAmt
-	plan.Amount = amount
-	plan.Fee = fee
+	plan.Shares = decision.Shares
+	plan.Amount = decision.Amount
+	plan.Fee = decision.Fee
 	plan.Price = price
-	return byAmt, amount, fee, ""
+	return decision.Shares, decision.Amount, decision.Fee, ""
 }
 
 // createSignal runs signal confirmation, dedup/retrigger/cooldown/day limits,

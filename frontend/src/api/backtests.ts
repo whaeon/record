@@ -56,6 +56,22 @@ export type BacktestIntradayGuard = {
   min_board_fills?: number
 }
 
+export type BacktestRiskConfig = {
+  max_total_pct?: number
+  max_position_pct?: number
+  max_positions?: number
+  min_cash_reserve_pct?: number
+  daily_max_buy_amount?: number
+  daily_max_buy_count?: number
+  daily_max_loss?: number
+  max_consecutive_losses?: number
+  max_order_amount?: number
+  max_order_shares?: number
+  price_deviation_pct?: number
+  no_open_before?: string
+  no_open_after?: string
+}
+
 export type BacktestConfig = {
   version?: number
   rules?: TradeActionRule[]
@@ -83,6 +99,7 @@ export type BacktestConfig = {
     minute_fallback?: "allow" | "forbid"
     require_limit_pool: boolean
   }
+  risk_config?: BacktestRiskConfig
   intraday_guard?: BacktestIntradayGuard
 }
 

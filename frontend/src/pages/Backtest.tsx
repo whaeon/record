@@ -785,6 +785,19 @@ function buildConfig(
     transfer: number
     failedBoardStop: boolean
     minBoardFills: number
+    riskMaxTotal: number
+    riskMaxPosition: number
+    riskMaxPositions: number
+    riskMinCashReserve: number
+    riskDailyMaxBuyAmount: number
+    riskDailyMaxBuyCount: number
+    riskDailyMaxLoss: number
+    riskMaxConsecutiveLosses: number
+    riskMaxOrderAmount: number
+    riskMaxOrderShares: number
+    riskPriceDeviation: number
+    riskNoOpenBefore: string
+    riskNoOpenAfter: string
   },
   rules: {
     entry: RuleDraft[]
@@ -863,6 +876,21 @@ function buildConfig(
       min_coverage_ratio: form.minCoverage / 100,
       minute_fallback: form.minuteFallback,
       require_limit_pool: true,
+    },
+    risk_config: {
+      max_total_pct: form.riskMaxTotal / 100,
+      max_position_pct: form.riskMaxPosition / 100,
+      max_positions: form.riskMaxPositions,
+      min_cash_reserve_pct: form.riskMinCashReserve / 100,
+      daily_max_buy_amount: form.riskDailyMaxBuyAmount,
+      daily_max_buy_count: form.riskDailyMaxBuyCount,
+      daily_max_loss: form.riskDailyMaxLoss,
+      max_consecutive_losses: form.riskMaxConsecutiveLosses,
+      max_order_amount: form.riskMaxOrderAmount,
+      max_order_shares: form.riskMaxOrderShares,
+      price_deviation_pct: form.riskPriceDeviation,
+      no_open_before: form.riskNoOpenBefore,
+      no_open_after: form.riskNoOpenAfter,
     },
     intraday_guard: {
       failed_board_stop: form.failedBoardStop,
@@ -991,6 +1019,19 @@ export default function BacktestPage() {
   const [allowAddOnEntryDay, setAllowAddOnEntryDay] = useState(false)
   const [failedBoardStop, setFailedBoardStop] = useState(false)
   const [minBoardFills, setMinBoardFills] = useState(1)
+  const [riskMaxTotal, setRiskMaxTotal] = useState(0)
+  const [riskMaxPosition, setRiskMaxPosition] = useState(0)
+  const [riskMaxPositions, setRiskMaxPositions] = useState(0)
+  const [riskMinCashReserve, setRiskMinCashReserve] = useState(0)
+  const [riskDailyMaxBuyAmount, setRiskDailyMaxBuyAmount] = useState(0)
+  const [riskDailyMaxBuyCount, setRiskDailyMaxBuyCount] = useState(0)
+  const [riskDailyMaxLoss, setRiskDailyMaxLoss] = useState(0)
+  const [riskMaxConsecutiveLosses, setRiskMaxConsecutiveLosses] = useState(0)
+  const [riskMaxOrderAmount, setRiskMaxOrderAmount] = useState(0)
+  const [riskMaxOrderShares, setRiskMaxOrderShares] = useState(0)
+  const [riskPriceDeviation, setRiskPriceDeviation] = useState(0)
+  const [riskNoOpenBefore, setRiskNoOpenBefore] = useState("")
+  const [riskNoOpenAfter, setRiskNoOpenAfter] = useState("")
   const [slippage, setSlippage] = useState(0)
   const [impactCoef, setImpactCoef] = useState(0)
   const [maxVolumeParticipationPct, setMaxVolumeParticipationPct] = useState(0)
@@ -1067,6 +1108,19 @@ export default function BacktestPage() {
           transfer,
           failedBoardStop,
           minBoardFills,
+          riskMaxTotal,
+          riskMaxPosition,
+          riskMaxPositions,
+          riskMinCashReserve,
+          riskDailyMaxBuyAmount,
+          riskDailyMaxBuyCount,
+          riskDailyMaxLoss,
+          riskMaxConsecutiveLosses,
+          riskMaxOrderAmount,
+          riskMaxOrderShares,
+          riskPriceDeviation,
+          riskNoOpenBefore,
+          riskNoOpenAfter,
         },
         { entry: entryRules, add: addRules, reduce: reduceRules, clear: clearRules }
       ),
@@ -1102,6 +1156,19 @@ export default function BacktestPage() {
       transfer,
       failedBoardStop,
       minBoardFills,
+      riskMaxTotal,
+      riskMaxPosition,
+      riskMaxPositions,
+      riskMinCashReserve,
+      riskDailyMaxBuyAmount,
+      riskDailyMaxBuyCount,
+      riskDailyMaxLoss,
+      riskMaxConsecutiveLosses,
+      riskMaxOrderAmount,
+      riskMaxOrderShares,
+      riskPriceDeviation,
+      riskNoOpenBefore,
+      riskNoOpenAfter,
       entryRules,
       addRules,
       reduceRules,
@@ -1284,6 +1351,38 @@ export default function BacktestPage() {
     }
     if (!Number.isFinite(queueTimeoutMinutes) || queueTimeoutMinutes < 0 || queueTimeoutMinutes > 1440) {
       toast.error("排队超时时间必须在 0～1440 分钟之间")
+      return
+    }
+    for (const [label, value] of [
+      ["账户总仓上限", riskMaxTotal],
+      ["账户单票上限", riskMaxPosition],
+      ["最低现金保留", riskMinCashReserve],
+      ["价格偏离阈值", riskPriceDeviation],
+    ] as const) {
+      if (!Number.isFinite(value) || value < 0 || value > 100) {
+        toast.error(`${label}必须在 0～100% 之间`)
+        return
+      }
+    }
+    if (
+      !Number.isFinite(riskMaxPositions) || riskMaxPositions < 0 ||
+      !Number.isFinite(riskDailyMaxBuyAmount) || riskDailyMaxBuyAmount < 0 ||
+      !Number.isFinite(riskDailyMaxBuyCount) || riskDailyMaxBuyCount < 0 ||
+      !Number.isFinite(riskDailyMaxLoss) || riskDailyMaxLoss < 0 ||
+      !Number.isFinite(riskMaxConsecutiveLosses) || riskMaxConsecutiveLosses < 0 ||
+      !Number.isFinite(riskMaxOrderAmount) || riskMaxOrderAmount < 0 ||
+      !Number.isFinite(riskMaxOrderShares) || riskMaxOrderShares < 0
+    ) {
+      toast.error("账户风控次数与金额不能为负")
+      return
+    }
+    const hhmmRe = /^([01]\d|2[0-3]):[0-5]\d$/
+    if ((riskNoOpenBefore && !hhmmRe.test(riskNoOpenBefore)) || (riskNoOpenAfter && !hhmmRe.test(riskNoOpenAfter))) {
+      toast.error("开仓时间窗格式必须为 HH:MM")
+      return
+    }
+    if (riskNoOpenBefore && riskNoOpenAfter && riskNoOpenAfter < riskNoOpenBefore) {
+      toast.error("开仓结束时间不能早于开始时间")
       return
     }
     if (
@@ -2061,6 +2160,69 @@ export default function BacktestPage() {
                       className="h-8"
                     />
                   </div>
+                </div>
+              </details>
+
+              <details className="rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-2">
+                <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                  账户级风控（与盘中实时共用）
+                </summary>
+                <div className="mt-3 grid grid-cols-2 gap-2.5">
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-total" className="text-[11px]">总仓上限 %</Label>
+                    <Input id="bt-r-total" type="number" min={0} max={100} value={riskMaxTotal} onChange={(e) => setRiskMaxTotal(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-pos" className="text-[11px]">单票上限 %</Label>
+                    <Input id="bt-r-pos" type="number" min={0} max={100} value={riskMaxPosition} onChange={(e) => setRiskMaxPosition(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-positions" className="text-[11px]">最大持仓数（0 不限）</Label>
+                    <Input id="bt-r-positions" type="number" min={0} value={riskMaxPositions} onChange={(e) => setRiskMaxPositions(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-cash" className="text-[11px]">最低现金保留 %</Label>
+                    <Input id="bt-r-cash" type="number" min={0} max={100} value={riskMinCashReserve} onChange={(e) => setRiskMinCashReserve(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-buy-amt" className="text-[11px]">每日最大买入金额（元）</Label>
+                    <Input id="bt-r-buy-amt" type="number" min={0} value={riskDailyMaxBuyAmount} onChange={(e) => setRiskDailyMaxBuyAmount(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-buy-cnt" className="text-[11px]">每日最大买入笔数</Label>
+                    <Input id="bt-r-buy-cnt" type="number" min={0} value={riskDailyMaxBuyCount} onChange={(e) => setRiskDailyMaxBuyCount(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-loss" className="text-[11px]">每日最大亏损（元）</Label>
+                    <Input id="bt-r-loss" type="number" min={0} value={riskDailyMaxLoss} onChange={(e) => setRiskDailyMaxLoss(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-consec" className="text-[11px]">最大连续亏损次数</Label>
+                    <Input id="bt-r-consec" type="number" min={0} value={riskMaxConsecutiveLosses} onChange={(e) => setRiskMaxConsecutiveLosses(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-amt" className="text-[11px]">单笔最大金额（元）</Label>
+                    <Input id="bt-r-amt" type="number" min={0} value={riskMaxOrderAmount} onChange={(e) => setRiskMaxOrderAmount(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-shares" className="text-[11px]">单笔最大股数</Label>
+                    <Input id="bt-r-shares" type="number" min={0} value={riskMaxOrderShares} onChange={(e) => setRiskMaxOrderShares(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-dev" className="text-[11px]">价格偏离阈值 %</Label>
+                    <Input id="bt-r-dev" type="number" min={0} max={100} value={riskPriceDeviation} onChange={(e) => setRiskPriceDeviation(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-before" className="text-[11px]">开仓开始 HH:MM</Label>
+                    <Input id="bt-r-before" value={riskNoOpenBefore} placeholder="09:30" onChange={(e) => setRiskNoOpenBefore(e.target.value)} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-r-after" className="text-[11px]">开仓结束 HH:MM</Label>
+                    <Input id="bt-r-after" value={riskNoOpenAfter} placeholder="14:55" onChange={(e) => setRiskNoOpenAfter(e.target.value)} className="h-8" />
+                  </div>
+                  <p className="col-span-2 text-[10px] leading-4 text-muted-foreground">
+                    0/空表示不限；与盘中实时执行使用同一套 LiveRiskConfig 校验，拒绝原因写入跳过统计。日线撮合的开仓时间按 09:30 判定，分钟/分钟重放按实际成交分钟判定。
+                  </p>
                 </div>
               </details>
 

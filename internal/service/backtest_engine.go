@@ -70,6 +70,11 @@ type backtestEngine struct {
 	unfilledOrders int
 	slippageCost   float64
 	feeTotal       float64
+
+	riskDailyBuyAmount    float64
+	riskDailyBuyCount     int
+	riskDailyRealized     float64
+	riskConsecutiveLosses int
 }
 
 func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfig, plan *backtestPlan) *backtestEngine {
@@ -195,6 +200,14 @@ func (e *backtestEngine) recordFill(fill trade.Fill, date string, idx int) {
 	e.orders = append(e.orders, order)
 	e.feeTotal += fill.Fee
 	e.slippageCost += fill.SlippageCost
+	if fill.Side == "sell" {
+		e.riskDailyRealized += fill.PnL
+		if fill.PnL < 0 {
+			e.riskConsecutiveLosses++
+		} else {
+			e.riskConsecutiveLosses = 0
+		}
+	}
 	if fill.Side == "sell" && fill.Closed {
 		e.trades = append(e.trades, btTrade{
 			Return: fill.TradeReturn, Pnl: fill.TradePnl, HoldingDays: fill.HoldingDays,
@@ -296,6 +309,15 @@ func (e *backtestEngine) applyOrderSlices(plan *trade.Plan, bar model.SelectionB
 		e.unfilledOrders++
 	}
 	if len(fills) > 0 {
+		if plan.Side == "buy" {
+			var buyAmt, buyFee float64
+			for _, f := range fills {
+				buyAmt += f.Amount
+				buyFee += f.Fee
+			}
+			e.riskDailyBuyAmount += buyAmt + buyFee
+			e.riskDailyBuyCount++
+		}
 		fills[0].PlannedShares = planned
 		fills[0].UnfilledShares = finalUnfilled
 		fills[0].UnfilledReason = reason
@@ -304,6 +326,67 @@ func (e *backtestEngine) applyOrderSlices(plan *trade.Plan, bar model.SelectionB
 		}
 	}
 	return fills, finalUnfilled, reason
+}
+
+func orderHHMM(audit trade.OrderAudit) string {
+	if audit.Minute != "" {
+		return audit.Minute
+	}
+	return "09:30"
+}
+
+// applyAccountBuyRisk runs the shared LiveRiskConfig buy/add constraints. It
+// updates the plan's shares when partially capped and returns a skip reason
+// when the order is rejected.
+func (e *backtestEngine) applyAccountBuyRisk(
+	plan *trade.Plan,
+	equity float64,
+	currentPrice float64,
+	hhmm string,
+	posValue float64,
+) (int64, string) {
+	if plan == nil || plan.Side != "buy" {
+		return 0, ""
+	}
+	if e.Config.RiskConfig == (model.LiveRiskConfig{}) {
+		return plan.Shares, ""
+	}
+	exposure := equity - e.Cash
+	if exposure < 0 {
+		exposure = 0
+	}
+	decision := e.Engine.ApplyBuyRisk(trade.BuyRiskInput{
+		Risk: e.Config.RiskConfig,
+		State: trade.AccountRiskState{
+			CashAvail:         e.Cash,
+			Equity:            equity,
+			Exposure:          exposure,
+			Positions:         len(e.Positions),
+			DailyBuyAmount:    e.riskDailyBuyAmount,
+			DailyBuyCount:     e.riskDailyBuyCount,
+			DailyRealized:     e.riskDailyRealized,
+			ConsecutiveLosses: e.riskConsecutiveLosses,
+		},
+		Action:       plan.Action,
+		Price:        plan.Price,
+		Shares:       plan.Shares,
+		PosValue:     posValue,
+		CurrentPrice: currentPrice,
+		HHMM:         hhmm,
+		CheckTiming:  true,
+	})
+	if decision.Skip != "" {
+		return 0, decision.Skip
+	}
+	if decision.Shares <= 0 {
+		return 0, "capacity"
+	}
+	plan.Shares = decision.Shares
+	plan.PlannedShares = decision.Shares
+	plan.Amount = decision.Amount
+	plan.Fee = decision.Fee
+	plan.FeeSet = true
+	return decision.Shares, ""
 }
 
 // runGroup evaluates one action group through the shared trade engine and
@@ -323,6 +406,13 @@ func (e *backtestEngine) runGroup(
 	}
 	plan, handled := e.Engine.PlanPositionAction(pos, bar, date, idx, holding, up, down, equity, action, skips, e.bump)
 	if plan != nil {
+		if plan.Side == "buy" && plan.Action == "add" {
+			posValue := float64(pos.Shares) * plan.Price
+			if _, skip := e.applyAccountBuyRisk(plan, equity, bar.Close, orderHHMM(plan.Audit), posValue); skip != "" {
+				e.bump(skips, skip)
+				return handled
+			}
+		}
 		fills, _, reason := e.applyOrderSlices(plan, bar, date, idx, up, down)
 		if len(fills) == 0 {
 			if reason != "" {
@@ -374,6 +464,9 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 	e.lastDate = date
 	e.Engine.SetDay(date)
 	e.Engine.EntryNotBefore = e.signalStarts
+	e.riskDailyBuyAmount = 0
+	e.riskDailyBuyCount = 0
+	e.riskDailyRealized = 0
 	daySignals, dayBuys, dayAdds, daySells := 0, 0, 0, 0
 	daySkips := map[string]int{}
 	if input == nil {
@@ -474,6 +567,10 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 				Audit: c.Audit, MinuteIndex: c.MinuteIndex,
 				BasePrice: c.BasePrice, FillHigh: c.FillHigh, FillLow: c.FillLow, Volume: c.Volume,
 				PlannedShares: shares,
+			}
+			if _, skip := e.applyAccountBuyRisk(plan, equity, c.Bar.Close, orderHHMM(c.Audit), 0); skip != "" {
+				e.bump(daySkips, skip)
+				continue
 			}
 			fills, _, reason := e.applyOrderSlices(plan, c.Bar, date, idx, up, down)
 			if len(fills) == 0 {

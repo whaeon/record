@@ -1209,10 +1209,14 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	if c.Data.MinuteFallback == "" {
 		c.Data.MinuteFallback = model.MinuteFallbackForbid
 	}
+	c.RiskConfig = normalizeRiskConfig(c.RiskConfig)
 	return c
 }
 
 func validateBacktestConfig(c model.BacktestConfig) error {
+	if err := validateRiskConfig(c.RiskConfig); err != nil {
+		return fmt.Errorf("%w: risk_config: %v", ErrInvalidBacktest, err)
+	}
 	switch c.Fill.Mode {
 	case model.FillModeTouch, model.FillModeProbability, model.FillModeQueue:
 	default:

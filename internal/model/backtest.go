@@ -149,6 +149,7 @@ type BacktestConfig struct {
 	Size          BacktestSize          `json:"size"`
 	Fees          BacktestFees          `json:"fees"`
 	Data          BacktestData          `json:"data"`
+	RiskConfig    LiveRiskConfig        `json:"risk_config,omitempty"`
 	IntradayGuard BacktestIntradayGuard `json:"intraday_guard,omitempty"`
 	Entry         TradeRule             `json:"entry,omitempty"`
 	Add           TradeRule             `json:"add,omitempty"`
