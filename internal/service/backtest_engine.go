@@ -61,6 +61,10 @@ type backtestEngine struct {
 	peak         float64
 	degradedDays int
 	signalStarts map[string]string
+
+	replayMissingDay          bool
+	minuteMissingSkippedDays  map[string]bool
+	minuteMissingFallbackDays map[string]bool
 }
 
 func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfig, plan *backtestPlan) *backtestEngine {
@@ -69,10 +73,20 @@ func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfi
 		idx[d] = i
 	}
 	core := trade.NewEngine(cfg)
-	core.RequireMinutes = cfg.Execution.SignalMode == model.SignalModeMinuteReplay
+	level := cfg.Execution.Level
+	if level == "" {
+		level = "daily"
+	}
+	fallback := cfg.Data.MinuteFallback
+	if fallback == "" {
+		fallback = model.MinuteFallbackForbid
+	}
+	core.RequireMinutes = cfg.Execution.SignalMode == model.SignalModeMinuteReplay ||
+		(level != "daily" && fallback != model.MinuteFallbackAllow)
 	return &backtestEngine{
 		Engine: core, runID: runID, ir: ir, plan: plan,
 		skipped: map[string]int{}, dateIndex: idx, peak: cfg.Size.InitialCapital,
+		minuteMissingSkippedDays: map[string]bool{}, minuteMissingFallbackDays: map[string]bool{},
 	}
 }
 
@@ -372,9 +386,21 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		e.peak = equity
 	}
 	e.appendDaily(date, e.Cash, market, len(e.Positions), daySignals, dayBuys, dayAdds, daySells, daySkips)
-	if len(e.DegradedCodes) > 0 {
+	if len(e.DegradedCodes) > 0 || e.replayMissingDay {
+		if e.minuteMissingSkippedDays == nil {
+			e.minuteMissingSkippedDays = map[string]bool{}
+		}
+		if e.minuteMissingFallbackDays == nil {
+			e.minuteMissingFallbackDays = map[string]bool{}
+		}
+		if e.RequireMinutes {
+			e.minuteMissingSkippedDays[date] = true
+		} else {
+			e.minuteMissingFallbackDays[date] = true
+		}
 		e.degradedDays++
 	}
+	e.replayMissingDay = false
 }
 
 func (e *backtestEngine) markAt(input *SelectionInput, mark func(*btPosition, model.SelectionBar) float64) (float64, float64) {
@@ -408,6 +434,18 @@ func (e *backtestEngine) markMissingDay(date string) {
 		market += float64(pos.Shares) * pos.LastPrice
 	}
 	e.appendDaily(date, e.Cash, market, len(e.Positions), 0, 0, 0, 0, map[string]int{"no_data": 1})
+}
+
+func (e *backtestEngine) markDataSkipDay(date, reason string) {
+	market := 0.0
+	for _, pos := range e.Positions {
+		market += float64(pos.Shares) * pos.LastPrice
+	}
+	skips := map[string]int{}
+	if reason != "" {
+		skips[reason] = 1
+	}
+	e.appendDaily(date, e.Cash, market, len(e.Positions), 0, 0, 0, 0, skips)
 }
 
 func (e *backtestEngine) forceCloseLast(plan *backtestPlan) {

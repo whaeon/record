@@ -767,6 +767,8 @@ function buildConfig(
     maxPositions: number
     maxHoldingDays: number
     completeness: number
+    minCoverage: number
+    minuteFallback: "allow" | "forbid"
     commission: number
     minCommission: number
     stamp: number
@@ -833,6 +835,8 @@ function buildConfig(
     },
     data: {
       completeness_ratio: form.completeness / 100,
+      min_coverage_ratio: form.minCoverage / 100,
+      minute_fallback: form.minuteFallback,
       require_limit_pool: true,
     },
     intraday_guard: {
@@ -959,6 +963,8 @@ export default function BacktestPage() {
   const [minBoardFills, setMinBoardFills] = useState(1)
   const [slippage, setSlippage] = useState(0)
   const [completeness, setCompleteness] = useState(90)
+  const [minCoverage, setMinCoverage] = useState(0)
+  const [minuteFallback, setMinuteFallback] = useState<"allow" | "forbid">("forbid")
   const [commission, setCommission] = useState(0.025)
   const [minCommission, setMinCommission] = useState(5)
   const [stamp, setStamp] = useState(0.05)
@@ -1008,6 +1014,8 @@ export default function BacktestPage() {
           maxPositions,
           maxHoldingDays,
           completeness,
+          minCoverage,
+          minuteFallback,
           commission,
           minCommission,
           stamp,
@@ -1031,6 +1039,8 @@ export default function BacktestPage() {
       allowAddOnEntryDay,
       slippage,
       completeness,
+      minCoverage,
+      minuteFallback,
       commission,
       minCommission,
       stamp,
@@ -1191,6 +1201,10 @@ export default function BacktestPage() {
     }
     if (execSignalMode === "minute_replay" && execLevel === "daily") {
       toast.error("分钟逐分钟重放必须选择分钟或自动撮合级别")
+      return
+    }
+    if (!Number.isFinite(minCoverage) || minCoverage < 0 || minCoverage > 100) {
+      toast.error("最低覆盖比例必须在 0～100% 之间")
       return
     }
     setRunning(true)
@@ -1652,7 +1666,7 @@ export default function BacktestPage() {
                     />
                   </div>
                   <div className="grid gap-1.5">
-                    <Label htmlFor="bt-complete" className="text-xs" title="低于该覆盖率的交易日仍按现有数据回测，并在结果中提示">完整度告警阈值 %</Label>
+                    <Label htmlFor="bt-complete" className="text-xs" title="低于该覆盖率的交易日仅在结果中告警">完整度告警阈值 %</Label>
                     <Input
                       id="bt-complete"
                       type="number"
@@ -1662,6 +1676,33 @@ export default function BacktestPage() {
                       onChange={(e) => setCompleteness(Number(e.target.value))}
                       className="h-8"
                     />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="bt-min-coverage" className="text-xs" title="低于该覆盖率的交易日直接跳过不交易；0 表示不跳过仅告警">最低覆盖比例 %</Label>
+                    <Input
+                      id="bt-min-coverage"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={minCoverage}
+                      onChange={(e) => setMinCoverage(Number(e.target.value))}
+                      className="h-8"
+                    />
+                  </div>
+                  <div className="col-span-2 grid gap-1.5">
+                    <Label htmlFor="bt-minute-fallback" className="text-xs">分钟缺失处理</Label>
+                    <Select
+                      id="bt-minute-fallback"
+                      value={minuteFallback}
+                      onChange={(v) => setMinuteFallback(v as "allow" | "forbid")}
+                      options={[
+                        { value: "forbid", label: "跳过缺分钟标的（不回退日线，默认）" },
+                        { value: "allow", label: "回退日线近似并告警（旧口径）" },
+                      ]}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      最低覆盖 0 表示只告警不跳过；非 0 时低于阈值的交易日整日跳过。分钟逐分钟重放始终跳过缺分钟标的。
+                    </p>
                   </div>
                   <div className="col-span-2 grid gap-1.5">
                     <Label htmlFor="bt-signal-mode" className="text-xs">信号时点</Label>
@@ -1685,13 +1726,13 @@ export default function BacktestPage() {
                       value={execLevel}
                       onChange={(v) => setExecLevel(v as "daily" | "minute" | "auto")}
                       options={[
-                        { value: "auto", label: "自动（有分钟数据用分钟，否则日线）" },
-                        { value: "minute", label: "分钟（缺数据回退日线并标注）" },
+                        { value: "auto", label: "自动（有分钟数据用分钟，否则按分钟缺失配置）" },
+                        { value: "minute", label: "分钟（缺数据按分钟缺失配置）" },
                         { value: "daily", label: "日线" },
                       ]}
                     />
                     <p className="text-[11px] text-muted-foreground">
-                      分钟级按当日逐分钟路径判断触发顺序与封板；缺少分钟数据时回退日线，结果会标注降级。
+                      分钟级按当日逐分钟路径判断触发顺序与封板；缺少分钟数据时按上方「分钟缺失处理」跳过或回退，并在结果中标注。
                     </p>
                   </div>
                   <div className="col-span-2 grid gap-1.5">
@@ -2007,6 +2048,28 @@ export default function BacktestPage() {
                   </>
                 ) : null}
 
+                {summary &&
+                (summary.participating_days != null ||
+                  summary.skipped_days != null ||
+                  summary.low_coverage_days != null ||
+                  summary.minute_missing_skipped_days != null ||
+                  summary.minute_missing_fallback_days != null) ? (
+                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                    <span>参与交易日 {summary.participating_days ?? 0}</span>
+                    <span>跳过 {summary.skipped_days ?? 0}</span>
+                    <span>低覆盖 {summary.low_coverage_days ?? 0}</span>
+                    <span>分钟缺失跳过 {summary.minute_missing_skipped_days ?? 0}</span>
+                    <span>分钟缺失回退 {summary.minute_missing_fallback_days ?? 0}</span>
+                    {summary.data_skipped_reasons
+                      ? Object.entries(summary.data_skipped_reasons).map(([key, value]) => (
+                          <span key={key} className="text-warning">
+                            {key} {value}
+                          </span>
+                        ))
+                      : null}
+                  </div>
+                ) : null}
+
                 <div className="mt-3 grid grid-cols-3 gap-1.5 sm:gap-2 lg:grid-cols-6">
                   <Metric
                     label="总收益"
@@ -2068,6 +2131,10 @@ export default function BacktestPage() {
                           : ""}
                         {run.config?.intraday_guard?.failed_board_stop
                           ? ` · 日内炸板熔断：打板成交≥${run.config.intraday_guard.min_board_fills ?? 1}笔后若炸板停止后续买入/加仓`
+                          : ""}
+                        {` · 分钟缺失：${run.config?.data?.minute_fallback === "allow" ? "回退日线并告警" : "跳过缺分钟标的"}`}
+                        {run.config?.data?.min_coverage_ratio
+                          ? ` · 最低覆盖 ${Math.round(run.config.data.min_coverage_ratio * 100)}%`
                           : ""}
                       </div>
                       {runRules.length > 0 ? (

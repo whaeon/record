@@ -69,6 +69,8 @@ export type BacktestConfig = {
   fees: BacktestFees
   data: {
     completeness_ratio: number
+    min_coverage_ratio?: number
+    minute_fallback?: "allow" | "forbid"
     require_limit_pool: boolean
   }
   intraday_guard?: BacktestIntradayGuard
@@ -98,6 +100,12 @@ export type BacktestSummary = {
   seal_continue_2_total: number
   skipped: Record<string, number>
   warnings: string[]
+  participating_days?: number
+  skipped_days?: number
+  low_coverage_days?: number
+  minute_missing_fallback_days?: number
+  minute_missing_skipped_days?: number
+  data_skipped_reasons?: Record<string, number>
 }
 
 export type BacktestRun = {

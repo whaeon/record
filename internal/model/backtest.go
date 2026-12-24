@@ -49,11 +49,23 @@ type BacktestFees struct {
 	Slippage       float64 `json:"slippage"`
 }
 
-// BacktestData controls which trading windows are eligible.
+// BacktestData controls which trading windows are eligible and how missing
+// minute data is handled.
 type BacktestData struct {
 	CompletenessRatio float64 `json:"completeness_ratio"`
-	RequireLimitPool  bool    `json:"require_limit_pool"`
+	// MinCoverageRatio is the hard minimum daily-bars coverage ratio for a
+	// trading day to participate; 0 disables hard skipping (warning only).
+	MinCoverageRatio float64 `json:"min_coverage_ratio"`
+	// MinuteFallback is allow|forbid. Forbid skips codes/days with missing
+	// minute bars instead of silently approximating with daily bars.
+	MinuteFallback   string `json:"minute_fallback"`
+	RequireLimitPool bool   `json:"require_limit_pool"`
 }
+
+const (
+	MinuteFallbackAllow  = "allow"
+	MinuteFallbackForbid = "forbid"
+)
 
 // BacktestFill carries the execution assumptions that are not prices or
 // conditions. Mode currently only supports "touch": a limit-up buy fills when
@@ -147,6 +159,13 @@ type BacktestSummary struct {
 	SealContinue2Total int            `json:"seal_continue_2_total"`
 	Skipped            map[string]int `json:"skipped"`
 	Warnings           []string       `json:"warnings"`
+	// Data completeness summary (T-143).
+	ParticipatingDays         int            `json:"participating_days"`
+	SkippedDays               int            `json:"skipped_days"`
+	LowCoverageDays           int            `json:"low_coverage_days"`
+	MinuteMissingFallbackDays int            `json:"minute_missing_fallback_days"`
+	MinuteMissingSkippedDays  int            `json:"minute_missing_skipped_days"`
+	DataSkippedReasons        map[string]int `json:"data_skipped_reasons,omitempty"`
 }
 
 // BacktestRun is one saved backtest execution.

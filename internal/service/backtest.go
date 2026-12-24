@@ -8,6 +8,7 @@ import (
 	"log"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/whaeon/record/internal/calendar"
@@ -246,6 +247,11 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	_ = s.runs.UpdateProgress(ctx, runID, 0, len(plan.eligible), "准备回测")
 	if len(plan.eligible) == 0 {
 		summary := baselineSummary(run.Config.Size.InitialCapital)
+		summary.SkippedDays = len(plan.daySkip)
+		summary.LowCoverageDays = plan.lowCoverageDays
+		if len(plan.dataSkippedReasons) > 0 {
+			summary.DataSkippedReasons = copyReasonCounts(plan.dataSkippedReasons)
+		}
 		summary.Warnings = append(summary.Warnings, plan.warning)
 		summary.Warnings = append(summary.Warnings, plan.warnings...)
 		_ = s.runs.UpdateDataVersions(ctx, runID, run.DataVersions)
@@ -259,6 +265,9 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	signalMode := run.Config.Execution.SignalMode
 	modeMinuteReplay := signalMode == model.SignalModeMinuteReplay
 	replayMissingDays := 0
+	participatingDays := 0
+	skippedDays := 0
+	runtimeSkippedReasons := map[string]int{}
 	usesPrevSeal := tradeRulesUseField(run.Config.Rules, "prev_strategy_seal_rate")
 	usesPrevDayState := tradeRulesUsePrevDayState(run.Config.Rules)
 	usesActualTurnover := tradeRulesUseField(run.Config.Rules, "free_float_turnover")
@@ -291,9 +300,16 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		}
 		if cur != nil && cur.Status == "cancelled" {
 			summary := engine.summary(plan)
+			applyDataSummary(&summary, plan, participatingDays, skippedDays, runtimeSkippedReasons, engine)
 			summary.Warnings = append(summary.Warnings, "运行被取消，结果为取消前已完成部分")
 			engine.persist(ctx, s.runs)
 			return s.runs.Finalize(ctx, runID, "cancelled", summary, "", nowISO(), engine.done, len(plan.eligible))
+		}
+		if reason := plan.daySkip[date]; reason != "" {
+			engine.markDataSkipDay(date, reason)
+			skippedDays++
+			_ = s.runs.UpdateProgress(ctx, runID, engine.done, len(plan.eligible), date)
+			continue
 		}
 		if usesPrevDayState {
 			prevDate := previousTradingDay(date)
@@ -318,6 +334,8 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 					lastLoadedInput = nil
 				}
 				engine.markMissingDay(date)
+				skippedDays++
+				runtimeSkippedReasons["no_daily_data"]++
 				continue
 			}
 			return ierr
@@ -341,6 +359,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		eligible := plan.eligible[date]
 		pool := hitPools[date]
 		engine.signalStarts = nil
+		engine.replayMissingDay = false
 		if eligible && modeMinuteReplay {
 			replayedPool, starts, minutes, missingDay, rerr := s.replayDaySignals(ctx, date, run.IR, plan, input)
 			if rerr != nil {
@@ -349,6 +368,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			if missingDay {
 				replayMissingDays++
 			}
+			engine.replayMissingDay = missingDay
 			pool = replayedPool
 			engine.signalStarts = starts
 			engine.MinuteLoader = replayMinuteLoader(minutes)
@@ -362,6 +382,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		} else {
 			engine.processDay(date, i, input, false, nil)
 		}
+		participatingDays++
 	}
 	engine.forceCloseLast(plan)
 	engine.touchLastDaily()
@@ -374,27 +395,64 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	if plan.warning != "" {
 		summary.Warnings = append(summary.Warnings, plan.warning)
 	}
+	applyDataSummary(&summary, plan, participatingDays, skippedDays, runtimeSkippedReasons, engine)
 	if replayMissingDays > 0 {
 		summary.Warnings = append(summary.Warnings, fmt.Sprintf(
-			"minute_replay：%d 个交易日缺少分钟数据，已跳过当日策略信号/交易（未回落日线）", replayMissingDays))
+			"minute_replay：%d 个交易日完全没有分钟数据，当日策略信号与交易已跳过（未回落日线）", replayMissingDays))
 	}
-	if engine.degradedDays > 0 {
-		if engine.RequireMinutes {
-			summary.Warnings = append(summary.Warnings, fmt.Sprintf(
-				"%d 个交易日存在缺少分钟数据的标的，已跳过其交易（未回落日线）", engine.degradedDays))
-		} else {
-			summary.Warnings = append(summary.Warnings, fmt.Sprintf("%d 个交易日缺少分钟数据，已回退日线近似", engine.degradedDays))
-		}
+	fallbackDays := len(engine.minuteMissingFallbackDays)
+	skippedMinuteDays := len(engine.minuteMissingSkippedDays)
+	if skippedMinuteDays > 0 {
+		summary.Warnings = append(summary.Warnings, fmt.Sprintf(
+			"%d 个交易日存在缺少分钟数据的标的，已跳过其交易（未回落日线，minute_fallback=forbid）", skippedMinuteDays))
+	}
+	if fallbackDays > 0 {
+		summary.Warnings = append(summary.Warnings, fmt.Sprintf(
+			"%d 个交易日缺少分钟数据，已按配置回退日线近似（minute_fallback=allow）", fallbackDays))
 	}
 	if usesActualTurnover {
 		if engine.MinuteLevel == "daily" {
 			summary.Warnings = append(summary.Warnings, "实际换手率在日线模式下按当日全天成交量近似，非盘中累计值")
-		} else if engine.degradedDays > 0 && !engine.RequireMinutes {
+		} else if fallbackDays > 0 {
 			summary.Warnings = append(summary.Warnings, "部分交易日缺少分钟数据，实际换手率在该日按全天成交量近似")
 		}
 	}
 	engine.persist(ctx, s.runs)
 	return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), engine.done, len(plan.eligible))
+}
+
+func copyReasonCounts(src map[string]int) map[string]int {
+	out := make(map[string]int, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func applyDataSummary(
+	summary *model.BacktestSummary,
+	plan *backtestPlan,
+	participatingDays, skippedDays int,
+	runtimeSkippedReasons map[string]int,
+	engine *backtestEngine,
+) {
+	if summary == nil {
+		return
+	}
+	summary.ParticipatingDays = participatingDays
+	summary.SkippedDays = skippedDays
+	summary.LowCoverageDays = plan.lowCoverageDays
+	reasons := copyReasonCounts(plan.dataSkippedReasons)
+	for k, v := range runtimeSkippedReasons {
+		reasons[k] += v
+	}
+	if len(reasons) > 0 {
+		summary.DataSkippedReasons = reasons
+	}
+	if engine != nil {
+		summary.MinuteMissingSkippedDays = len(engine.minuteMissingSkippedDays)
+		summary.MinuteMissingFallbackDays = len(engine.minuteMissingFallbackDays)
+	}
 }
 
 // resolveHitPools resolves the strategy's daily hit pool for every eligible
@@ -449,6 +507,11 @@ func (s *BacktestService) resolveHitPools(
 	if currentRevision {
 		need := make([]string, 0)
 		for _, date := range signalDates {
+			if reason := plan.daySkip[date]; reason != "" {
+				resolved[date] = map[string]bool{}
+				warnings = append(warnings, fmt.Sprintf("%s 因日线覆盖不足（%s）已跳过信号筛选", date, reason))
+				continue
+			}
 			list, perr := s.selection.metrics.Picks(ctx, run.StrategyID, date)
 			if perr != nil {
 				return nil, nil, perr
@@ -488,6 +551,11 @@ func (s *BacktestService) resolveHitPools(
 		for i, date := range signalDates {
 			if err := ctx.Err(); err != nil {
 				return nil, nil, err
+			}
+			if reason := plan.daySkip[date]; reason != "" {
+				resolved[date] = map[string]bool{}
+				warnings = append(warnings, fmt.Sprintf("%s 因日线覆盖不足（%s）已跳过信号筛选", date, reason))
+				continue
 			}
 			step := fmt.Sprintf("按修订 #%d 重新筛选命中池 %s (%d/%d)", run.RevisionID, date, i+1, len(signalDates))
 			_ = s.runs.UpdateProgress(ctx, runID, 0, len(plan.eligible), step)
@@ -733,13 +801,16 @@ func computeStrategySealRate(ir model.StrategyIR, input *SelectionInput) strateg
 // ---- planning ----
 
 type backtestPlan struct {
-	dates        []string
-	eligible     map[string]bool
-	windows      []int
-	maWindows    []int
-	eventWindows []int
-	warning      string
-	warnings     []string
+	dates              []string
+	eligible           map[string]bool
+	daySkip            map[string]string
+	dataSkippedReasons map[string]int
+	lowCoverageDays    int
+	windows            []int
+	maWindows          []int
+	eventWindows       []int
+	warning            string
+	warnings           []string
 }
 
 // backtestMinDailyBars is the minimum daily_bars coverage for a trading day to
@@ -748,9 +819,77 @@ type backtestPlan struct {
 // valid strategy-hit days when the whole market history is partial.
 const backtestMinDailyBars = 100
 
+type coverageClassification struct {
+	daySkip            map[string]string
+	dataSkippedReasons map[string]int
+	lowCoverageDays    int
+	warnThreshold      int
+	minThreshold       int
+	warnings           []string
+}
+
+func classifyDailyCoverage(dates []string, counts map[string]int, active int, data model.BacktestData) coverageClassification {
+	out := coverageClassification{
+		daySkip: map[string]string{}, dataSkippedReasons: map[string]int{},
+	}
+	warnThreshold := int(math.Ceil(float64(active) * data.CompletenessRatio))
+	if warnThreshold < 1 {
+		warnThreshold = 1
+	}
+	minThreshold := 0
+	if data.MinCoverageRatio > 0 {
+		minThreshold = int(math.Ceil(float64(active) * data.MinCoverageRatio))
+		if minThreshold < 1 {
+			minThreshold = 1
+		}
+	}
+	out.warnThreshold, out.minThreshold = warnThreshold, minThreshold
+	for _, date := range dates {
+		c := counts[date]
+		if c < warnThreshold || (minThreshold > 0 && c < minThreshold) {
+			out.lowCoverageDays++
+		}
+		reason := ""
+		if c < backtestMinDailyBars {
+			reason = "daily_bars_insufficient"
+		} else if minThreshold > 0 && c < minThreshold {
+			reason = "low_coverage"
+		}
+		if reason != "" {
+			out.daySkip[date] = reason
+			out.dataSkippedReasons[reason]++
+		}
+	}
+	if out.lowCoverageDays > 0 {
+		if minThreshold > 0 {
+			out.warnings = append(out.warnings, fmt.Sprintf(
+				"%d 个交易日全市场日线覆盖不足（告警阈值 %d%%=%d 行，最低覆盖 %d%%=%d 行）；低于最低覆盖的交易日已跳过",
+				out.lowCoverageDays, int(math.Round(data.CompletenessRatio*100)), warnThreshold,
+				int(math.Round(data.MinCoverageRatio*100)), minThreshold))
+		} else {
+			out.warnings = append(out.warnings, fmt.Sprintf(
+				"%d 个交易日的全市场日线覆盖低于告警阈值 %d%%（%d 行），已按现有数据回测（min_coverage_ratio=0 不跳过）",
+				out.lowCoverageDays, int(math.Round(data.CompletenessRatio*100)), warnThreshold))
+		}
+	}
+	if skipped := len(out.daySkip); skipped > 0 {
+		parts := make([]string, 0, len(out.dataSkippedReasons))
+		for reason, n := range out.dataSkippedReasons {
+			parts = append(parts, fmt.Sprintf("%s=%d", reason, n))
+		}
+		sort.Strings(parts)
+		out.warnings = append(out.warnings, fmt.Sprintf(
+			"因日线数据覆盖不足跳过 %d 个交易日（%s）", skipped, strings.Join(parts, ", ")))
+	}
+	return out
+}
+
 func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRun) (*backtestPlan, error) {
 	dates := tradingDaysBetween(run.From, run.To)
-	plan := &backtestPlan{dates: dates, eligible: map[string]bool{}}
+	plan := &backtestPlan{
+		dates: dates, eligible: map[string]bool{}, daySkip: map[string]string{},
+		dataSkippedReasons: map[string]int{},
+	}
 	if len(dates) == 0 {
 		plan.warning = "区间内没有交易日"
 		return plan, nil
@@ -772,10 +911,6 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 	if active <= 0 {
 		return nil, fmt.Errorf("%w: no active securities", ErrInvalidBacktest)
 	}
-	threshold := int(math.Ceil(float64(active) * run.Config.Data.CompletenessRatio))
-	if threshold < 1 {
-		threshold = 1
-	}
 	start := nthTradingDayBack(run.From, 5)
 	counts, err := s.ds.DailyBarCounts(ctx, start, run.To)
 	if err != nil {
@@ -788,13 +923,20 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 			return nil, err
 		}
 	}
-	lowCoverage := 0
+	cov := classifyDailyCoverage(dates, counts, active, run.Config.Data)
+	plan.daySkip = cov.daySkip
+	plan.dataSkippedReasons = cov.dataSkippedReasons
+	plan.lowCoverageDays = cov.lowCoverageDays
+	plan.warnings = append(plan.warnings, cov.warnings...)
 	for i, date := range dates {
 		if i+2 >= len(dates) {
 			continue
 		}
 		next1, next2 := dates[i+1], dates[i+2]
 		if counts[date] < backtestMinDailyBars || counts[next1] < backtestMinDailyBars || counts[next2] < backtestMinDailyBars {
+			continue
+		}
+		if plan.daySkip[date] != "" || plan.daySkip[next1] != "" || plan.daySkip[next2] != "" {
 			continue
 		}
 		prev := previousTradingDay(date)
@@ -805,27 +947,20 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 			continue
 		}
 		plan.eligible[date] = true
-		if counts[date] < threshold || counts[next1] < threshold || counts[next2] < threshold {
-			lowCoverage++
-		}
-	}
-	if lowCoverage > 0 {
-		plan.warnings = append(plan.warnings, fmt.Sprintf(
-			"%d 个交易日的全市场日线覆盖低于 %d%%（%d 行），已按现有数据回测",
-			lowCoverage, int(math.Round(run.Config.Data.CompletenessRatio*100)), threshold,
-		))
 	}
 	if len(plan.eligible) == 0 {
 		plan.warning = fmt.Sprintf("没有完整的 T/T+1/T+2 交易日（每日至少 %d 行）；请先补齐日线", backtestMinDailyBars)
 	}
 	run.DataVersions = map[string]any{
-		"active_securities": active,
-		"daily_bars_min":    backtestMinDailyBars,
-		"completeness":      run.Config.Data.CompletenessRatio,
-		"candidate_order":   "random",
-		"signal_mode":       run.Config.Execution.SignalMode,
-		"from":              run.From,
-		"to":                run.To,
+		"active_securities":  active,
+		"daily_bars_min":     backtestMinDailyBars,
+		"completeness":       run.Config.Data.CompletenessRatio,
+		"min_coverage_ratio": run.Config.Data.MinCoverageRatio,
+		"minute_fallback":    run.Config.Data.MinuteFallback,
+		"candidate_order":    "random",
+		"signal_mode":        run.Config.Execution.SignalMode,
+		"from":               run.From,
+		"to":                 run.To,
 	}
 	for _, dataset := range []string{"daily_bars", "limit_pool"} {
 		if dv, derr := s.dsSvc.DatasetVersion(ctx, dataset, run.To); derr == nil {
@@ -885,7 +1020,7 @@ func defaultBacktestConfig() model.BacktestConfig {
 			MaxTranches: 2, MaxPositions: 3, MinHoldingDays: 1, MaxHoldingDays: 5,
 		},
 		Fees:          model.BacktestFees{CommissionRate: 0.00025, MinCommission: 5, StampRate: 0.0005, TransferRate: 0.00001},
-		Data:          model.BacktestData{CompletenessRatio: 0.9, RequireLimitPool: true},
+		Data:          model.BacktestData{CompletenessRatio: 0.9, MinCoverageRatio: 0, MinuteFallback: model.MinuteFallbackForbid, RequireLimitPool: true},
 		IntradayGuard: model.BacktestIntradayGuard{MinBoardFills: 1},
 	}
 }
@@ -1054,6 +1189,9 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	if c.Data.CompletenessRatio <= 0 {
 		c.Data.CompletenessRatio = def.Data.CompletenessRatio
 	}
+	if c.Data.MinuteFallback == "" {
+		c.Data.MinuteFallback = model.MinuteFallbackForbid
+	}
 	return c
 }
 
@@ -1088,6 +1226,17 @@ func validateBacktestConfig(c model.BacktestConfig) error {
 	}
 	if c.Size.Lot < 1 {
 		return fmt.Errorf("%w: lot must be >= 1", ErrInvalidBacktest)
+	}
+	if c.Data.CompletenessRatio <= 0 || c.Data.CompletenessRatio > 1 {
+		return fmt.Errorf("%w: data.completeness_ratio must be in (0,1]", ErrInvalidBacktest)
+	}
+	if c.Data.MinCoverageRatio < 0 || c.Data.MinCoverageRatio > 1 {
+		return fmt.Errorf("%w: data.min_coverage_ratio must be in [0,1]", ErrInvalidBacktest)
+	}
+	switch c.Data.MinuteFallback {
+	case model.MinuteFallbackAllow, model.MinuteFallbackForbid:
+	default:
+		return fmt.Errorf("%w: data.minute_fallback must be allow or forbid", ErrInvalidBacktest)
 	}
 	if c.Size.DefaultPositionPct < 0 || c.Size.DefaultPositionPct > 1 {
 		return fmt.Errorf("%w: default_position_pct must be in [0,1]", ErrInvalidBacktest)
