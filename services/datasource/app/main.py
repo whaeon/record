@@ -88,6 +88,15 @@ def intraday() -> dict:
     return collector.status()
 
 
+@app.get("/intraday/snapshot")
+def intraday_snapshot() -> dict:
+    """In-progress minute bars for server-side live strategy evaluation."""
+    collector = get_collector(settings)
+    if collector is None:
+        return {"date": "", "bars": []}
+    return collector.snapshot()
+
+
 @app.get("/memberships")
 def memberships(date: str = "", limit: int = 6000) -> dict:
     """Security-pool membership intervals as they stood on ``date``.

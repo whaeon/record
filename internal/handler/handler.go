@@ -20,6 +20,7 @@ type Handler struct {
 	contact      *service.ContactService
 	membership   *service.MembershipService
 	payment      *service.PaymentService
+	execution    *service.ExecutionService
 	authn        *auth.CookieAuth
 }
 
@@ -54,6 +55,11 @@ func (h *Handler) SetMembershipService(membership *service.MembershipService) {
 // SetPaymentService wires payment orders, redemption and admin payment tools.
 func (h *Handler) SetPaymentService(payment *service.PaymentService) {
 	h.payment = payment
+}
+
+// SetExecutionService wires the manual execution queue and WebSocket dispatch.
+func (h *Handler) SetExecutionService(execution *service.ExecutionService) {
+	h.execution = execution
 }
 
 func (h *Handler) RegisterPublic(r *gin.Engine, a *auth.CookieAuth) {
@@ -127,6 +133,7 @@ func (h *Handler) Register(r *gin.Engine, mws ...gin.HandlerFunc) {
 	h.registerScheduler(api)
 	h.registerScreening(api)
 	h.registerBacktest(api)
+	h.registerExecution(api)
 	h.registerParseAdmin(api)
 }
 
@@ -437,6 +444,10 @@ func writeError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case errors.Is(err, service.ErrInvalidIR):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_ir"})
+	case errors.Is(err, service.ErrInvalidExecution):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+	case errors.Is(err, service.ErrExecutionFinal):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "invalid_state"})
 	case errors.Is(err, service.ErrInvalidDate),
 		errors.Is(err, service.ErrInvalidMetric),
 		errors.Is(err, service.ErrInvalidID),

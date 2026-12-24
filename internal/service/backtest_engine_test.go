@@ -46,22 +46,22 @@ func TestBacktestEngineEntryAddExit(t *testing.T) {
 	if engine.skipped["open_limit"] != 1 {
 		t.Fatalf("open-limit skips=%d", engine.skipped["open_limit"])
 	}
-	if _, ok := engine.positions["000001"]; !ok {
+	if _, ok := engine.Positions["000001"]; !ok {
 		t.Fatal("position not opened")
 	}
-	if engine.positions["000001"].Shares != 3000 {
-		t.Fatalf("first tranche shares=%d, want 3000", engine.positions["000001"].Shares)
+	if engine.Positions["000001"].Shares != 3000 {
+		t.Fatalf("first tranche shares=%d, want 3000", engine.Positions["000001"].Shares)
 	}
 
 	day2 := &SelectionInput{Bars: map[string]model.SelectionBar{
 		"000001": testBar("000001", 11.5, 12.1, 11.4, 12.1, 11),
 	}}
 	engine.processDay("2026-12-02", 1, day2, false, nil)
-	if engine.adds != 1 || engine.positions["000001"].Tranches != 2 {
-		t.Fatalf("adds=%d tranches=%d", engine.adds, engine.positions["000001"].Tranches)
+	if engine.adds != 1 || engine.Positions["000001"].Tranches != 2 {
+		t.Fatalf("adds=%d tranches=%d", engine.adds, engine.Positions["000001"].Tranches)
 	}
-	if engine.positions["000001"].Shares <= 3000 {
-		t.Fatalf("add did not increase shares: %d", engine.positions["000001"].Shares)
+	if engine.Positions["000001"].Shares <= 3000 {
+		t.Fatalf("add did not increase shares: %d", engine.Positions["000001"].Shares)
 	}
 
 	day3 := &SelectionInput{Bars: map[string]model.SelectionBar{
@@ -71,8 +71,8 @@ func TestBacktestEngineEntryAddExit(t *testing.T) {
 	if engine.sells != 1 {
 		t.Fatalf("sells=%d, want 1", engine.sells)
 	}
-	if len(engine.positions) != 0 {
-		t.Fatalf("position not closed: %v", engine.positions)
+	if len(engine.Positions) != 0 {
+		t.Fatalf("position not closed: %v", engine.Positions)
 	}
 	var clearOrder *model.BacktestOrder
 	for i := range engine.orders {
@@ -220,17 +220,17 @@ func TestPrevStrategySealRateRule(t *testing.T) {
 		"000001": testBar("000001", 10.4, 11, 10.3, 11, 10),
 	}}
 	e := newBacktestEngine(1, ir, cfg, plan)
-	e.prevStrategySealRate, e.hasPrevStrategySeal = 50, true
+	e.PrevStrategySealRate, e.HasPrevStrategySeal = 50, true
 	e.processDay("2026-12-01", 0, input, true, nil)
 	if e.buys != 0 {
 		t.Fatalf("below threshold buys = %d, want 0", e.buys)
 	}
-	e.hasPrevStrategySeal = false
+	e.HasPrevStrategySeal = false
 	e.processDay("2026-12-01", 0, input, true, nil)
 	if e.buys != 0 {
 		t.Fatalf("missing previous seal rate buys = %d, want 0", e.buys)
 	}
-	e.prevStrategySealRate, e.hasPrevStrategySeal = 60, true
+	e.PrevStrategySealRate, e.HasPrevStrategySeal = 60, true
 	e.processDay("2026-12-01", 0, input, true, nil)
 	if e.buys != 1 {
 		t.Fatalf("at threshold buys = %d, want 1", e.buys)
@@ -247,8 +247,8 @@ func TestPrevStrategySealRateGateCanReduce(t *testing.T) {
 	}
 	plan := &backtestPlan{dates: []string{"2026-12-01", "2026-12-02"}}
 	e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
-	e.cash = 100000
-	e.positions["000001"] = &btPosition{
+	e.Cash = 100000
+	e.Positions["000001"] = &btPosition{
 		Code: "000001", Name: "x", Board: "main", Shares: 1000, Cost: 10000, EntryCost: 10000,
 		Tranches: 1, EntryIndex: 0, LastAddIndex: -1, LastPrice: 10,
 		Lots: []btLot{{Date: "2026-12-01", Shares: 1000, Cost: 10000}},
@@ -256,10 +256,10 @@ func TestPrevStrategySealRateGateCanReduce(t *testing.T) {
 	input := &SelectionInput{Bars: map[string]model.SelectionBar{
 		"000001": {Code: "000001", Board: "main", PreClose: 10, Open: 10, High: 10.2, Low: 9.9, Close: 10},
 	}}
-	e.prevStrategySealRate, e.hasPrevStrategySeal = 30, true
+	e.PrevStrategySealRate, e.HasPrevStrategySeal = 30, true
 	e.processDay("2026-12-02", 1, input, false, nil)
-	if e.positions["000001"].Shares != 500 {
-		t.Fatalf("reduce with prev seal rate gate shares = %d, want 500", e.positions["000001"].Shares)
+	if e.Positions["000001"].Shares != 500 {
+		t.Fatalf("reduce with prev seal rate gate shares = %d, want 500", e.Positions["000001"].Shares)
 	}
 }
 
@@ -313,9 +313,9 @@ func TestIntradayFailedBoardGuardCountsAddsAndAllowsReduce(t *testing.T) {
 	}
 	plan := &backtestPlan{dates: []string{"2026-12-01", "2026-12-02"}}
 	e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
-	e.cash = 100000
+	e.Cash = 100000
 	for _, code := range []string{"000001", "000002"} {
-		e.positions[code] = &btPosition{
+		e.Positions[code] = &btPosition{
 			Code: code, Name: code, Board: "main", Shares: 1000, Cost: 10000, EntryCost: 10000,
 			Tranches: 1, EntryIndex: 0, LastAddIndex: -1, LastPrice: 10,
 			Lots: []btLot{{Date: "2026-12-01", Shares: 1000, Cost: 10000}},
@@ -329,12 +329,12 @@ func TestIntradayFailedBoardGuardCountsAddsAndAllowsReduce(t *testing.T) {
 	if e.adds != 1 || e.skipped["day_broken_board"] != 1 {
 		t.Fatalf("adds=%d broken_skips=%d, want 1/1", e.adds, e.skipped["day_broken_board"])
 	}
-	if e.positions["000001"].Shares <= 1000 || e.positions["000002"].Shares >= 1000 {
+	if e.Positions["000001"].Shares <= 1000 || e.Positions["000002"].Shares >= 1000 {
 		t.Fatalf("expected first add and both reductions preserved: %d/%d",
-			e.positions["000001"].Shares, e.positions["000002"].Shares)
+			e.Positions["000001"].Shares, e.Positions["000002"].Shares)
 	}
-	if e.positions["000002"].Tranches != 1 {
-		t.Fatalf("second add should be blocked, tranches=%d", e.positions["000002"].Tranches)
+	if e.Positions["000002"].Tranches != 1 {
+		t.Fatalf("second add should be blocked, tranches=%d", e.Positions["000002"].Tranches)
 	}
 }
 
@@ -349,16 +349,16 @@ func TestIntradayFailedBoardGuardMinuteBreak(t *testing.T) {
 		{TS: "10:00", Open: 10.9, High: 11, Low: 10.8, Close: 11},
 		{TS: "10:30", Open: 11, High: 11, Low: 10.95, Close: 11},
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	e.recordBoardFill(bar, "2026-12-01", 11, "minute", 1)
-	if e.dayBoardFills != 1 || !e.dayBoardBroken || !e.boardBuyBlocked() {
-		t.Fatalf("minute fill after break: fills=%d broken=%v blocked=%v", e.dayBoardFills, e.dayBoardBroken, e.boardBuyBlocked())
+	if e.DayBoardFills != 1 || !e.DayBoardBroken || !e.boardBuyBlocked() {
+		t.Fatalf("minute fill after break: fills=%d broken=%v blocked=%v", e.DayBoardFills, e.DayBoardBroken, e.boardBuyBlocked())
 	}
 
 	// A later fill at limit-up where all remaining minutes stay sealed does not
 	// count as broken.
 	e2 := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
-	e2.minuteLoader = func(string) ([]model.MinuteBar, bool) {
+	e2.MinuteLoader = func(string) ([]model.MinuteBar, bool) {
 		return []model.MinuteBar{
 			{TS: "09:30", Open: 10.5, High: 11, Low: 10.4, Close: 10.9},
 			{TS: "10:00", Open: 10.9, High: 11, Low: 10.8, Close: 11},
@@ -366,8 +366,8 @@ func TestIntradayFailedBoardGuardMinuteBreak(t *testing.T) {
 		}, true
 	}
 	e2.recordBoardFill(bar, "2026-12-01", 11, "minute", 1)
-	if e2.dayBoardFills != 1 || e2.dayBoardBroken || e2.boardBuyBlocked() {
-		t.Fatalf("sealed fill: fills=%d broken=%v blocked=%v", e2.dayBoardFills, e2.dayBoardBroken, e2.boardBuyBlocked())
+	if e2.DayBoardFills != 1 || e2.DayBoardBroken || e2.boardBuyBlocked() {
+		t.Fatalf("sealed fill: fills=%d broken=%v blocked=%v", e2.DayBoardFills, e2.DayBoardBroken, e2.boardBuyBlocked())
 	}
 }
 
@@ -391,8 +391,8 @@ func TestFullReduceSkipsSameDayAddAndReentry(t *testing.T) {
 		eligible: map[string]bool{"2026-12-02": true},
 	}
 	e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
-	e.cash = 90_000
-	e.positions["000001"] = &btPosition{
+	e.Cash = 90_000
+	e.Positions["000001"] = &btPosition{
 		Code: "000001", Name: "A", Board: "main", Shares: 1000, Cost: 10_000, EntryCost: 10_000,
 		Tranches: 1, EntryDate: "2026-12-01", EntryIndex: 0, LastAddIndex: -1, LastPrice: 10,
 		Lots: []btLot{{Date: "2026-12-01", Shares: 1000, Cost: 10_000}},
@@ -404,8 +404,8 @@ func TestFullReduceSkipsSameDayAddAndReentry(t *testing.T) {
 	if len(e.orders) != 1 || e.orders[0].Side != "reduce" || e.orders[0].Shares != 1000 {
 		t.Fatalf("orders = %+v, want only full reduce", e.orders)
 	}
-	if len(e.positions) != 0 {
-		t.Fatalf("positions = %+v, want empty after full reduce", e.positions)
+	if len(e.Positions) != 0 {
+		t.Fatalf("positions = %+v, want empty after full reduce", e.Positions)
 	}
 	if e.adds != 0 || e.buys != 0 {
 		t.Fatalf("adds=%d buys=%d, want 0/0", e.adds, e.buys)
@@ -413,8 +413,8 @@ func TestFullReduceSkipsSameDayAddAndReentry(t *testing.T) {
 	if e.skipped["sold_today"] != 1 {
 		t.Fatalf("sold_today skips = %d, want 1", e.skipped["sold_today"])
 	}
-	if len(e.daily) != 1 || e.daily[0].Cash != e.cash || e.daily[0].Equity != e.cash || e.daily[0].MarketValue != 0 {
-		t.Fatalf("daily after full reduce = %+v cash=%v, cash must stay conserved without orphan position", e.daily, e.cash)
+	if len(e.daily) != 1 || e.daily[0].Cash != e.Cash || e.daily[0].Equity != e.Cash || e.daily[0].MarketValue != 0 {
+		t.Fatalf("daily after full reduce = %+v cash=%v, cash must stay conserved without orphan position", e.daily, e.Cash)
 	}
 }
 
@@ -435,7 +435,7 @@ func TestAddGuardRejectsRemovedPosition(t *testing.T) {
 	if e.runGroup(orphan, bar, "2026-12-02", 1, 1, 11, 9, "add", map[string]int{}) {
 		t.Fatal("add must be skipped when the position is no longer held")
 	}
-	if len(e.orders) != 0 || e.cash != cfg.Size.InitialCapital {
-		t.Fatalf("orphan add mutated orders/cash: orders=%+v cash=%v", e.orders, e.cash)
+	if len(e.orders) != 0 || e.Cash != cfg.Size.InitialCapital {
+		t.Fatalf("orphan add mutated orders/cash: orders=%+v cash=%v", e.orders, e.Cash)
 	}
 }

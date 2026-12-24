@@ -310,6 +310,38 @@ func (s *DatasourceService) Capabilities(ctx context.Context) (json.RawMessage, 
 	return s.get(ctx, "/capabilities")
 }
 
+// IntradaySnapshot is the datasource collector's current in-progress minute
+// snapshot used by the server-side live execution engine.
+type IntradaySnapshot struct {
+	Date          string `json:"date"`
+	AsOf          string `json:"as_of"`
+	LastSuccessAt string `json:"last_success_at"`
+	Source        string `json:"source"`
+	Codes         int    `json:"codes"`
+	Bars          []struct {
+		Code   string   `json:"code"`
+		TS     string   `json:"ts"`
+		Open   float64  `json:"open"`
+		High   float64  `json:"high"`
+		Low    float64  `json:"low"`
+		Close  float64  `json:"close"`
+		Volume float64  `json:"volume"`
+		Amount *float64 `json:"amount"`
+	} `json:"bars"`
+}
+
+func (s *DatasourceService) IntradaySnapshot(ctx context.Context) (*IntradaySnapshot, error) {
+	raw, err := s.get(ctx, "/intraday/snapshot")
+	if err != nil {
+		return nil, err
+	}
+	var out IntradaySnapshot
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Routing proxies GET /routing (source order + breaker state).
 func (s *DatasourceService) Routing(ctx context.Context) (json.RawMessage, error) {
 	return s.get(ctx, "/routing")

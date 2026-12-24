@@ -110,15 +110,15 @@ func TestPositionAvailableShares(t *testing.T) {
 			{Date: "2026-12-10", Shares: 400},
 		},
 	}
-	if got := pos.availableShares("2026-12-10"); got != 200 {
+	if got := pos.AvailableShares("2026-12-10"); got != 200 {
 		t.Fatalf("available on 12-10 = %d, want 200 (T+1)", got)
 	}
-	if got := pos.availableShares("2026-12-11"); got != 600 {
+	if got := pos.AvailableShares("2026-12-11"); got != 600 {
 		t.Fatalf("available on 12-11 = %d, want 600", got)
 	}
 	pos.Lots = append(pos.Lots, btLot{Date: "2026-12-11", Shares: 100})
 	pos.Shares += 100
-	if got := pos.availableShares("2026-12-11"); got != 600 {
+	if got := pos.AvailableShares("2026-12-11"); got != 600 {
 		t.Fatalf("same-day add must stay locked, got %d", got)
 	}
 }

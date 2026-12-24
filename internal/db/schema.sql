@@ -232,3 +232,177 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_daily (
 	PRIMARY KEY (run_id, date),
 	FOREIGN KEY (run_id) REFERENCES __SCHEMA__.backtest_runs(id) ON DELETE CASCADE
 );
+
+-- 执行队列（T-142）：服务端保存人工确认单并通过 WebSocket 主动派发给本地
+-- Windows 同花顺半自动 Agent；服务端不直接连接券商，也不自动提交委托。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.execution_intents (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	code TEXT NOT NULL,
+	name TEXT NOT NULL DEFAULT '',
+	side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+	action TEXT NOT NULL DEFAULT '',
+	shares BIGINT NOT NULL CHECK (shares > 0),
+	price_mode TEXT NOT NULL DEFAULT 'limit' CHECK (price_mode IN ('limit', 'manual')),
+	limit_price DOUBLE PRECISION,
+	strategy_id INTEGER NOT NULL DEFAULT 0,
+	strategy_name TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	note TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT 'manual',
+	signal_key TEXT NOT NULL DEFAULT '',
+	config_id INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'received', 'filling', 'filled', 'skipped', 'failed', 'cancelled')),
+	message TEXT NOT NULL DEFAULT '',
+	filled_price DOUBLE PRECISION,
+	filled_shares BIGINT NOT NULL DEFAULT 0,
+	filled_fee DOUBLE PRECISION NOT NULL DEFAULT 0,
+	expires_at TEXT NOT NULL DEFAULT '',
+	created_by TEXT NOT NULL DEFAULT 'manual',
+	created_at TEXT NOT NULL,
+	acked_at TEXT NOT NULL DEFAULT '',
+	completed_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL
+);
+ALTER TABLE __SCHEMA__.execution_intents ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT '';
+ALTER TABLE __SCHEMA__.execution_intents ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE __SCHEMA__.execution_intents ADD COLUMN IF NOT EXISTS signal_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE __SCHEMA__.execution_intents ADD COLUMN IF NOT EXISTS config_id INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE __SCHEMA__.execution_intents ADD COLUMN IF NOT EXISTS filled_price DOUBLE PRECISION;
+ALTER TABLE __SCHEMA__.execution_intents ADD COLUMN IF NOT EXISTS filled_shares BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE __SCHEMA__.execution_intents ADD COLUMN IF NOT EXISTS filled_fee DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE __SCHEMA__.execution_intents ADD COLUMN IF NOT EXISTS expires_at TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_execution_intents_status ON __SCHEMA__.execution_intents (status, id);
+CREATE INDEX IF NOT EXISTS idx_execution_intents_created ON __SCHEMA__.execution_intents (id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_execution_intents_signal_key ON __SCHEMA__.execution_intents (signal_key) WHERE signal_key <> '';
+
+-- 实时策略配置：选择策略并绑定一套回测同源的交易规则/仓位/费用配置。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.execution_configs (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	strategy_id INTEGER NOT NULL UNIQUE,
+	strategy_name TEXT NOT NULL DEFAULT '',
+	enabled BOOLEAN NOT NULL DEFAULT FALSE,
+	price_mode TEXT NOT NULL DEFAULT 'limit' CHECK (price_mode IN ('limit', 'manual')),
+	config TEXT NOT NULL DEFAULT '{}',
+	live_params TEXT NOT NULL DEFAULT '{}',
+	backtest_run_id INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+ALTER TABLE __SCHEMA__.execution_configs ADD COLUMN IF NOT EXISTS live_params TEXT NOT NULL DEFAULT '{}';
+
+-- 实时持仓账本：成交回执记录实际成交价/数量后按与回测相同的 FIFO、T+1 规则记账。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.live_account (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	initial_capital DOUBLE PRECISION NOT NULL DEFAULT 100000,
+	cash DOUBLE PRECISION NOT NULL DEFAULT 100000,
+	risk_config TEXT NOT NULL DEFAULT '{}',
+	fee_config TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE __SCHEMA__.live_account ADD COLUMN IF NOT EXISTS risk_config TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE __SCHEMA__.live_account ADD COLUMN IF NOT EXISTS fee_config TEXT NOT NULL DEFAULT '';
+INSERT INTO __SCHEMA__.live_account (id, initial_capital, cash, updated_at)
+VALUES (1, 100000, 100000, '') ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.live_positions (
+	code TEXT PRIMARY KEY,
+	name TEXT NOT NULL DEFAULT '',
+	board TEXT NOT NULL DEFAULT '',
+	shares BIGINT NOT NULL DEFAULT 0,
+	cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+	tranches INTEGER NOT NULL DEFAULT 0,
+	entry_date TEXT NOT NULL DEFAULT '',
+	entry_index INTEGER NOT NULL DEFAULT 0,
+	last_add_index INTEGER NOT NULL DEFAULT -1,
+	last_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+	prev_sealed BOOLEAN NOT NULL DEFAULT FALSE,
+	lots TEXT NOT NULL DEFAULT '[]',
+	entry_cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+	realized DOUBLE PRECISION NOT NULL DEFAULT 0,
+	config_id INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE __SCHEMA__.live_positions ADD COLUMN IF NOT EXISTS config_id INTEGER NOT NULL DEFAULT 0;
+
+-- 实时成交流水：每笔人工确认成交一行，账本按流水顺序重放（支持更正/冲正）。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.live_trades (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	intent_id INTEGER NOT NULL DEFAULT 0,
+	code TEXT NOT NULL,
+	name TEXT NOT NULL DEFAULT '',
+	board TEXT NOT NULL DEFAULT '',
+	side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+	action TEXT NOT NULL DEFAULT '',
+	shares BIGINT NOT NULL CHECK (shares >= 0),
+	price DOUBLE PRECISION NOT NULL DEFAULT 0,
+	amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+	fee DOUBLE PRECISION NOT NULL DEFAULT 0,
+	realized_pnl DOUBLE PRECISION NOT NULL DEFAULT 0,
+	trade_date TEXT NOT NULL DEFAULT '',
+	config_id INTEGER NOT NULL DEFAULT 0,
+	source TEXT NOT NULL DEFAULT 'manual',
+	reversed BOOLEAN NOT NULL DEFAULT FALSE,
+	corrected BOOLEAN NOT NULL DEFAULT FALSE,
+	note TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.live_cash_flows (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	amount DOUBLE PRECISION NOT NULL,
+	note TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.live_trade_corrections (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	trade_id INTEGER NOT NULL,
+	old_shares BIGINT NOT NULL DEFAULT 0,
+	old_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+	old_fee DOUBLE PRECISION NOT NULL DEFAULT 0,
+	new_shares BIGINT NOT NULL DEFAULT 0,
+	new_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+	new_fee DOUBLE PRECISION NOT NULL DEFAULT 0,
+	reason TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+
+-- 盘中扫描日志：记录信号、跳过原因与数据质量异常，便于排查。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.live_scan_logs (
+	id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	scan_at TEXT NOT NULL,
+	trading_date TEXT NOT NULL DEFAULT '',
+	config_id INTEGER NOT NULL DEFAULT 0,
+	strategy_id INTEGER NOT NULL DEFAULT 0,
+	code TEXT NOT NULL DEFAULT '',
+	action TEXT NOT NULL DEFAULT '',
+	outcome TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	detail TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_scan_logs_created ON __SCHEMA__.live_scan_logs (id DESC);
+
+-- 盘中信号确认（ConfirmSeconds）：连续多轮看到同一信号才派发。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.live_pending_signals (
+	config_id INTEGER NOT NULL,
+	trading_date TEXT NOT NULL,
+	signal_key TEXT NOT NULL,
+	code TEXT NOT NULL DEFAULT '',
+	action TEXT NOT NULL DEFAULT '',
+	first_seen_at TEXT NOT NULL,
+	last_seen_at TEXT NOT NULL,
+	price DOUBLE PRECISION NOT NULL DEFAULT 0,
+	PRIMARY KEY (config_id, trading_date, signal_key)
+);
+
+-- 盘中当日风控状态（炸板计数），跨扫描轮次保留。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.live_guard_state (
+	config_id INTEGER NOT NULL,
+	trading_date TEXT NOT NULL,
+	day_board_fills INTEGER NOT NULL DEFAULT 0,
+	day_board_broken BOOLEAN NOT NULL DEFAULT FALSE,
+	updated_at TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (config_id, trading_date)
+);

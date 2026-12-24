@@ -304,7 +304,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			}
 			engine.setPreviousDayInput(prevDay, prevDate)
 		}
-		if engine.minuteLevel != "daily" {
+		if engine.MinuteLevel != "daily" {
 			s.installMinuteLoader(ctx, date, engine, hitPools[date])
 		}
 		input, ierr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows, plan.eventWindows)
@@ -335,8 +335,8 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 				prevDate = previousTradingDay(date)
 			}
 			prevRate := loadSealRate(prevDate)
-			engine.prevStrategySealRate = prevRate.Rate
-			engine.hasPrevStrategySeal = prevRate.Known
+			engine.PrevStrategySealRate = prevRate.Rate
+			engine.HasPrevStrategySeal = prevRate.Known
 		}
 		eligible := plan.eligible[date]
 		pool := hitPools[date]
@@ -363,7 +363,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		summary.Warnings = append(summary.Warnings, fmt.Sprintf("%d 个交易日缺少分钟数据，已回退日线近似", engine.degradedDays))
 	}
 	if usesActualTurnover {
-		if engine.minuteLevel == "daily" {
+		if engine.MinuteLevel == "daily" {
 			summary.Warnings = append(summary.Warnings, "实际换手率在日线模式下按当日全天成交量近似，非盘中累计值")
 		} else if engine.degradedDays > 0 {
 			summary.Warnings = append(summary.Warnings, "部分交易日缺少分钟数据，实际换手率在该日按全天成交量近似")
@@ -568,11 +568,11 @@ func (s *BacktestService) screenRevisionDate(
 func (s *BacktestService) installMinuteLoader(
 	ctx context.Context, date string, engine *backtestEngine, pool map[string]bool,
 ) {
-	codeSet := make(map[string]bool, len(pool)+len(engine.positions))
+	codeSet := make(map[string]bool, len(pool)+len(engine.Positions))
 	for code := range pool {
 		codeSet[code] = true
 	}
-	for code := range engine.positions {
+	for code := range engine.Positions {
 		codeSet[code] = true
 	}
 	codes := make([]string, 0, len(codeSet))
@@ -586,7 +586,7 @@ func (s *BacktestService) installMinuteLoader(
 			for _, code := range codes {
 				cache[code] = batch[code]
 			}
-			engine.minuteLoader = func(code string) ([]model.MinuteBar, bool) {
+			engine.MinuteLoader = func(code string) ([]model.MinuteBar, bool) {
 				bars, ok := cache[code]
 				if !ok {
 					return nil, false
@@ -597,7 +597,7 @@ func (s *BacktestService) installMinuteLoader(
 		}
 	}
 	cache := map[string][]model.MinuteBar{}
-	engine.minuteLoader = func(code string) ([]model.MinuteBar, bool) {
+	engine.MinuteLoader = func(code string) ([]model.MinuteBar, bool) {
 		if bars, ok := cache[code]; ok {
 			return bars, len(bars) > 0
 		}

@@ -31,10 +31,10 @@ func TestBacktestEntriesOnlyUseHitPool(t *testing.T) {
 	if e.buys != 1 {
 		t.Fatalf("buys = %d, want 1", e.buys)
 	}
-	if _, ok := e.positions["000001"]; !ok {
+	if _, ok := e.Positions["000001"]; !ok {
 		t.Fatal("pooled stock should be opened even though strategy IR was not re-evaluated")
 	}
-	if _, ok := e.positions["000002"]; ok {
+	if _, ok := e.Positions["000002"]; ok {
 		t.Fatal("non-pooled stock must not be opened")
 	}
 }
@@ -52,7 +52,7 @@ func TestBacktestMinuteLoaderOnlyRunsForHitPool(t *testing.T) {
 	minutes := []model.MinuteBar{
 		{TS: "09:30", Open: 10.4, High: 11, Low: 10.3, Close: 10.9, Volume: 100},
 	}
-	e.minuteLoader = func(code string) ([]model.MinuteBar, bool) {
+	e.MinuteLoader = func(code string) ([]model.MinuteBar, bool) {
 		loaded = append(loaded, code)
 		return minutes, true
 	}
@@ -79,7 +79,7 @@ func TestBacktestEmptyHitPoolSkipsEntryAndMinuteLoading(t *testing.T) {
 	}
 	e := newBacktestEngine(1, testBacktestIR(), cfg, plan)
 	loaded := false
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) {
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) {
 		loaded = true
 		return []model.MinuteBar{{TS: "09:30", Open: 10.4, High: 11, Low: 10.3, Close: 10.9}}, true
 	}

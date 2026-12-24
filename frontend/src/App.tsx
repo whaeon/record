@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { Banknote, BookMarked, CircleUserRound, Database, FlaskConical, History, Layers, LineChart, LogOut, Menu, MessageSquareText, NotebookPen, Target, Upload, UserCog } from "lucide-react"
+import { Banknote, BookMarked, CircleUserRound, Database, FlaskConical, History, Layers, LineChart, LogOut, Menu, MessageSquareText, NotebookPen, Send, Target, Upload, UserCog } from "lucide-react"
 import { getMe, logout, type Me } from "@/api/auth"
 import { APP_VERSION, checkVersion, type VersionCheckResult } from "@/api/versions"
 import { ConnectionBanner } from "@/components/connection-banner"
@@ -24,6 +24,7 @@ import { Login } from "@/pages/Login"
 import ReviewNotes from "@/pages/ReviewNotes"
 import TrackingPage from "@/pages/Tracking"
 import BacktestPage from "@/pages/Backtest"
+import ExecutionPage from "@/pages/Execution"
 import DatasourcePage from "@/pages/Datasource"
 import DatasetDetailPage from "@/pages/DatasetDetail"
 import CollectionRecordsPage from "@/pages/CollectionRecords"
@@ -49,6 +50,7 @@ function mobilePageTitle(pathname: string): string {
   if (pathname === "/" || pathname === "/chart") return "策略回顾"
   if (pathname === "/tracking") return "策略追踪"
   if (pathname === "/backtest") return "策略回测"
+  if (pathname === "/execution") return "执行队列"
   if (pathname === "/notes") return "复盘记录"
   if (pathname === "/datasource") return "数据健康"
   if (pathname === "/datasource/runs") return "采集记录"
@@ -70,6 +72,7 @@ const navGroups = [
       { to: "/", label: "策略回顾", icon: LineChart, end: true },
       { to: "/tracking", label: "策略追踪", icon: Target, end: false },
       { to: "/backtest", label: "策略回测", icon: FlaskConical, end: false },
+      { to: "/execution", label: "执行队列", icon: Send, end: true },
       { to: "/notes", label: "复盘记录", icon: NotebookPen, end: false },
     ],
   },
@@ -315,6 +318,7 @@ function App() {
                 <Route path="/chart" element={<ChartRedirect />} />
                 <Route path="/tracking" element={<TrackingPage />} />
                 <Route path="/backtest" element={<BacktestPage />} />
+                <Route path="/execution" element={<ExecutionPage />} />
                 <Route path="/notes" element={<ReviewNotes />} />
                 <Route path="/profile" element={<ProfilePage me={me} onMeChange={setMe} />} />
                 <Route path="/datasource" element={isAdmin ? <DatasourcePage /> : <Navigate to="/" replace />} />

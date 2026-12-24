@@ -27,3 +27,7 @@ services/datasource/data/
 # Cold daily_bars archives (Parquet). Data, not source.
 archive/*
 !archive/.gitkeep
+
+# Local Windows THS agent secrets/config (config.example.json is tracked)
+tools/ths-agent/config.json
+tools/ths-agent/__pycache__/

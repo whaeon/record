@@ -113,7 +113,7 @@ func TestSellSharesFIFO(t *testing.T) {
 			{Date: "2026-12-10", Shares: 200, Cost: 2000},
 		},
 	}
-	e.positions[pos.Code] = pos
+	e.Positions[pos.Code] = pos
 	e.sellShares(pos, "2026-12-11", 12, 150, "reduce", "tp", orderAudit{})
 
 	if pos.Shares != 150 {
@@ -191,8 +191,8 @@ func TestAddSkipsOneWordLimitUp(t *testing.T) {
 		}}},
 	}
 	e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
-	e.cash = 100000
-	e.positions["000001"] = &btPosition{
+	e.Cash = 100000
+	e.Positions["000001"] = &btPosition{
 		Code: "000001", Name: "x", Board: "main", Shares: 1000, Cost: 10000, EntryCost: 10000,
 		Tranches: 1, EntryIndex: 0, LastAddIndex: -1, PrevSealed: true, LastPrice: 11,
 		Lots: []btLot{{Date: "2026-12-10", Shares: 1000, Cost: 10000}},
@@ -202,8 +202,8 @@ func TestAddSkipsOneWordLimitUp(t *testing.T) {
 		"000001": {Code: "000001", Board: "main", PreClose: 10, Open: 11, High: 11, Low: 11, Close: 11},
 	}}
 	e.processDay("2026-12-11", 1, input, false, nil)
-	if e.adds != 0 || e.positions["000001"].Tranches != 1 {
-		t.Fatalf("adds=%d tranches=%d, want 0/1 on a one-word board", e.adds, e.positions["000001"].Tranches)
+	if e.adds != 0 || e.Positions["000001"].Tranches != 1 {
+		t.Fatalf("adds=%d tranches=%d, want 0/1 on a one-word board", e.adds, e.Positions["000001"].Tranches)
 	}
 	if e.skipped["open_limit"] != 1 {
 		t.Fatalf("open_limit skips=%d, want 1", e.skipped["open_limit"])
@@ -259,7 +259,7 @@ func TestGroupOrderClearBeforeAdd(t *testing.T) {
 		}}},
 	}
 	e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
-	e.positions["000001"] = &btPosition{
+	e.Positions["000001"] = &btPosition{
 		Code: "000001", Name: "x", Shares: 100, Cost: 1000, EntryCost: 1000,
 		Tranches: 1, EntryIndex: 0, LastAddIndex: -1,
 		Lots: []btLot{{Date: "2026-12-10", Shares: 100, Cost: 1000}},
@@ -271,7 +271,7 @@ func TestGroupOrderClearBeforeAdd(t *testing.T) {
 	if e.adds != 0 {
 		t.Fatalf("adds = %d, want 0 (clear has higher priority)", e.adds)
 	}
-	if _, ok := e.positions["000001"]; ok {
+	if _, ok := e.Positions["000001"]; ok {
 		t.Fatal("position should be cleared")
 	}
 }
@@ -283,7 +283,7 @@ func TestBuySharesCaps(t *testing.T) {
 	cfg.Size.MaxPositionPct = 0.3
 	cfg.Size.MaxTotalPct = 1
 	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
-	e.cash = 100_000
+	e.Cash = 100_000
 
 	// Default 50% would be 50k, capped by the 30% per-stock limit.
 	shares, amount, _, skip := e.buyShares(100_000, 10, nil, 0)
@@ -313,13 +313,13 @@ func TestBuySharesTotalCap(t *testing.T) {
 	cfg.Size.EquityPct = 0.5
 	cfg.Size.MaxTotalPct = 0.5
 	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
-	e.cash = 60_000 // 40k already invested
+	e.Cash = 60_000 // 40k already invested
 
 	shares, _, _, skip := e.buyShares(100_000, 10, nil, 0)
 	if skip != "" || shares != 1000 {
 		t.Fatalf("total cap: shares=%d skip=%s", shares, skip)
 	}
-	e.cash = 50_000 // fully invested
+	e.Cash = 50_000 // fully invested
 	shares, _, _, skip = e.buyShares(100_000, 10, nil, 0)
 	if shares != 0 || skip != "max_total" {
 		t.Fatalf("full exposure: shares=%d skip=%s", shares, skip)
@@ -338,7 +338,7 @@ func TestAddOnEntryDayFlag(t *testing.T) {
 	run := func(allow bool) int {
 		cfg.Size.AllowAddOnEntryDay = allow
 		e := newBacktestEngine(1, model.StrategyIR{}, cfg, plan)
-		e.positions["000001"] = &btPosition{
+		e.Positions["000001"] = &btPosition{
 			Code: "000001", Shares: 1000, Cost: 10_000, EntryCost: 10_000,
 			Tranches: 1, EntryIndex: 0, LastAddIndex: -1,
 			Lots: []btLot{{Date: "2026-12-10", Shares: 1000, Cost: 10_000}},
@@ -386,7 +386,7 @@ func TestMinuteFillOrdering(t *testing.T) {
 		{TS: "10:00", Open: 10.1, High: 10.6, Low: 10.1, Close: 10.5},
 		{TS: "14:00", Open: 10.5, High: 10.9, Low: 10.5, Close: 10.9},
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "pct_chg", Op: "gte", Value: 5.0},
 	}}}
@@ -408,7 +408,7 @@ func TestMinuteLockedLimitUp(t *testing.T) {
 		{TS: "09:30", Open: 11, High: 11, Low: 11, Close: 11},      // locked, cannot buy
 		{TS: "10:00", Open: 10.95, High: 11, Low: 10.9, Close: 11}, // opened, can buy at 11
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "at_limit_up", Op: "eq", Value: true},
 	}}}
@@ -423,13 +423,13 @@ func TestMinuteLockedLimitDown(t *testing.T) {
 	cfg.Execution.Level = "minute"
 	e := newBacktestEngine(1, model.StrategyIR{}, cfg, &backtestPlan{})
 	pos := &btPosition{Code: "000001", Shares: 100, Cost: 1000, EntryCost: 1000, Tranches: 1, EntryIndex: 0}
-	e.positions[pos.Code] = pos
+	e.Positions[pos.Code] = pos
 	bar := model.SelectionBar{Code: "000001", Board: "main", PreClose: 10, Open: 9, High: 9.2, Low: 9, Close: 9.1}
 	minutes := []model.MinuteBar{
 		{TS: "09:30", Open: 9, High: 9, Low: 9, Close: 9},           // locked at limit-down
 		{TS: "10:00", Open: 9.05, High: 9.2, Low: 9.05, Close: 9.1}, // opened
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	rule := model.TradeActionRule{Action: "clear", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "holding_days", Op: "gte", Value: 1.0},
 	}}}
@@ -446,7 +446,7 @@ func TestMinuteDegraded(t *testing.T) {
 		{Field: model.FieldPctChg, Op: "gte", Value: -100.0},
 	}}
 	e := newBacktestEngine(1, ir, cfg, &backtestPlan{})
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return nil, false }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return nil, false }
 	bar := model.SelectionBar{Code: "000001", Board: "main", PreClose: 10, Open: 10.2, High: 10.5, Low: 10, Close: 10.4}
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "at_limit_up", Op: "eq", Value: true},
@@ -454,7 +454,7 @@ func TestMinuteDegraded(t *testing.T) {
 	if res := e.minuteFill(nil, bar, 0, rule, 11, 9, true); res.OK || !res.Degraded {
 		t.Fatalf("degraded = %v/%v, want false/true", res.OK, res.Degraded)
 	}
-	if !e.degradedCodes["000001"] {
+	if !e.DegradedCodes["000001"] {
 		t.Fatal("degraded code not recorded")
 	}
 }

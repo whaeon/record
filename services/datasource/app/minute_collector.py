@@ -511,6 +511,47 @@ class IntradayCollector:
                 "reconcile": self._reconcile,
             }
 
+    def snapshot(self) -> dict[str, Any]:
+        """Current in-progress minute bars plus freshness/coverage metadata."""
+        with self._lock:
+            state = self._day
+            aggregator = state.aggregator
+            day = state.day
+            source = self._last_source
+            codes = self._last_codes
+            last_success_at = self._last_success_at
+            as_of = self._now_iso()
+        if aggregator is None:
+            return {
+                "date": day or datetime.now(MARKET_TZ).date().isoformat(),
+                "as_of": as_of,
+                "last_success_at": last_success_at,
+                "source": source,
+                "codes": codes,
+                "bars": [],
+            }
+        bars = []
+        for bar in aggregator.open_bars():
+            ts = bar.get("ts")
+            bars.append({
+                "code": bar["code"],
+                "ts": ts.strftime("%H:%M") if hasattr(ts, "strftime") else str(ts),
+                "open": bar["open"],
+                "high": bar["high"],
+                "low": bar["low"],
+                "close": bar["close"],
+                "volume": bar["volume"],
+                "amount": bar.get("amount"),
+            })
+        return {
+            "date": day,
+            "as_of": as_of,
+            "last_success_at": last_success_at,
+            "source": source,
+            "codes": codes,
+            "bars": bars,
+        }
+
     def replay_day(self, day: str, spool: Spool | None = None) -> int:
         """Rebuild one day from the spool (offline recompute)."""
         source = spool or self.spool

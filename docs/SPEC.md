@@ -48,6 +48,7 @@
 - K 线：lightweight-charts（T-79 引入，仅用于个股日 K 线）
 - Markdown：react-markdown + remark-gfm + remark-breaks；预览区使用 @tailwindcss/typography 的 prose 类
 - 图标：lucide-react
+- WebSocket：`github.com/gorilla/websocket` v1.5.3（执行队列服务端主动推送）
 - 桌面壳（PAUSED）：Wails v2
 
 ### 活跃（数据源服务）
@@ -71,6 +72,12 @@
 - 健康检查：`GET /healthz`（数据库不可用返回 503）
 - 管理界面：主应用前端 `/parse-admin`（已实现·T-117，经主应用 `/api/admin/parse/*` 代理）
 
+### 活跃（Windows 执行 Agent）
+- 位置：`tools/ths-agent/`，独立运行在用户 Windows 本机，不并入主应用/数据源/解析服务进程
+- 运行环境：Python 3.11+（Windows）；依赖 `websockets`、`pynput`、`pyperclip`、`pywin32`（版本锁定见 `tools/ths-agent/requirements.txt`）
+- 职责：通过 `GET /api/execution/ws` 长连接接收服务端主动推送的执行单；全局热键激活同花顺远航版，用快捷键 + 剪贴板填代码/价格/数量，停在最终提交前由人工确认；只回执状态，不连接券商、不保存券商账号密码、不自动提交委托
+- 配置：`tools/ths-agent/config.json`（不提交仓库，模板见 `config.example.json`；`token` 可留空，启动时交互式登录获取）
+
 ### 已弃用
 - SQLite（含 `modernc.org/sqlite`、`mattn/go-sqlite3`）
 - 项目根目录 `data.db` / `%APPDATA%\TradeReview\data.db` 作为主库
@@ -88,6 +95,8 @@ Echo / Ent / MongoDB / Ant Design / MUI / Chakra / 任何 WYSIWYG 富文本编�
 6. 数据导入：独立页面 `/import`（数据分组），上传通达信日线（`.day`）与分钟线（`.lc1`/`.lc5`）文件、ZIP 或选择文件夹（`webkitdirectory`，递归收集通达信文件），创建后台导入作业并轮询进度；结果按文件展示新增/更新/跳过与失败原因，可查看最近导入记录。日线默认只补缺、可切覆盖；分钟线始终按 `(code, ts)` 覆盖；上传阶段用 `XMLHttpRequest.upload.onprogress` 显示整体百分比与逐文件状态（等待/上传中/已上传，按提交顺序与累计字节估算），上传完成后切换为服务端解析进度
 7. 解析服务（已实现·T-115/T-116）：独立进程 `services/parser`，负责策略正文 → 统一条件 AST、版本化语法/词条、未识别片段与截断样本收集、管理 API；不访问行情、不执行选股/回测；发布语法版本热加载，不重编主应用。主应用策略新增/修订与解析预览经 `PARSER_URL` 调用 `POST /parse`，保存时 `record=true`、预览时 `record=false`；普通用户只输入策略内容，不维护词条；未识别内容由维护者在 `/parse-admin`（已实现·T-117）管理界面查看并维护平台级语法版本。
 8. 统一条件核心（已实现·T-113/T-114）：主应用维护字段注册表与共享条件 AST 校验/解释/求值；选股执行器与回测交易规则执行器分域复用；前端选股 IR 编辑器与回测交易规则编辑器的字段、操作符、值控件、板块与清算时点限制统一从 `GET /api/ir/schema` 动态渲染，不再手写字段/操作符清单。详见 `docs/PARSER.md`。
+9. 执行队列与实时买卖（个人自用）：Web 页面 `/execution` 管理手动待执行单与盘中策略信号（代码、名称、方向/动作、数量、限价/手填价格、原因/备注、有效期），查看本地 Windows Agent 在线数、盘中引擎状态/数据新鲜度、实时持仓账本、成交流水/更正与扫描日志；可撤销未完成单、记录人工确认的实际成交价/累计成交数量/实际费用（支持分笔部分成交），可更正或冲正流水并重算账本，可手工出入金并留痕；页面轮询扫描日志对新信号/扫描异常弹站内 toast，并可选用浏览器桌面通知；服务端通过 WebSocket 主动推送执行单与状态变更，Agent 连接/重连时补发未完成清单，不做定时轮询；仅承载人工确认的半自动填单，不自动连接或提交券商委托。
+10. 共享买卖引擎（`internal/trade`）：回测与实时执行共用同一层纯交易内核，包含涨跌停价/封板判断、交易条件上下文与规则求值、价格求解与分钟撮合、买卖数量/仓位上限/费用计算、FIFO 持仓批次/T+1 可用份额与成交校验记账。回测只负责历史数据、命中池、日期循环与持久化；实时执行只负责盘中数据组装、策略命中池、账户级风控/信号限额、生成执行单与回执入账。回测把完整历史 K 线传入内核并按计划立即应用成交；实时盘中只把截至当前时刻的当日部分行情/当前分钟快照传入同一内核，不读取未来数据；实际成交入账拒绝负现金与 T+1 超卖，按 `live_trades` 流水重放重算 FIFO/费用/持仓，支持分笔部分成交和更正/冲正。
 
 ## 后端分层
 - 主应用：handler（路由与参数校验） / service（业务与计算） / repository（数据访问）
@@ -157,6 +166,8 @@ src/pages, src/components, src/api；设计 tokens 实现在 `src/index.css`，�
 - 建表脚本参数化：传入 schema 名执行，repository 不硬编码 schema 名；请求级 `search_path` 指向当前登录用户的 `user_<id>` schema，数据访问走当前请求绑定的连接，跨用户 id 查询不可见（返回 404/空结果）。后台用户任务使用独立任务上下文（不继承 HTTP 请求上下文）显式绑定目标用户 schema。
 - 启动引导与迁移：`Bootstrap` 创建/迁移 `public.users` 与 `public.user_identities`；旧单用户库中已有用户升级为 `admin`；遍历全部用户创建/补齐 `user_<id>` schema 与全部业务表；策略 IR 迁移、快照版本迁移与 IR 修复同样遍历全部用户 schema 并保持幂等。默认管理员缺失时由 `INITIAL_USERNAME` / `INITIAL_PASSWORD` 创建，`password_hash` 为空时写入 bcrypt。
 - 认证中间件：除 `POST /api/login` 外全部 `/api/*` 需登录；支持 Web Cookie `sid` 与 API `Authorization: Bearer <token>`；禁用用户、删除用户、token 过期或 `token_version` 不匹配均立即拒绝（401）。密码修改成功后递增 `token_version` 并清除 Cookie，旧 Cookie/token 立即失效。handler / service 业务逻辑不感知认证方式。
+- 执行队列与实时买卖：`execution_intents` / `execution_configs` / `live_account` / `live_positions` 属于用户 schema，按当前登录用户隔离；本地 Agent 使用该用户的 Bearer token 鉴权 WebSocket 长连接，服务端按 `userID` 维护进程内连接表并主动推送（连接/重连先发 `snapshot` 未完成单，新建/状态变更发 `intent`）；Web 端 `/execution` 调用普通登录 API 管理该用户队列、盘中策略配置与实时账本。
+- 交易内核分层：`internal/trade` 是与数据库/HTTP/WebSocket 无关的共享买卖引擎；`internal/service/backtest_engine.go` 与 `backtest_rules.go` 为回测适配器，`internal/service/live.go` 为盘中扫描适配器；`internal/service/execution_ledger.go` 负责人工成交回执入账。回测适配器不得重新复制价格求解/仓位数/费用规则，实时适配器不得自行实现另一套买卖条件判断。
 - 权限矩阵与统一权限中间件：
   - 管理员（`role=admin`）：公共数据采集/导入/调度、数据健康/覆盖台账/回填与自动补齐、解析维护、用户管理，以及全部普通用户能力。对应路由组：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（仅 `GET /api/datasource/metadata` 对所有登录用户开放，用于数据集展示元数据）。
   - 普通用户（`role=user`）：策略、指标、追踪、筛选任务、回测、复盘、个人导出与设置、行情/个股只读查询。
@@ -491,6 +502,56 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - 变更（T-71）：新增 `failed_unit_keys`，失败批次可单独重试；`daily_bars` 改为区间代码批单元
 
 ### review_notes（复盘记录）［已确认］
+
+### execution_intents（执行队列，用户 schema）［已实现］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+- code TEXT NOT NULL　—— 6 位股票代码
+- name TEXT NOT NULL DEFAULT ''　—— 股票名称（可空，Agent 仅展示）
+- side TEXT NOT NULL　—— `buy` / `sell`
+- action TEXT NOT NULL DEFAULT 'manual'　—— 动作：`manual` / `open` / `add` / `reduce` / `clear`
+- source TEXT NOT NULL DEFAULT 'manual'　—— 来源：`manual`（手动/Web/AI 外部创建）/ `live`（服务端盘中策略信号）
+- shares BIGINT NOT NULL　—— 计划股数（正整数）
+- price_mode TEXT NOT NULL DEFAULT 'limit'　—— `limit`（限价）/ `manual`（Agent 留空手填）
+- limit_price DOUBLE PRECISION　—— 限价（元，可空；`limit` 模式必填）
+- strategy_id INTEGER NOT NULL DEFAULT 0 / strategy_name TEXT NOT NULL DEFAULT ''　—— 来源策略（可空）
+- reason TEXT NOT NULL DEFAULT '' / note TEXT NOT NULL DEFAULT ''　—— 触发原因与队列备注
+- config_id INTEGER NOT NULL DEFAULT 0　—— 盘中策略配置 id（`live` 信号使用，决定记账费率与配置来源）
+- signal_key TEXT NOT NULL DEFAULT ''　—— 盘中信号幂等键（`live:<config_id>:<date>:<code>:<action>:<rule_id>`，重发/重新报价追加 `:r<attempt>`）；唯一索引仅约束非空值，避免同一信号重复派发
+- status TEXT NOT NULL DEFAULT 'pending'　—— `pending` / `received` / `filling` / `filled` / `skipped` / `failed` / `cancelled`；`filled_shares` 累计成交达到计划股数时才进入终态 `filled`，部分成交保持 `filling`
+- message TEXT NOT NULL DEFAULT ''　—— Agent/系统回执消息（TTL 过期取消记 `expired`）
+- filled_price DOUBLE PRECISION　—— 人工确认成交时的累计加权平均实际成交价（可空；未传入时用限价兜底，手填价格模式必须传实际价）
+- filled_shares BIGINT NOT NULL DEFAULT 0　—— 累计实际成交数量（分笔回执为累计口径，支持部分成交；0 表示未记录）
+- filled_fee DOUBLE PRECISION NOT NULL DEFAULT 0　—— 累计实际费用（分笔回执累加；未传入按账户/策略费率计算）
+- expires_at TEXT NOT NULL DEFAULT ''　—— 限价单有效期（RFC3339；非空且到期的未完成单由盘中循环/手动扫描置 `cancelled` + `expired`）
+- created_by TEXT NOT NULL DEFAULT 'manual'　—— 创建人用户名 / `manual` / `live`
+- created_at / acked_at / completed_at / updated_at TEXT　—— RFC3339 时间；未发生为空字符串
+- 规则：单用户队列按 id 倒序展示；终态不可再变更；创建不自动提交任何券商委托，只用于本地 Agent 半自动填单
+
+### execution_configs（盘中策略配置，用户 schema）［已实现］
+- id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+- strategy_id INTEGER NOT NULL UNIQUE　—— 对应 `strategies.id`
+- strategy_name TEXT NOT NULL DEFAULT ''
+- enabled BOOLEAN NOT NULL DEFAULT FALSE　—— 是否参与盘中信号扫描
+- price_mode TEXT NOT NULL DEFAULT 'limit'　—— 信号执行单价格方式：`limit`（用交易引擎计算价）/ `manual`
+- config TEXT NOT NULL DEFAULT '{}'　—— 与回测同形的 `BacktestConfig`（规则/仓位/费用/风控/撮合级别）
+- live_params TEXT NOT NULL DEFAULT '{}'　—— 盘中参数 JSON（`LiveParams`）：`eval_mode`（`snapshot`/`bar`/`minute`，缺省 `snapshot`）、`no_open_before`（默认 09:30）、`no_open_after`（默认 14:57）、`open_eval_until`（默认 09:35）、`close_eval_from`（默认 14:57）、`confirm_seconds`（信号持续确认秒数）、`max_signals_per_round`（默认 20）、`max_signals_per_day`（默认 50）、`max_triggers_per_code_per_day`（默认 1）、`cooldown_seconds`、`retrigger_cancelled`、`order_ttl_seconds`、`requote_enabled`、`max_chase_slippage_pct`（默认 1）、`daily_max_opens`、`add_min_interval_minutes`、`capital_weight`（默认 1，策略资金权重 (0,1]）、`priority`（大者先扫描）、`boards`（空=全部）、`exclude_st`、`min_list_days`、`max_price`、`min_price`
+- backtest_run_id INTEGER NOT NULL DEFAULT 0　—— 配置复制来源的回测运行 id（0=默认模板）
+- created_at / updated_at TEXT
+- 规则：保存时校验并规范化回测配置与 `live_params`（非法 400）；不传 config/backtest_run_id/live_params 时保留已有值；只修改 enabled/price_mode 不覆盖已保存规则与参数
+
+### live_account / live_positions（实时持仓账本，用户 schema）［已实现］
+- `live_account`：单行 `id=1`，含 `initial_capital`（初始资金，默认 100000）、`cash`（可用现金）、`risk_config`（账户级硬约束 JSON，默认 `{}`）、`fee_config`（账户级费率 JSON，空表示沿用策略/默认费率）、`updated_at`；首次访问自动创建
+- `risk_config`（`LiveRiskConfig`，0/空=不额外限制）：`max_total_pct`、`max_position_pct`、`max_positions`、`min_cash_reserve_pct`、`daily_max_buy_amount`、`daily_max_buy_count`、`daily_max_loss`、`max_consecutive_losses`、`max_order_amount`、`max_order_shares`、`price_deviation_pct`、`no_open_before`、`no_open_after`
+- `fee_config`（`BacktestFees`）：`commission_rate`、`min_commission`、`stamp_rate`、`transfer_rate`、`slippage`；设置后覆盖策略/默认费率用于实际成交费用计算
+- `live_positions`：`code` 主键，含 `name, board, shares, cost, tranches, entry_date, entry_index, last_add_index, last_price, prev_sealed, lots`（JSON 批次数组 `{Date, Shares, Cost}`）、`entry_cost, realized, config_id, updated_at`；`config_id` 记录建仓策略配置用于策略资金权重/敞口统计
+- `live_trades`：实时成交流水（每笔实际成交一口，含 `intent_id, code, name, board, side, action, shares, price, amount, fee, realized_pnl, trade_date, config_id, source, reversed, corrected, note, created_at, updated_at`）
+- `live_cash_flows`：手工出入金流水（`id, amount` 正入负出, `note, created_at`）；入账/更正重放时与 `live_trades` 按时间交错应用，出金导致现金为负则拒绝并回滚
+- `live_trade_corrections`：更正审计（`trade_id, old_shares, old_price, old_fee, new_shares, new_price, new_fee, reason, created_at`）
+- `live_scan_logs`：盘中扫描日志（`scan_at, trading_date, config_id, strategy_id, code, action, outcome`=`created`/`skipped`/`error`、`reason` 如 `stale`/`low_coverage`/`active_intent`/`no_cash`/`max_positions`/`t1_locked`/`pending_confirmation`/`cooldown` 等、`detail`、`created_at`）；相同跳过原因按配置+股票+原因 60 秒内去重
+- `live_pending_signals`：`confirm_seconds` 信号的待确认记录（主键 `config_id, trading_date, signal_key`，`first_seen_at/last_seen_at/price`）；本轮未再出现即清理
+- `live_guard_state`：跨扫描保留的当日炸板风控状态（主键 `config_id, trading_date`，`day_board_fills, day_board_broken`），根据当日实际买入成交与当前行情重建/落库
+- 记账规则：实际成交回执/更正在同一事务内写入或更新 `live_trades`（手工出入金写入 `live_cash_flows`），随后按时间顺序用共享 `trade.Engine.ApplyExecutionChecked` 重放全账本（含出入金）：买入校验现金充足（金额+费用不得使现金为负），卖出校验持仓与 T+1（批次成交日早于卖出日才可卖）；按 FIFO 成本、佣金/最低佣金/过户费/印花税计算并物化现金与持仓；重复累计数量不重复记账；更正支持改价/改数量/改费用，数量 0 为冲正作废；重放失败（如改后现金不足或 T+1 超卖）整笔回滚 409 `fill_rejected`；重置账本清空持仓/流水/更正/出入金/风控状态并把现金恢复为初始资金（保留 `risk_config`/`fee_config`）
+- 盘中持仓 `entry_index` 使用自 2020-01-01 起的交易日序号，持有天数 = 当日交易日序号 − entry_index，与回测 `holding_days` 同口径；每次扫描更新持仓 `last_price`，并在交易日开始时按上一交易日收盘封板状态刷新 `prev_sealed`（当日新开仓保持 false，下一交易日起取前一交易日收盘封板）
 
 ### 派生指标（不存库，后端实时计算）
 - 摸板总数 touch_count = limit_up_count + failed_limit_count（不存库）
@@ -1128,6 +1189,33 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - POST /api/payments/wechat/notify ［已实现·T-137］　公开（微信支付回调，无需登录）；原始 body 验签（`Wechatpay-Timestamp/Nonce/Signature`，时间窗 5 分钟）、AES-256-GCM 解密资源；`TRANSACTION.SUCCESS` 校验 appid/mchid/金额后幂等发货，`REFUND.SUCCESS/ABNORMAL/CLOSED` 更新退款与订单；成功 200 `{code:"SUCCESS", message:"成功"}`，验签/参数/金额不匹配 400 `{code:"FAIL", message}`，处理失败 5xx 供微信重试；不写日志中的密钥/完整回调敏感字段
 - 鉴权与权限：除 `POST /api/login`、`GET /api/registration`、`POST /api/register`、`GET /api/version/check`、`GET /api/miniprogram/auth/config`、`POST /api/miniprogram/auth/wechat/login`、`GET /api/legal/docs`、`GET /api/legal/docs/:key`、`POST /api/contact/messages`、`GET /api/membership/plans`、`GET /api/membership/products`、`GET /api/membership/payment/config`、`POST /api/payments/wechat/notify`、`GET /api/indices`、`GET /api/indices/:symbol/bars`、`GET /api/miniprogram/public/dates`、`GET /api/miniprogram/public/overview`、`GET /api/miniprogram/public/market`、`GET /api/miniprogram/public/stocks/search`、`GET /api/miniprogram/public/stocks/:code`、`GET /api/miniprogram/public/stocks/:code/bars` 外全部 `/api/*` 需登录；Bearer 头优先于 Cookie；未登录/过期/被禁用/token_version 失效统一 401；普通用户访问管理员路由返回 403 `forbidden`。管理员专属路由：`/api/admin/*`、`/api/schedule/*`、`/api/datasource/*`（`GET /api/datasource/metadata` 除外，对所有登录用户开放）。前端导航按 `role` 隐藏管理员分组与路由；普通用户仅可见复盘与个人导出/主题等设置入口
 
+### 执行队列与实时买卖（execution / live）［已实现］
+- 数据模型见「数据模型」；执行单状态机：`pending`（待 Agent 接收）→ `received`（Agent 已接收）→ `filling`（已填单待人工确认/部分成交）→ `filled` / `skipped` / `failed`，任一未完成状态可 `cancelled`；`filled_shares` 累计达到计划股数才为终态 `filled`，部分成交保持 `filling`；`filled`/`skipped`/`failed`/`cancelled` 为终态，终态不可再变更（同状态 `filled` ack 幂等，不重复记账）。
+- GET  /api/execution/intents?limit=&active= ［已实现］　需登录；`limit` 1..500 缺省 100；`active=1` 仅返回 `pending/received/filling`；返回 `{items:[ExecutionIntent], agent_online}`，`ExecutionIntent` 含 `id, code, name, side, action, source, shares, price_mode, limit_price, strategy_id, strategy_name, reason, note, config_id, signal_key?, status, message, filled_price, filled_shares, filled_fee, expires_at, created_by, created_at, acked_at, completed_at, updated_at`；按 id 倒序；`agent_online` 为当前用户已连接的 Agent 数。
+- POST /api/execution/intents ［已实现］　需登录；手动新建，body `{code, name?, side, shares, price_mode?, limit_price?, strategy_id?, strategy_name?, reason?, note?, ttl_seconds?, expires_at?}`；`source=manual`、`action=manual`；`code` 必须为 6 位数字；`side` 为 `buy|sell`；`shares` 正整数；`price_mode` 缺省 `limit`，为 `manual` 时忽略 `limit_price`，为 `limit` 时必须提供大于 0 的 `limit_price`（保留 3 位小数）；`ttl_seconds` > 0 或 `expires_at`（RFC3339）设置有效期；成功 201 返回执行单并立即向该用户的在线 Agent 推送 `intent` 事件（无连接时保留 `pending`，连接后由 `snapshot` 补发）；非法 400 `invalid_params`。
+- POST /api/execution/intents/:id/cancel ［已实现］　需登录；取消未完成执行单并置 `cancelled`，推送 `intent` 更新给 Agent；已终态 409 `invalid_state`，不存在 404 `not_found`。
+- POST /api/execution/intents/:id/fill ［已实现］　需登录；Web 人工记录实际成交，body `{price, shares, fee?}`；`price` 保留 3 位小数（分笔时为本笔新增数量对应的成交价），`shares` 为累计实际成交数量（正整数，不得小于已记录累计数且不超过计划股数，等于计划股数时执行单置 `filled`，否则保持 `filling` 等待后续分笔），`fee` 可选（本笔实际费用，未传按 `live_account.fee_config` / 策略配置 / 默认费率计算）；写入 `live_trades` 并在同一事务内重放账本，推送 `intent` 更新；重复相同累计数幂等不重复入账；买入现金不足、卖出超持仓或 T+1 未解锁返回 409 `fill_rejected` 并整体回滚；非法 400 `invalid_params`，其他终态 409 `invalid_state`。
+- GET  /api/execution/configs ［已实现］　需登录；返回 `{items:[ExecutionConfig]}`（`id, strategy_id, strategy_name, enabled, price_mode, config, live_params, backtest_run_id, created_at, updated_at`），按 id 升序。
+- POST /api/execution/configs ［已实现］　需登录；body `{strategy_id, enabled, price_mode?, backtest_run_id?, config?, live_params?}`；`strategy_id` 必须存在；`price_mode` 缺省 `limit`；`config` 为完整 `BacktestConfig`（优先于 `backtest_run_id`），`backtest_run_id` 复制该回测运行配置，二者都没有时保留已有配置/使用默认模板；`live_params` 缺省保留已有参数，按默认值规范化并校验（`eval_mode` 枚举、HH:MM 时间窗、非负计数、`capital_weight` (0,1]、板块枚举、价格区间）；按 `strategy_id` upsert，校验通过后 200 返回配置；非法 400 `invalid_params`，策略/回测不存在 404。
+- GET  /api/execution/account ［已实现］　需登录；返回实时账本 `{initial_capital, cash, positions:[{code, name, board, shares, cost, tranches, entry_date, last_price, available_shares, realized, config_id}], risk_config, fee_config, market_value, equity, realized_pnl, today_realized_pnl, unrealized_pnl, cash_flow_total, updated_at}`；`available_shares` 按当前日期 T+1 口径计算；`market_value/equity/unrealized_pnl` 按持仓 `last_price` 估算，`realized_pnl` 为流水已实现盈亏合计，`today_realized_pnl` 为当日 `trade_date` 已实现盈亏，`cash_flow_total` 为出入金净额。
+- POST /api/execution/account/settings ［已实现］　需登录；body `{risk_config?, fee_config?}`；`risk_config` 校验比例 [0,1]、非负金额/次数、HH:MM 窗口；`fee_config` 设为对象启用账户级费率，`null` 清空（沿用策略/默认）；字段缺省保持原值；返回更新后的账本；非法 400 `invalid_params`。
+- POST /api/execution/account/reset ［已实现］　需登录；body `{initial_capital}`（大于 0）；清空 `live_positions`/`live_trades`/`live_trade_corrections`/`live_cash_flows`/`live_guard_state` 并重置现金/初始资金（保留 `risk_config`/`fee_config` 与扫描日志），返回重置后的账本；非法 400 `invalid_params`。
+- GET  /api/execution/cash-flows?limit= ［已实现］　需登录；返回最近出入金 `{items:[{id, amount, note, created_at}]}`（缺省 100，上限 500，id 倒序）。
+- POST /api/execution/cash-flows ［已实现］　需登录；body `{amount, note?}`（非 0，正入负出）；写入 `live_cash_flows` 并重放账本校验现金非负，成功 201 返回流水；出金后现金为负 409 `fill_rejected` 并回滚；非法 400 `invalid_params`。
+- GET  /api/execution/trades?limit=&date= ［已实现］　需登录；返回 `{items:[LiveTrade]}`（按 id 倒序，limit 1..500 缺省 100，date 为 `YYYY-MM-DD` 成交日过滤）；含流水全部字段与 `realized_pnl`。
+- POST /api/execution/trades/:id/correct ［已实现］　需登录；body `{price, shares, fee?, reason?}`；更正单笔流水价格/数量/费用（`shares=0` 冲正作废该笔，`price` 记 0），写入 `live_trade_corrections` 审计并重放全账本；同步重算执行单累计成交数量/加权均价/费用/状态（累计为 0 置 `cancelled` 并记 `corrected to zero`，部分成交置 `filling`，达到计划置 `filled`）；重放校验失败（负现金/T+1 超卖）409 `fill_rejected` 并整体回滚；不存在 404，非法 400 `invalid_params`；返回 `{trade, intent}`。
+- GET  /api/execution/live/status ［已实现］　需登录；返回盘中引擎状态 `{enabled, running, in_session, force_session, poll_seconds, active_configs, last_scan_at, last_error, last_message, data_status, data_age_seconds, data_source, snapshot_codes, expired_last}`；`LIVE_ENGINE_ENABLED` 缺省 true、`LIVE_ENGINE_POLL_SECONDS` 缺省 10、`LIVE_ENGINE_FORCE_SESSION=1` 可在非交易时段强制扫描、`LIVE_SNAPSHOT_MAX_AGE_SECONDS` 缺省 180、`LIVE_MIN_SNAPSHOT_COVERAGE` 缺省 0.5；定时循环仅在 `Asia/Shanghai` 交易日 09:30–11:30、13:00–15:00 工作，非交易时段仍执行过期执行单清理。
+- POST /api/execution/live/scan ［已实现］　需登录；先清理过期执行单，再立即对当前用户执行一次盘中策略扫描（忽略交易时段限制，便于验证），返回 `{created, status}`；仅对 `enabled=true` 的 `execution_configs` 生效，按优先级从大到小、同优先级按 id 升序执行；数据未通过新鲜度/覆盖率/日期校验时返回错误并记录异常日志；生成信号进入同一执行队列，不自动下单。
+- GET  /api/execution/live/logs?limit=&date=&config_id= ［已实现］　需登录；返回最近扫描日志 `{items:[LiveScanLog]}`（id 倒序，limit 1..500 缺省 100）；`outcome` 为 `created`/`skipped`/`error`，用于排查未出信号/风控/数据源原因；`/execution` 页面轮询该日志，对新 `created`/`error` 弹站内 toast 并在授权后发浏览器桌面通知（微信/邮件等外部渠道不在本期）。
+- GET  /api/execution/ws ［已实现］　需登录（`Authorization: Bearer <token>`，Agent 握手头）；WebSocket 长连接。服务端消息：`{type:"snapshot", intents:[未完成执行单]}`（连接建立先发）、`{type:"intent", intent: ExecutionIntent}`（新建/状态变更/取消时主动推送）、`{type:"pong"}`；Agent 消息：`{type:"ack", intent_id, status:"received|filling|filled|skipped|failed", message?, filled_price?, filled_shares?, filled_fee?, client?, version?}`、`{type:"ping"}`；`filled` ack 的 `filled_shares` 为累计成交数量、`filled_price` 为本笔价格、`filled_fee` 为本笔费用，与 Web 记录成交走同一事务校验/记账；部分成交返回执行单仍为 `filling`；服务端每 25 秒发送 WebSocket Ping 保活、75 秒无读/无 Pong 断线；连接鉴权同普通 API（未登录/禁用/token 失效 401）；同一用户允许多个 Agent 连接（广播给所有连接）；WebSocket 期间占用一条请求绑定的数据库连接（个人自用单 Agent 场景可接受）。
+- 盘中扫描数据：定时循环/`POST /api/execution/live/scan` 读取 `datasource.minute_bars` 当日已完成分钟的全量聚合（GROUP BY code，避免迟到分钟因增量水位漏读），再叠加数据源 `GET /intraday/snapshot` 的当前未闭合分钟；按上一交易日 `daily_bars` 静态属性 + 当前累计行情构造当日部分 `SelectionBar`；不读取未来分钟数据。快照必须通过日期一致性、`last_success_at` 新鲜度（`LIVE_SNAPSHOT_MAX_AGE_SECONDS`）、`codes` 覆盖率（`LIVE_MIN_SNAPSHOT_COVERAGE`）校验，否则跳过扫描并记录 `stale`/`low_coverage`/`date_mismatch`/`unavailable` 日志（`LIVE_ENGINE_FORCE_SESSION` 强制扫描模式可跳过年限新鲜度拒绝，仍校验日期/覆盖率）。
+- 盘中评估模式（`live_params.eval_mode`）：`snapshot`（默认）用当前快照价做条件判断与成交价计算，不扫描日内历史高低点；`minute` 构造包含当日累计高低/量额的当前分钟供共享 `MinuteFill`（允许触板价等日内价格候选）；`bar` 用当日部分日线做原区间价格求解。`at=open` 规则仅在 `open_eval_until` 前允许，`at=close` 规则仅在 `close_eval_from` 后允许；开仓/加仓受配置与账户的 `no_open_before/no_open_after` 限制，清仓/减仓始终允许。
+- 盘中信号生命周期：每个配置的命中池先用 IR 求值（`LiveParams` 板块/ST/上市天数/价格过滤后），交易计划复用共享 `trade.Engine`；每轮对已有持仓按 `clear → reduce → add` 顺序、对命中池生成 `open`；信号使用幂等键去重，已有活动执行单或相同信号的已成交单不再生成；`confirm_seconds>0` 需连续多轮观察到同一信号才派发（`live_pending_signals`），中途消失即清理；`max_signals_per_round`、`max_signals_per_day`、`max_triggers_per_code_per_day`、`cooldown_seconds`、`daily_max_opens`、`add_min_interval_minutes` 在服务端强制；撤单/失败后默认不重发，`retrigger_cancelled=true` 或 `requote_enabled` 且上次因 TTL `expired` 取消时允许生成 `:rN` 重试，并受追价阈值 `max_chase_slippage_pct`（相对上次限价）和 `price_deviation_pct`（相对当前价）约束；`order_ttl_seconds>0` 写入执行单 `expires_at`，到期未完成单置 `cancelled` + `expired`。
+- 盘中账户级风控：每轮扫描前从 `live_account` / `live_positions` / 活动执行单 / 当日 `live_trades` 计算可用现金（扣除活动买入单占用）、账户权益、持仓市值、总敞口与各配置敞口、当日买入金额/笔数、已实现盈亏、连续亏损次数和每只股票当日信号次数；新买入/加仓在执行单生成前按以下硬约束裁剪股数（按手取整）或跳过并记日志：账户 `max_total_pct` / `max_position_pct` / `max_positions` / `min_cash_reserve_pct` / `daily_max_buy_amount` / `daily_max_buy_count` / `daily_max_loss` / `max_consecutive_losses` / `max_order_amount` / `max_order_shares`，策略 `capital_weight` 与 `priority`（多策略共用账本时同一轮内的计划现金/敞口/持仓数即时计入共享状态）；卖出按 T+1 可卖份额；实际成交入账再次执行现金/T+1 校验。
+- 盘中状态持久化：当日炸板风控状态按配置根据当日实际涨停买入成交与当前部分行情推导并写入 `live_guard_state`，每轮扫描加载到引擎 `DayBoardFills/DayBoardBroken`，因此 `intraday_guard.failed_board_stop` 在实时扫描中跨轮生效；持仓 `prev_sealed` 在交易日扫描开始时按上一交易日收盘封板状态刷新并落库；`intraday_guard` 买入拦截通过共享引擎统一判断。
+- 鉴权：执行队列全部 API/WS 均需登录，执行人与当前登录用户隔离；本地 Agent 不获取其他用户数据。
+- 本地 Agent 配置与离线行为：`tools/ths-agent/README.md` 记录安装、`--list-windows`、`--dry-run`、热键、同花顺远航版窗口关键词/打开弹窗快捷键/填单步骤调整；Agent 断线自动退避重连，连接后接收 snapshot 去重；填单只填到提交前，人工提交后按「完成」热键弹窗记录实际成交价/累计成交数量并回执 `filled`（可重复用于部分成交），跳过回执 `skipped`，填单失败回执 `failed`；不保存券商账号密码、不自动提交委托。
+
 ### 导出
 - GET /api/export/metrics.csv ［已实现］　当前用户 schema 全部指标，CSV 含表头（UTF-8 BOM）
 - GET /api/export/notes.md ［已实现］　当前用户 schema 全部复盘，zip（每日一个 .md）
@@ -1138,6 +1226,7 @@ JSON 对象，字段既可为 `null`（表示该条件不启用/不限）。默�
 - GET  /capabilities　［已实现］　诊断用：返回 `{sources, matrix}`，列出源与各数据集支持情况（诊断端点，非正式读取路径）
 - GET  /memberships　［已实现·T-93］　查询参数 `date`（`YYYY-MM-DD`，缺省今天）、`limit`（默认 6000，上限 10000）；返回该日股票池区间：`{date, total, rows:[{code, name, board, list_date, is_st, valid_from, valid_to}]}`；口径 `valid_from <= date AND (valid_to IS NULL OR valid_to > date)`；日期非法 400 `invalid_params`
 - GET  /intraday　［已实现·T-91］　分钟线采集线程诊断：`{enabled, running, phase, in_session, trading_day, interval_seconds, poll_seconds, fast_seconds, backoff_seconds, consecutive_success, polls, bars, codes_last, last_poll_at, last_success_at, last_source, last_minute, last_error, rate_limited_at, rate_limit, breakers, spool, ledger_at, reconcile}`；采集关闭时返回 `{enabled:false}`。`phase` 为 `morning`/`lunch`/`afternoon`/`closed`
+- GET  /intraday/snapshot　［已实现］　返回当前未闭合分钟快照 `{date, as_of, last_success_at, source, codes, bars:[{code, ts:"HH:MM", open, high, low, close, volume, amount}]}`；采集器未运行时返回空 `bars` 与元数据，供 Go 盘中执行引擎读取当前分钟行情并校验新鲜度/覆盖率（不改变采集器状态）
 - GET  /datasets　［已实现］　返回 `{datasets:[{name, supported, fetch_params, read_params, contract}]}`，覆盖全部规范数据集与当前可采集/可读取参数；`contract` 为该数据集的机器可读采集契约（见 `GET /contract`）
 - GET  /metadata　［已实现·T-119］　返回展示元数据 `{datasets:{name:{label,purpose}}, fields:{column:中文名}, sources:{source:显示名}}`；这是数据集中文名/用途、字段中文名与诊断源名显示的唯一来源，与 `contract` / `READ_SPECS` / `WRITE_SPECS` 启动断言一致，前端经 Go 代理读取，不本地维护字典；`sources` 仅用于运行记录/路由诊断展示，上游源名不进入数据集契约与数据读取接口
 - GET  /contract　［已实现］　返回 `{datasets:[{name, purpose, default_scheduled, min_rows, coverage_of, coverage_ratio, empty_ok, supports_range, backfillable, snapshot, table, date_col, has_fetched_at, row_scope, coverage_unit, close_check, no_data_on_out_of_range, accept_empty_rows, backfill_unit, ledger_source, min_schema_version, auto_backfill}]}`；这是数据集清单、调度齐全判据与采集/台账形状的唯一来源，主应用调度器、自动补齐、台账自愈及领域读取据此派生，不得内置副本；`purpose` 取自同一份数据集展示元数据

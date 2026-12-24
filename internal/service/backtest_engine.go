@@ -8,49 +8,19 @@ import (
 	"sort"
 	"time"
 
-	"github.com/whaeon/record/internal/condition"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
+	"github.com/whaeon/record/internal/trade"
 )
 
-const amountEpsilon = 0.005
+const amountEpsilon = trade.AmountEpsilon
 
-// btLot is one purchase batch. T+1 is judged per batch: shares bought today
-// cannot be sold today, older batches can.
-type btLot struct {
-	Date   string
-	Shares int64
-	Cost   float64
-}
-
-type btPosition struct {
-	Code         string
-	Name         string
-	Board        string
-	Shares       int64
-	Cost         float64
-	Tranches     int
-	EntryDate    string
-	EntryIndex   int
-	LastAddIndex int
-	LastPrice    float64
-	PrevSealed   bool
-	Lots         []btLot
-	EntryCost    float64
-	Realized     float64
-}
-
-// availableShares returns the shares that are sellable on the given date
-// (bought before that date).
-func (p *btPosition) availableShares(date string) int64 {
-	var n int64
-	for _, lot := range p.Lots {
-		if lot.Date < date {
-			n += lot.Shares
-		}
-	}
-	return n
-}
+type btLot = trade.Lot
+type btPosition = trade.Position
+type btCandidate = trade.Candidate
+type orderAudit = trade.OrderAudit
+type tradeContext = trade.Context
+type minuteFillResult = trade.MinuteFillResult
 
 type btTrade struct {
 	Return      float64
@@ -64,86 +34,15 @@ type sealCheck struct {
 	Stage int
 }
 
-type btCandidate struct {
-	Bar         model.SelectionBar
-	Limit       float64
-	RuleID      string
-	Mode        string
-	MinuteIndex int
-	Audit       orderAudit
-	Size        *model.TradeSize
-	Fillable    bool
-	Skip        string
-}
-
-type orderAudit struct {
-	Minute            string
-	FreeFloatTurnover *float64
-}
-
-func dailyOrderAudit(bar model.SelectionBar) orderAudit {
-	if bar.FreeFloatTurnover == nil {
-		return orderAudit{}
-	}
-	v := *bar.FreeFloatTurnover
-	return orderAudit{FreeFloatTurnover: &v}
-}
-
-type tradeContext struct {
-	Price                float64
-	MAWindows            map[int]model.MASnapshot
-	LimitPrice           float64
-	LimitDown            float64
-	DistToUpPct          float64
-	DistToDownPct        float64
-	AtLimitUp            bool
-	AtLimitDown          bool
-	Open                 float64
-	PrevClose            float64
-	PctChg               float64
-	OpenPct              float64
-	FromOpenPct          float64
-	HighPct              float64
-	LowPct               float64
-	Amplitude            float64
-	HighRatio            float64
-	Turnover             float64
-	HasTurnover          bool
-	Amount               float64
-	FreeFloatMktcap      float64
-	TotalMktcap          float64
-	FreeFloatTurnover    float64
-	HasFreeFloatTurnover bool
-	HoldingDays          int
-	Tranche              int
-	ConsecutiveCount     int
-	PositionReturn       float64
-	PrevStrategySealRate float64
-	HasPrevStrategySeal  bool
-	Board                string
-	OpenLimit            bool
-	Sealed               bool
-	OneWord              bool
-	OneWordDown          bool
-	TouchedLimit         bool
-	PrevSealed           bool
-	PrevDayStatus        string
-	HasPrevDay           bool
-	IsST                 bool
-	SealedKnown          bool
-}
-
 type backtestEngine struct {
+	*trade.Engine
 	runID int64
 	ir    model.StrategyIR
-	cfg   model.BacktestConfig
 	plan  *backtestPlan
 
-	cash      float64
-	positions map[string]*btPosition
-	orders    []model.BacktestOrder
-	daily     []model.BacktestDaily
-	trades    []btTrade
+	orders []model.BacktestOrder
+	daily  []model.BacktestDaily
+	trades []btTrade
 
 	skipped map[string]int
 	signals int
@@ -156,118 +55,192 @@ type backtestEngine struct {
 	seal2, seal2Total int
 	sealChecks        []sealCheck
 
-	dateIndex map[string]int
-	lastInput *SelectionInput
-	lastDate  string
-	peak      float64
-
-	prevStrategySealRate float64
-	hasPrevStrategySeal  bool
-	prevDayStatuses      map[string]string
-	hasPrevDayData       bool
-	dayBoardFills        int
-	dayBoardBroken       bool
-
-	minuteLevel   string
-	minuteLoader  func(code string) ([]model.MinuteBar, bool)
-	degradedCodes map[string]bool
-	degradedDays  int
+	dateIndex   map[string]int
+	lastInput   *SelectionInput
+	lastDate    string
+	peak        float64
+	degradedDays int
 }
 
 func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfig, plan *backtestPlan) *backtestEngine {
-	level := cfg.Execution.Level
-	if level == "" {
-		level = "daily"
-	}
 	idx := make(map[string]int, len(plan.dates))
 	for i, d := range plan.dates {
 		idx[d] = i
 	}
+	core := trade.NewEngine(cfg)
 	return &backtestEngine{
-		runID: runID, ir: ir, cfg: cfg, plan: plan,
-		cash: cfg.Size.InitialCapital, positions: map[string]*btPosition{},
+		Engine: core, runID: runID, ir: ir, plan: plan,
 		skipped: map[string]int{}, dateIndex: idx, peak: cfg.Size.InitialCapital,
-		minuteLevel: level, degradedCodes: map[string]bool{},
 	}
 }
 
-// setPreviousDayInput computes the previous trading day's closing status for
-// every stock in input. A nil input means that day's market data was
-// unavailable, so prev_day_status is marked missing instead of silently normal.
-func (e *backtestEngine) setPreviousDayInput(input *SelectionInput, date string) {
-	if input == nil {
-		e.prevDayStatuses = nil
-		e.hasPrevDayData = false
+// ---- compatibility adapters used by the backtest loop and tests ----
+
+func (e *backtestEngine) bump(day map[string]int, key string) {
+	if key == "" {
 		return
 	}
-	statuses := make(map[string]string, len(input.Bars))
-	for code, bar := range input.Bars {
-		statuses[code] = computePrevDayStatus(bar, date)
+	day[key]++
+	e.skipped[key]++
+}
+
+func (e *backtestEngine) sortedPositions() []string { return e.Engine.SortedPositions() }
+
+func (e *backtestEngine) setPreviousDayInput(input *SelectionInput, date string) {
+	if input == nil {
+		e.Engine.SetPreviousDayInput(nil, date)
+		return
 	}
-	e.prevDayStatuses = statuses
-	e.hasPrevDayData = true
+	e.Engine.SetPreviousDayInput(input.Bars, date)
 }
 
 func (e *backtestEngine) previousDayStatus(code string) (string, bool) {
-	if !e.hasPrevDayData {
-		return "", false
-	}
-	status, ok := e.prevDayStatuses[code]
-	if !ok {
-		return condition.PrevDayStatusNormal, true
-	}
-	return status, true
+	return e.Engine.PreviousDayStatus(code)
 }
 
-// computePrevDayStatus classifies one previous-day closing bar using the same
-// board/ST and date-aware limit prices as the backtest execution engine. The
-// statuses are mutually exclusive: one-word boards, sealed limit-up/down,
-// failed limit-up (touched but not sealed), otherwise normal.
-func computePrevDayStatus(bar model.SelectionBar, date string) string {
-	up, down, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
-	if !ok {
-		return condition.PrevDayStatusNormal
+func (e *backtestEngine) ensureCore() *trade.Engine {
+	if e.Engine == nil {
+		e.Engine = trade.NewEngine(model.BacktestConfig{})
 	}
-	sealedUp := sealedAtLimit(bar, up) || bar.IsLimitUp
-	sealedDown := down > 0 && bar.Close > 0 && bar.Close <= down+amountEpsilon
-	touchedUp := up > 0 && (bar.High >= up-amountEpsilon || bar.IsLimitUp)
-	switch {
-	case oneWordUp(bar, up):
-		return condition.PrevDayStatusOneWordUp
-	case oneWordDown(bar, down):
-		return condition.PrevDayStatusOneWordDown
-	case sealedUp:
-		return condition.PrevDayStatusLimitUp
-	case sealedDown:
-		return condition.PrevDayStatusLimitDown
-	case touchedUp && !sealedUp:
-		return condition.PrevDayStatusFailedLimit
-	default:
-		return condition.PrevDayStatusNormal
+	return e.Engine
+}
+
+func (e *backtestEngine) entryTradeContext(bar model.SelectionBar, price, up, down float64) tradeContext {
+	return e.ensureCore().EntryTradeContext(bar, price, up, down)
+}
+
+func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, price float64, holding int) tradeContext {
+	return e.ensureCore().ContextFor(pos, bar, price, holding)
+}
+
+func (e *backtestEngine) matchRule(pos *btPosition, bar model.SelectionBar, holding int, rule model.TradeActionRule, up, down float64) (float64, bool) {
+	return e.Engine.MatchRule(pos, bar, holding, rule, up, down)
+}
+
+func (e *backtestEngine) solveEntry(bar model.SelectionBar, rule model.TradeActionRule, up, down float64) (float64, bool, string) {
+	return e.Engine.SolveEntry(bar, rule, up, down)
+}
+
+func (e *backtestEngine) minuteFill(pos *btPosition, bar model.SelectionBar, holding int, rule model.TradeActionRule, up, down float64, entry bool) minuteFillResult {
+	return e.Engine.MinuteFill(pos, bar, holding, rule, up, down, entry)
+}
+
+func (e *backtestEngine) buyShares(equity, price float64, size *model.TradeSize, posValue float64) (int64, float64, float64, string) {
+	return e.Engine.BuyShares(equity, price, size, posValue)
+}
+
+func (e *backtestEngine) buyFee(amount float64) float64 { return e.Engine.BuyFee(amount) }
+func (e *backtestEngine) sellFee(amount float64) float64 { return e.Engine.SellFee(amount) }
+func (e *backtestEngine) buyFill(price, up, high float64) float64 { return e.Engine.BuyFill(price, up, high) }
+func (e *backtestEngine) sellFill(price, down, low float64) float64 { return e.Engine.SellFill(price, down, low) }
+func (e *backtestEngine) boardBuyBlocked() bool { return e.Engine.BoardBuyBlocked() }
+
+func (e *backtestEngine) recordBoardFill(bar model.SelectionBar, date string, price float64, mode string, fillMinute int) {
+	e.Engine.RecordBoardFill(bar, date, price, mode, fillMinute)
+}
+
+func (e *backtestEngine) equityAtOpen(input *SelectionInput, idx int) float64 {
+	return e.Engine.EquityAtOpen(input.Bars, idx)
+}
+
+// recordFill converts one shared-engine fill into the backtest order stream.
+func (e *backtestEngine) recordFill(fill trade.Fill, date string, idx int) {
+	if fill.Shares <= 0 {
+		return
 	}
+	orderSide := fill.Action
+	if orderSide == "open" {
+		orderSide = "buy"
+	}
+	order := model.BacktestOrder{
+		RunID: e.runID, Date: date, Code: fill.Code, Name: fill.Name,
+		Side: orderSide, Tranche: fill.Tranche, Price: fill.Price,
+		Shares: fill.Shares, Amount: fill.Amount, Fee: fill.Fee, PnL: fill.PnL,
+		PnLRate: fill.PnLRate, Minute: fill.Minute,
+		FreeFloatTurnover: fill.FreeFloatTurnover,
+		Reason:            fill.Reason,
+		CreatedAt:         time.Now().UTC().Format(time.RFC3339),
+	}
+	e.orders = append(e.orders, order)
+	if fill.Side == "buy" && fill.Action == "add" {
+		e.adds++
+	}
+	if fill.Side == "sell" {
+		e.sells++
+		if fill.Closed {
+			e.trades = append(e.trades, btTrade{
+				Return: fill.TradeReturn, Pnl: fill.TradePnl, HoldingDays: fill.HoldingDays,
+			})
+		}
+	}
+}
+
+// runGroup evaluates one action group through the shared trade engine and
+// applies the resulting plan. It preserves the first-matching-rule semantics.
+func (e *backtestEngine) runGroup(
+	pos *btPosition,
+	bar model.SelectionBar,
+	date string,
+	idx, holding int,
+	up, down float64,
+	action string,
+	skips map[string]int,
+) bool {
+	equity := 0.0
+	if action == "add" && e.lastInput != nil {
+		equity = e.equityAtOpen(e.lastInput, idx)
+	}
+	plan, handled := e.Engine.PlanPositionAction(pos, bar, date, idx, holding, up, down, equity, action, skips, e.bump)
+	if plan != nil {
+		fill := e.Engine.ApplyPlan(plan, date, idx)
+		e.recordFill(fill, date, idx)
+		if fill.Side == "buy" && fill.Action == "add" {
+			e.recordBoardFill(bar, date, fill.Price, plan.Mode, plan.MinuteIndex)
+			if next := e.nextDate(idx); next != "" {
+				e.seal2Total++
+				e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: pos.Code, Stage: 2})
+			}
+		}
+	}
+	return handled
+}
+
+// sellShares is kept as a thin adapter for existing unit tests that sell an
+// exact share count directly.
+func (e *backtestEngine) sellShares(
+	pos *btPosition,
+	date string,
+	price float64,
+	shares int64,
+	side, reason string,
+	audit orderAudit,
+) {
+	if pos == nil || shares <= 0 || price <= 0 {
+		return
+	}
+	plan := &trade.Plan{
+		Code: pos.Code, Name: pos.Name, Board: pos.Board, Action: side, Side: "sell",
+		Tranche: pos.Tranches, Price: price, Shares: shares, Reason: reason, Audit: audit,
+	}
+	idx := e.dateIndex[date]
+	fill := e.Engine.ApplyPlan(plan, date, idx)
+	e.recordFill(fill, date, idx)
 }
 
 func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput, eligible bool, pool map[string]bool) {
 	e.lastInput = input
 	e.lastDate = date
-	e.dayBoardFills = 0
-	e.dayBoardBroken = false
+	e.Engine.SetDay(date)
 	daySignals, dayBuys, dayAdds, daySells := 0, 0, 0, 0
 	daySkips := map[string]int{}
-	e.degradedCodes = map[string]bool{}
 	if input == nil {
-		e.appendDaily(date, e.cash, 0, 0, 0, 0, 0, 0, map[string]int{"no_data": 1})
+		e.appendDaily(date, e.Cash, 0, 0, 0, 0, 0, 0, map[string]int{"no_data": 1})
 		return
 	}
 
-	// 1. Held positions: 清仓 → 减仓 → 加仓. Each group stops at its first
-	// matching rule (firewall semantics); a cleared position skips the rest.
-	// A position fully closed today (including a reduce with fraction=1) must
-	// not be reused by later add/entry groups: the pointer is no longer in
-	// e.positions and acting on it would spend cash into an orphan position.
 	exitedToday := map[string]bool{}
 	for _, code := range e.sortedPositions() {
-		pos := e.positions[code]
+		pos := e.Positions[code]
 		if pos == nil {
 			continue
 		}
@@ -275,17 +248,20 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		if !ok {
 			continue
 		}
-		up, down, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
+		up, down, lok := trade.LimitPrices(bar.PreClose, trade.LimitRatioOn(bar.Board, bar.IsST, date))
 		if !lok {
 			continue
 		}
 		holding := idx - pos.EntryIndex
-		if holding > e.cfg.Size.MaxHoldingDays {
-			if avail := pos.availableShares(date); avail > 0 {
-				if price, ok := sellFillAtClose(bar, down); ok {
-					e.sellShares(pos, date, price, avail, "clear", "max_holding", dailyOrderAudit(bar))
+		if holding > e.Config.Size.MaxHoldingDays {
+			if avail := pos.AvailableShares(date); avail > 0 {
+				if price, ok := trade.SellFillAtClose(bar, down); ok {
+					plan := &trade.Plan{Code: pos.Code, Name: pos.Name, Board: pos.Board, Action: "clear", Side: "sell",
+						Tranche: pos.Tranches, Price: price, Shares: avail, Reason: "max_holding", Audit: trade.DailyOrderAudit(bar)}
+					fill := e.Engine.ApplyPlan(plan, date, idx)
+					e.recordFill(fill, date, idx)
 					daySells++
-					if _, stillHeld := e.positions[code]; !stillHeld {
+					if _, stillHeld := e.Positions[code]; !stillHeld {
 						exitedToday[code] = true
 					}
 					continue
@@ -296,14 +272,14 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		}
 		if e.runGroup(pos, bar, date, idx, holding, up, down, "clear", daySkips) {
 			daySells++
-			if _, stillHeld := e.positions[code]; !stillHeld {
+			if _, stillHeld := e.Positions[code]; !stillHeld {
 				exitedToday[code] = true
 			}
 			continue
 		}
 		if e.runGroup(pos, bar, date, idx, holding, up, down, "reduce", daySkips) {
 			daySells++
-			if _, stillHeld := e.positions[code]; !stillHeld {
+			if _, stillHeld := e.Positions[code]; !stillHeld {
 				exitedToday[code] = true
 				continue
 			}
@@ -313,19 +289,13 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		}
 	}
 
-	// 2. New entries: the first matching open rule per stock, then the hit pool
-	// is shuffled before filling until cash or position limits stop us. Real
-	// execution does not rank a whole day's hit pool by code or streak; a
-	// deterministic sort would always pick the same first few names. The seed
-	// comes from run id + date so one run stays reproducible while separate runs
-	// draw different candidates.
 	if eligible {
-		cands := e.collectEntries(input, date, daySkips, pool)
+		cands := e.Engine.EntryCandidates(input.Bars, date, daySkips, pool, e.bump)
 		e.signals += len(cands)
 		daySignals = len(cands)
 		e.shuffleCandidates(cands, date)
 		for _, c := range cands {
-			if _, held := e.positions[c.Bar.Code]; held {
+			if _, held := e.Positions[c.Bar.Code]; held {
 				e.bump(daySkips, "already_held")
 				continue
 			}
@@ -333,7 +303,7 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 				e.bump(daySkips, "sold_today")
 				continue
 			}
-			if len(e.positions) >= e.cfg.Size.MaxPositions {
+			if len(e.Positions) >= e.Config.Size.MaxPositions {
 				e.bump(daySkips, "max_positions")
 				continue
 			}
@@ -347,40 +317,29 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 				e.bump(daySkips, skip)
 				continue
 			}
-			e.cash -= amount + fee
-			pos := &btPosition{
-				Code: c.Bar.Code, Name: c.Bar.Name, Board: c.Bar.Board,
-				Shares: shares, Cost: amount + fee, Tranches: 1,
-				EntryDate: date, EntryIndex: idx, LastAddIndex: -1,
-				LastPrice: c.Limit,
-				Lots:      []btLot{{Date: date, Shares: shares, Cost: amount + fee}},
-				EntryCost: amount + fee,
+			plan := &trade.Plan{
+				Code: c.Bar.Code, Name: c.Bar.Name, Board: c.Bar.Board, Action: "open", Side: "buy",
+				Tranche: 1, Price: c.Limit, Shares: shares, Amount: amount, Fee: fee,
+				RuleID: c.RuleID, Mode: c.Mode, Reason: "rule:" + c.RuleID + "@" + c.Mode,
+				Audit: c.Audit, MinuteIndex: c.MinuteIndex,
 			}
-			e.positions[pos.Code] = pos
+			fill := e.Engine.ApplyPlan(plan, date, idx)
+			e.recordFill(fill, date, idx)
 			e.buys++
 			dayBuys++
 			e.recordBoardFill(c.Bar, date, c.Limit, c.Mode, c.MinuteIndex)
-			e.orders = append(e.orders, model.BacktestOrder{
-				RunID: e.runID, Date: date, Code: pos.Code, Name: pos.Name,
-				Side: "buy", Tranche: 1, Price: c.Limit, Shares: shares,
-				Amount: amount, Fee: fee,
-				Minute: c.Audit.Minute, FreeFloatTurnover: c.Audit.FreeFloatTurnover,
-				Reason:    "rule:" + c.RuleID + "@" + c.Mode,
-				CreatedAt: time.Now().UTC().Format(time.RFC3339),
-			})
 			if next := e.nextDate(idx); next != "" {
 				e.seal1Total++
-				e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: pos.Code, Stage: 1})
+				e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: c.Bar.Code, Stage: 1})
 			}
 		}
 	}
 
-	// 3. Marks, seal continuation checks and daily row.
-	for _, pos := range e.positions {
+	for _, pos := range e.Positions {
 		if bar, ok := input.Bars[pos.Code]; ok {
 			pos.LastPrice = bar.Close
-			up, _, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
-			pos.PrevSealed = lok && sealedAtLimit(bar, up)
+			up, _, lok := trade.LimitPrices(bar.PreClose, trade.LimitRatioOn(bar.Board, bar.IsST, date))
+			pos.PrevSealed = lok && trade.SealedAtLimit(bar, up)
 		}
 	}
 	for _, chk := range append([]sealCheck(nil), e.sealChecks...) {
@@ -388,8 +347,8 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 			continue
 		}
 		bar, ok := input.Bars[chk.Code]
-		up, _, lok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, chk.Date))
-		if ok && lok && sealedAtLimit(bar, up) {
+		up, _, lok := trade.LimitPrices(bar.PreClose, trade.LimitRatioOn(bar.Board, bar.IsST, chk.Date))
+		if ok && lok && trade.SealedAtLimit(bar, up) {
 			if chk.Stage == 1 {
 				e.seal1++
 			} else {
@@ -405,247 +364,22 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 	if equity > e.peak {
 		e.peak = equity
 	}
-	drawdown := 0.0
-	if e.peak > 0 {
-		drawdown = (e.peak - equity) / e.peak
-	}
-	e.appendDaily(date, e.cash, market, len(e.positions), daySignals, dayBuys, dayAdds, daySells, daySkips)
-	if len(e.degradedCodes) > 0 {
+	e.appendDaily(date, e.Cash, market, len(e.Positions), daySignals, dayBuys, dayAdds, daySells, daySkips)
+	if len(e.DegradedCodes) > 0 {
 		e.degradedDays++
 	}
-	_ = equity
-	_ = drawdown
-}
-
-// boardBuyBlocked reports whether the intraday failed-board guard should stop
-// subsequent open/add attempts today.
-func (e *backtestEngine) boardBuyBlocked() bool {
-	g := e.cfg.IntradayGuard
-	if !g.FailedBoardStop {
-		return false
-	}
-	need := g.MinBoardFills
-	if need < 1 {
-		need = 1
-	}
-	return e.dayBoardFills >= need && e.dayBoardBroken
-}
-
-// recordBoardFill counts one board-price fill (open/add) for today's guard and
-// records whether that board broke after the fill. Daily mode approximates the
-// break by close < limit-up; minute mode scans later minutes for a trade below
-// the limit-up price (low < limit-up) after the fill minute.
-func (e *backtestEngine) recordBoardFill(bar model.SelectionBar, date string, price float64, mode string, fillMinute int) {
-	if !e.cfg.IntradayGuard.FailedBoardStop {
-		return
-	}
-	up, _, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, date))
-	if !ok || price < up-amountEpsilon {
-		return
-	}
-	e.dayBoardFills++
-	if e.dayBoardBroken {
-		return
-	}
-	if mode == "minute" && fillMinute >= 0 && e.minuteLoader != nil {
-		if minutes, ok := e.minuteLoader(bar.Code); ok && len(minutes) > 0 {
-			for i := fillMinute + 1; i < len(minutes); i++ {
-				if minutes[i].Low < up-amountEpsilon {
-					e.dayBoardBroken = true
-					return
-				}
-			}
-		}
-	}
-	// Daily approximation, or minute data that ended before the close.
-	if bar.Close < up-amountEpsilon {
-		e.dayBoardBroken = true
-	}
-}
-
-// entryTradeContext is entryContext plus the day-level backtest context fields.
-func (e *backtestEngine) entryTradeContext(bar model.SelectionBar, price, up, down float64) tradeContext {
-	ctx := entryContext(bar, price, up, down)
-	ctx.MAWindows = bar.MAWindows
-	ctx.PrevStrategySealRate = e.prevStrategySealRate
-	ctx.HasPrevStrategySeal = e.hasPrevStrategySeal
-	ctx.PrevDayStatus, ctx.HasPrevDay = e.previousDayStatus(bar.Code)
-	return ctx
-}
-
-func (e *backtestEngine) contextFor(pos *btPosition, bar model.SelectionBar, price float64, holding int) tradeContext {
-	avg := 0.0
-	if pos.Shares > 0 {
-		avg = pos.Cost / float64(pos.Shares)
-	}
-	ret := 0.0
-	if avg > 0 {
-		ret = (price - avg) / avg * 100
-	}
-	pct := 0.0
-	openPct, highPct, lowPct, amplitude, highRatio := 0.0, 0.0, 0.0, 0.0, 0.0
-	fromOpenPct := 0.0
-	if bar.Open > 0 {
-		fromOpenPct = (price - bar.Open) / bar.Open * 100
-	}
-	if bar.PreClose > 0 {
-		pct = (price - bar.PreClose) / bar.PreClose * 100
-		openPct = (bar.Open - bar.PreClose) / bar.PreClose * 100
-		highPct = (bar.High - bar.PreClose) / bar.PreClose * 100
-		lowPct = (bar.Low - bar.PreClose) / bar.PreClose * 100
-		amplitude = (bar.High - bar.Low) / bar.PreClose * 100
-		highRatio = bar.High / bar.PreClose
-	}
-	turnover, hasTurnover := 0.0, false
-	if bar.Turnover != nil {
-		turnover, hasTurnover = *bar.Turnover, true
-	}
-	capYi := 0.0
-	if bar.FreeFloatMktcap != nil && bar.Close > 0 {
-		capYi = *bar.FreeFloatMktcap * price / bar.Close / yi
-	}
-	totalCapYi := 0.0
-	if bar.TotalMktcap != nil && bar.Close > 0 {
-		totalCapYi = *bar.TotalMktcap * price / bar.Close / yi
-	}
-	ffTurnover, hasFFTurnover := 0.0, false
-	if bar.FreeFloatTurnover != nil {
-		ffTurnover, hasFFTurnover = *bar.FreeFloatTurnover, true
-	}
-	up, down, ok := limitPrices(bar.PreClose, limitRatioOn(bar.Board, bar.IsST, e.lastDate))
-	distUp, distDown := 0.0, 0.0
-	if ok && bar.PreClose > 0 {
-		distUp = (up - price) / bar.PreClose * 100
-		distDown = (price - down) / bar.PreClose * 100
-	}
-	prevDayStatus, hasPrevDay := e.previousDayStatus(bar.Code)
-	return tradeContext{
-		Price: price, MAWindows: bar.MAWindows, LimitPrice: up, LimitDown: down,
-		DistToUpPct: distUp, DistToDownPct: distDown,
-		AtLimitUp:   ok && price >= up-amountEpsilon,
-		AtLimitDown: ok && price <= down+amountEpsilon,
-		Open:        bar.Open, PrevClose: bar.PreClose,
-		PctChg: pct, OpenPct: openPct, FromOpenPct: fromOpenPct, HighPct: highPct, LowPct: lowPct,
-		Amplitude: amplitude, HighRatio: highRatio,
-		Turnover: turnover, HasTurnover: hasTurnover, Amount: bar.Amount / yi,
-		FreeFloatMktcap: capYi, TotalMktcap: totalCapYi,
-		FreeFloatTurnover: ffTurnover, HasFreeFloatTurnover: hasFFTurnover,
-		HoldingDays: holding, Tranche: pos.Tranches,
-		ConsecutiveCount: derefInt(bar.ConsecutiveCount), PositionReturn: ret,
-		PrevStrategySealRate: e.prevStrategySealRate, HasPrevStrategySeal: e.hasPrevStrategySeal,
-		Board: bar.Board, OpenLimit: ok && openAtLimit(bar, up),
-		OneWord: ok && oneWordUp(bar, up), OneWordDown: ok && oneWordDown(bar, down),
-		TouchedLimit: ok && bar.High >= up-amountEpsilon,
-		PrevSealed:   pos.PrevSealed, PrevDayStatus: prevDayStatus, HasPrevDay: hasPrevDay, IsST: bar.IsST,
-	}
-}
-
-// buyShares sizes one buy/add: the rule's own size, else the default position
-// percentage. It then clamps by the per-stock cap, the total exposure cap and
-// available cash, and rounds down to whole lots. The returned skip reason is
-// recorded when nothing can be bought.
-func (e *backtestEngine) buyShares(
-	equity, price float64,
-	size *model.TradeSize,
-	posValue float64,
-) (int64, float64, float64, string) {
-	if equity <= 0 || price <= 0 {
-		return 0, 0, 0, "no_cash"
-	}
-	lot := int64(e.cfg.Size.Lot)
-	if lot < 1 {
-		lot = 100
-	}
-	pct := e.cfg.Size.DefaultPositionPct
-	if pct <= 0 {
-		pct = e.cfg.Size.EquityPct
-	}
-	target := equity * pct
-	if size != nil {
-		switch size.Type {
-		case "pct":
-			target = equity * size.Value
-		case "amount":
-			target = size.Value
-		}
-	}
-	maxPos := e.cfg.Size.MaxPositionPct
-	if maxPos <= 0 {
-		maxPos = 1
-	}
-	if room := equity*maxPos - posValue; target > room {
-		target = room
-	}
-	if target <= 0 {
-		return 0, 0, 0, "max_position"
-	}
-	maxTotal := e.cfg.Size.MaxTotalPct
-	if maxTotal <= 0 {
-		maxTotal = 1
-	}
-	totalValue := equity - e.cash
-	if room := equity*maxTotal - totalValue; target > room {
-		target = room
-	}
-	if target <= 0 {
-		return 0, 0, 0, "max_total"
-	}
-	if target > e.cash {
-		target = e.cash
-	}
-	shares := int64(math.Floor(target/price/float64(lot))) * lot
-	for shares > 0 {
-		amount := float64(shares) * price
-		fee := e.buyFee(amount)
-		if amount+fee <= e.cash+1e-9 {
-			return shares, amount, fee, ""
-		}
-		shares -= lot
-	}
-	return 0, 0, 0, "no_cash"
-}
-
-func (e *backtestEngine) buyFee(amount float64) float64 {
-	commission := amount * e.cfg.Fees.CommissionRate
-	if commission < e.cfg.Fees.MinCommission {
-		commission = e.cfg.Fees.MinCommission
-	}
-	return commission + amount*e.cfg.Fees.TransferRate
-}
-
-func (e *backtestEngine) sellFee(amount float64) float64 {
-	commission := amount * e.cfg.Fees.CommissionRate
-	if commission < e.cfg.Fees.MinCommission {
-		commission = e.cfg.Fees.MinCommission
-	}
-	return commission + amount*e.cfg.Fees.TransferRate + amount*e.cfg.Fees.StampRate
-}
-
-func (e *backtestEngine) equityAtOpen(input *SelectionInput, idx int) float64 {
-	equity := e.cash
-	for _, pos := range e.positions {
-		mark := pos.LastPrice
-		if bar, ok := input.Bars[pos.Code]; ok {
-			mark = bar.Open
-			if pos.EntryIndex == idx {
-				mark = pos.LastPrice
-			}
-		}
-		equity += float64(pos.Shares) * mark
-	}
-	return equity
 }
 
 func (e *backtestEngine) markAt(input *SelectionInput, mark func(*btPosition, model.SelectionBar) float64) (float64, float64) {
 	market := 0.0
-	for _, pos := range e.positions {
+	for _, pos := range e.Positions {
 		price := pos.LastPrice
 		if bar, ok := input.Bars[pos.Code]; ok {
 			price = mark(pos, bar)
 		}
 		market += float64(pos.Shares) * price
 	}
-	return e.cash + market, market
+	return e.Cash + market, market
 }
 
 func (e *backtestEngine) appendDaily(date string, cash, market float64, positions, signals, buys, adds, sells int, skips map[string]int) {
@@ -663,23 +397,33 @@ func (e *backtestEngine) appendDaily(date string, cash, market float64, position
 
 func (e *backtestEngine) markMissingDay(date string) {
 	market := 0.0
-	for _, pos := range e.positions {
+	for _, pos := range e.Positions {
 		market += float64(pos.Shares) * pos.LastPrice
 	}
-	e.appendDaily(date, e.cash, market, len(e.positions), 0, 0, 0, 0, map[string]int{"no_data": 1})
+	e.appendDaily(date, e.Cash, market, len(e.Positions), 0, 0, 0, 0, map[string]int{"no_data": 1})
 }
 
 func (e *backtestEngine) forceCloseLast(plan *backtestPlan) {
 	if e.lastInput == nil {
 		return
 	}
+	idx := e.dateIndex[e.lastDate]
 	for _, code := range e.sortedPositions() {
-		pos := e.positions[code]
+		pos := e.Positions[code]
 		bar, ok := e.lastInput.Bars[code]
 		if !ok {
 			continue
 		}
-		e.sellShares(pos, e.lastDate, bar.Close, pos.availableShares(e.lastDate), "clear", "range_end", dailyOrderAudit(bar))
+		plan := &trade.Plan{
+			Code: pos.Code, Name: pos.Name, Board: pos.Board, Action: "clear", Side: "sell",
+			Tranche: pos.Tranches, Price: bar.Close, Shares: pos.AvailableShares(e.lastDate),
+			Reason: "range_end", Audit: trade.DailyOrderAudit(bar),
+		}
+		if plan.Shares <= 0 {
+			continue
+		}
+		fill := e.Engine.ApplyPlan(plan, e.lastDate, idx)
+		e.recordFill(fill, e.lastDate, idx)
 	}
 }
 
@@ -688,9 +432,9 @@ func (e *backtestEngine) touchLastDaily() {
 		return
 	}
 	d := &e.daily[len(e.daily)-1]
-	d.Cash = e.cash
+	d.Cash = e.Cash
 	d.MarketValue = 0
-	d.Equity = e.cash
+	d.Equity = e.Cash
 	d.Positions = 0
 }
 
@@ -704,8 +448,8 @@ func (e *backtestEngine) persist(ctx context.Context, runs *repository.BacktestR
 }
 
 func (e *backtestEngine) summary(plan *backtestPlan) model.BacktestSummary {
-	s := baselineSummary(e.cfg.Size.InitialCapital)
-	equity := e.cfg.Size.InitialCapital
+	s := baselineSummary(e.Config.Size.InitialCapital)
+	equity := e.Config.Size.InitialCapital
 	if len(e.daily) > 0 {
 		equity = e.daily[len(e.daily)-1].Equity
 	}
@@ -763,26 +507,6 @@ func (e *backtestEngine) summary(plan *backtestPlan) model.BacktestSummary {
 	return s
 }
 
-func (e *backtestEngine) bump(day map[string]int, key string) {
-	if key == "" {
-		return
-	}
-	day[key]++
-	e.skipped[key]++
-}
-
-func (e *backtestEngine) sortedPositions() []string {
-	codes := make([]string, 0, len(e.positions))
-	for code := range e.positions {
-		codes = append(codes, code)
-	}
-	sort.Strings(codes)
-	return codes
-}
-
-// shuffleCandidates draws the day's hit pool in random order. The RNG is seeded
-// by (run id, date): reruns of the same run record reproduce the same orders,
-// while a new run id gets a fresh draw each day.
 func (e *backtestEngine) shuffleCandidates(cands []btCandidate, date string) {
 	if len(cands) < 2 {
 		return
@@ -838,126 +562,33 @@ func median(xs []float64) float64 {
 }
 
 func evalTradeRule(rule model.TradeRule, c tradeContext) bool {
-	ok, _ := condition.EvaluateGroup(rule.Logic, rule.Conditions, tradeConditionContext{c: c})
-	return ok
+	return trade.EvalRule(rule, c)
 }
 
-// tradeConditionContext adapts the backtest trade context to the shared
-// condition core. Market-field metadata/validation/comparison are shared with
-// selection; only the domain-specific value extraction lives here.
+// tradeConditionContext is retained for tests that inspect condition number
+// extraction directly. The field mapping itself lives in the shared trade core.
 type tradeConditionContext struct {
 	c tradeContext
 }
 
 func (t tradeConditionContext) Number(field string, window, window2 int) (float64, bool) {
-	c := t.c
-	switch field {
-	case "close_vs_ma_pct":
-		return closeVsMAPctFrom(c.MAWindows, window, c.Price)
-	case "ma_compare_pct":
-		return maComparePctFrom(c.MAWindows, window, window2, c.Price)
-	case "price":
-		return c.Price, c.Price > 0
-	case "limit_price":
-		return c.LimitPrice, c.LimitPrice > 0
-	case "limit_down":
-		return c.LimitDown, c.LimitDown > 0
-	case "dist_to_up_pct":
-		return c.DistToUpPct, c.LimitPrice > 0
-	case "dist_to_down_pct":
-		return c.DistToDownPct, c.LimitDown > 0
-	case "open":
-		return c.Open, c.Open > 0
-	case "prev_close":
-		return c.PrevClose, c.PrevClose > 0
-	case "pct_chg":
-		return c.PctChg, true
-	case "open_pct":
-		return c.OpenPct, c.PrevClose > 0
-	case "from_open_pct":
-		return c.FromOpenPct, c.Open > 0
-	case "high_pct":
-		return c.HighPct, c.PrevClose > 0
-	case "low_pct":
-		return c.LowPct, c.PrevClose > 0
-	case "amplitude":
-		return c.Amplitude, c.PrevClose > 0
-	case "high_ratio":
-		return c.HighRatio, c.PrevClose > 0
-	case "turnover":
-		return c.Turnover, c.HasTurnover
-	case "amount":
-		return c.Amount, c.Amount > 0
-	case "free_float_mktcap":
-		return c.FreeFloatMktcap, c.FreeFloatMktcap > 0
-	case "free_float_turnover":
-		return c.FreeFloatTurnover, c.HasFreeFloatTurnover
-	case "total_mktcap":
-		return c.TotalMktcap, c.TotalMktcap > 0
-	case "holding_days":
-		return float64(c.HoldingDays), true
-	case "tranche":
-		return float64(c.Tranche), true
-	case "consecutive_count":
-		return float64(c.ConsecutiveCount), true
-	case "position_return":
-		return c.PositionReturn, true
-	case "prev_strategy_seal_rate":
-		return c.PrevStrategySealRate, c.HasPrevStrategySeal
-	}
-	return 0, false
+	return trade.FieldNumber(t.c, field, window, window2)
 }
 
 func (t tradeConditionContext) Bool(field string, window, window2, offset int) (bool, bool) {
-	c := t.c
-	switch field {
-	case "price_cross_up_ma":
-		return priceCrossMAFrom(c.MAWindows, window, c.Price, c.PrevClose, true)
-	case "price_cross_down_ma":
-		return priceCrossMAFrom(c.MAWindows, window, c.Price, c.PrevClose, false)
-	case "ma_cross_up":
-		return maCrossFrom(c.MAWindows, window, window2, c.Price, true)
-	case "ma_cross_down":
-		return maCrossFrom(c.MAWindows, window, window2, c.Price, false)
-	case "open_limit":
-		return c.OpenLimit, true
-	case "one_word_up":
-		return c.OneWord, true
-	case "one_word_down":
-		return c.OneWordDown, true
-	case "at_limit_up":
-		return c.AtLimitUp, true
-	case "at_limit_down":
-		return c.AtLimitDown, true
-	case "opened_after_seal":
-		// True when the session touched limit-up and traded below it later.
-		return c.TouchedLimit && !c.OneWord, true
-	case "touched_limit":
-		return c.TouchedLimit, true
-	case "prev_sealed":
-		return c.PrevSealed, true
-	case "suspended":
-		return false, true
-	case "is_st":
-		return c.IsST, true
-	case "sealed":
-		return c.Sealed, c.SealedKnown
-	}
-	return false, false
+	return trade.FieldBool(t.c, field, window, window2, offset)
 }
 
 func (t tradeConditionContext) Enum(field string, window, window2 int) (string, bool) {
-	c := t.c
-	switch field {
-	case "prev_day_status":
-		if !c.HasPrevDay {
-			return "", false
-		}
-		return c.PrevDayStatus, true
-	}
-	return "", false
+	return trade.FieldEnum(t.c, field, window, window2)
 }
 
-func (t tradeConditionContext) Board() string {
-	return t.c.Board
+func (t tradeConditionContext) Board() string { return t.c.Board }
+
+func entryContext(bar model.SelectionBar, price, up, down float64) tradeContext {
+	return trade.EntryContext(bar, price, up, down)
+}
+
+func computePrevDayStatus(bar model.SelectionBar, date string) string {
+	return trade.ComputePrevDayStatus(bar, date)
 }

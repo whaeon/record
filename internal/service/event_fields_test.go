@@ -177,7 +177,7 @@ func TestMinuteFreeFloatTurnoverCumulative(t *testing.T) {
 		{TS: "10:00", Open: 10.15, High: 10.3, Low: 10.1, Close: 10.2, Volume: 300}, // 40%
 		{TS: "14:00", Open: 10.25, High: 10.4, Low: 10.2, Close: 10.3, Volume: 600}, // 100%
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	entryRule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "free_float_turnover", Op: "gte", Value: 30.0},
 	}}}
@@ -253,7 +253,7 @@ func TestMinuteEntryIgnoresDailyTurnoverPrefilter(t *testing.T) {
 		{TS: "09:31", Open: 10.3, High: 11, Low: 10.3, Close: 10.8, Volume: 500}, // cumulative 10%
 		{TS: "14:00", Open: 10.8, High: 11, Low: 10.8, Close: 11, Volume: 3000},  // rest of day reaches 40%
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
 	e.processDay("2026-12-15", 0, input, true, nil)
 	if e.buys != 1 || len(e.orders) != 1 {
@@ -295,7 +295,7 @@ func TestMinuteTurnoverRejectsOverLimitAtTouchMinute(t *testing.T) {
 		{TS: "09:31", Open: 10.3, High: 11, Low: 10.4, Close: 10.9, Volume: 2200},  // 27%, touches limit -> must reject
 		{TS: "14:00", Open: 11, High: 11, Low: 11, Close: 11, Volume: 300},         // sealed, cannot buy
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
 	e.processDay("2026-12-15", 0, input, true, nil)
 	if e.buys != 0 || len(e.orders) != 0 {
@@ -318,7 +318,7 @@ func TestMinuteTouchedLimitIsPointInTime(t *testing.T) {
 		{TS: "09:30", Open: 10.2, High: 10.5, Low: 10.1, Close: 10.3},
 		{TS: "09:31", Open: 10.3, High: 11, Low: 10.3, Close: 10.8},
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "touched_limit", Op: "eq", Value: true},
 	}}}
@@ -343,7 +343,7 @@ func TestMinuteCumulativeTurnoverAndAmount(t *testing.T) {
 		{TS: "09:30", Open: 10.1, High: 10.2, Low: 10.0, Close: 10.1, Volume: 100, Amount: ptrF(10_000)},
 		{TS: "09:31", Open: 10.1, High: 10.3, Low: 10.1, Close: 10.2, Volume: 400, Amount: ptrF(20_000)},
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "turnover", Op: "gte", Value: 4.0},
 		{Field: "amount", Op: "gte", Value: 0.00025},
@@ -379,7 +379,7 @@ func TestMinuteSlippageCappedByMinuteHigh(t *testing.T) {
 		{TS: "09:30", Open: 10.2, High: 10.55, Low: 10.2, Close: 10.5, Volume: 100},
 		{TS: "14:00", Open: 10.6, High: 11, Low: 10.6, Close: 10.8, Volume: 100},
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	input := &SelectionInput{Bars: map[string]model.SelectionBar{"000001": bar}}
 	e.processDay("2026-12-15", 0, input, true, nil)
 	if e.buys != 1 || len(e.orders) != 1 || e.orders[0].Price != 10.55 {
@@ -401,7 +401,7 @@ func TestMinuteMissingFreeFloatSharesDoesNotFallBackToDailyTurnover(t *testing.T
 	minutes := []model.MinuteBar{
 		{TS: "09:30", Open: 10.1, High: 10.2, Low: 10.0, Close: 10.1, Volume: 100},
 	}
-	e.minuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
+	e.MinuteLoader = func(string) ([]model.MinuteBar, bool) { return minutes, true }
 	rule := model.TradeActionRule{Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 		{Field: "free_float_turnover", Op: "gte", Value: 50.0},
 	}}}

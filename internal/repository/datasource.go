@@ -1530,3 +1530,46 @@ func (r *DatasourceRepository) HealLedger(
 	}
 	return out, nil
 }
+
+// IntradayDayBars aggregates today's completed minute bars up to one
+// whole-market daily OHLCV snapshot per code. It also returns the latest
+// completed minute "HH:MM" so the live engine can poll only newer bars.
+func (r *DatasourceRepository) IntradayDayBars(ctx context.Context, date string) (map[string]model.MinuteBar, string, error) {
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT code,
+		        (array_agg(open ORDER BY ts ASC))[1],
+		        MAX(high), MIN(low),
+		        (array_agg(close ORDER BY ts DESC))[1],
+		        COALESCE(SUM(volume), 0), SUM(amount)
+		 FROM datasource.minute_bars
+		 WHERE date = $1
+		 GROUP BY code`, date)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	out := make(map[string]model.MinuteBar, 6000)
+	for rows.Next() {
+		var code string
+		var b model.MinuteBar
+		var amount sql.NullFloat64
+		if err := rows.Scan(&code, &b.Open, &b.High, &b.Low, &b.Close, &b.Volume, &amount); err != nil {
+			return nil, "", err
+		}
+		if amount.Valid {
+			v := amount.Float64
+			b.Amount = &v
+		}
+		out[code] = b
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	var lastTS sql.NullString
+	if err := q(ctx, r.db).QueryRowContext(ctx,
+		`SELECT MAX(to_char(ts AT TIME ZONE 'Asia/Shanghai', 'HH24:MI'))
+		 FROM datasource.minute_bars WHERE date = $1`, date).Scan(&lastTS); err != nil {
+		return nil, "", err
+	}
+	return out, lastTS.String, nil
+}

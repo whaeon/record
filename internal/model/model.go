@@ -669,3 +669,179 @@ type ContactMessage struct {
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
 }
+
+// ExecutionIntent is one manually confirmed order suggestion queued for the
+// local Windows trading agent. It is separate from backtest orders: the server
+// never submits an order to a broker, it only dispatches the intent over the
+// authenticated WebSocket stream and records the agent's acknowledgements.
+type ExecutionIntent struct {
+	ID           int64    `json:"id"`
+	Code         string   `json:"code"`
+	Name         string   `json:"name"`
+	Side         string   `json:"side"`       // buy / sell
+	Action       string   `json:"action"`     // open/add/reduce/clear/manual
+	Source       string   `json:"source"`     // manual / live
+	Shares       int64    `json:"shares"`     // planned/requested shares
+	PriceMode    string   `json:"price_mode"` // limit / manual
+	LimitPrice   *float64 `json:"limit_price"`
+	StrategyID   int64    `json:"strategy_id"`
+	StrategyName string   `json:"strategy_name"`
+	Reason       string   `json:"reason"`
+	Note         string   `json:"note"`
+	ConfigID     int64    `json:"config_id"`
+	SignalKey    string   `json:"signal_key,omitempty"`
+	Status       string   `json:"status"` // pending / received / filling / filled / skipped / failed / cancelled
+	Message      string   `json:"message"`
+	FilledPrice  *float64 `json:"filled_price"`
+	FilledShares int64    `json:"filled_shares"`
+	FilledFee    float64  `json:"filled_fee"`
+	ExpiresAt    string   `json:"expires_at"`
+	CreatedBy    string   `json:"created_by"`
+	CreatedAt    string   `json:"created_at"`
+	AckedAt      string   `json:"acked_at"`
+	CompletedAt  string   `json:"completed_at"`
+	UpdatedAt    string   `json:"updated_at"`
+}
+
+// ExecutionConfig binds one strategy to a backtest-sourced trade config for
+// server-side intraday signal triggering.
+type ExecutionConfig struct {
+	ID            int64      `json:"id"`
+	StrategyID    int64      `json:"strategy_id"`
+	StrategyName  string     `json:"strategy_name"`
+	Enabled       bool       `json:"enabled"`
+	PriceMode     string     `json:"price_mode"`
+	ConfigJSON    string     `json:"config"`
+	LiveParams    LiveParams `json:"live_params"`
+	BacktestRunID int64      `json:"backtest_run_id"`
+	CreatedAt     string     `json:"created_at"`
+	UpdatedAt     string     `json:"updated_at"`
+}
+
+// LiveParams controls when and how an enabled intraday strategy emits signals.
+// Defaults are filled by normalizeLiveParams; zero values mean "use default".
+type LiveParams struct {
+	EvalMode                 string   `json:"eval_mode"`       // snapshot / bar / minute
+	NoOpenBefore             string   `json:"no_open_before"`  // HH:MM earliest new entry/add
+	NoOpenAfter              string   `json:"no_open_after"`   // HH:MM latest new entry/add
+	OpenEvalUntil            string   `json:"open_eval_until"` // HH:MM At=open rules allowed until
+	CloseEvalFrom            string   `json:"close_eval_from"` // HH:MM At=close rules allowed from
+	ConfirmSeconds           int      `json:"confirm_seconds"` // require signal persist N seconds
+	MaxSignalsPerRound       int      `json:"max_signals_per_round"`
+	MaxSignalsPerDay         int      `json:"max_signals_per_day"`
+	MaxTriggersPerCodePerDay int      `json:"max_triggers_per_code_per_day"`
+	CooldownSeconds          int      `json:"cooldown_seconds"`
+	RetriggerCancelled       bool     `json:"retrigger_cancelled"`
+	OrderTTLSeconds          int      `json:"order_ttl_seconds"`
+	RequoteEnabled           bool     `json:"requote_enabled"`
+	MaxChaseSlippagePct      float64  `json:"max_chase_slippage_pct"`
+	DailyMaxOpens            int      `json:"daily_max_opens"`
+	AddMinIntervalMinutes    int      `json:"add_min_interval_minutes"`
+	CapitalWeight            float64  `json:"capital_weight"`
+	Priority                 int      `json:"priority"`
+	Boards                   []string `json:"boards,omitempty"` // empty = all main/gem/star/bse
+	ExcludeST                bool     `json:"exclude_st"`
+	MinListDays              int      `json:"min_list_days"`
+	MaxPrice                 float64  `json:"max_price"`
+	MinPrice                 float64  `json:"min_price"`
+}
+
+// LiveRiskConfig is the account-level hard constraint set enforced before any
+// signal intent is created. Zero values mean "no additional account limit".
+type LiveRiskConfig struct {
+	MaxTotalPct          float64 `json:"max_total_pct"`
+	MaxPositionPct       float64 `json:"max_position_pct"`
+	MaxPositions         int     `json:"max_positions"`
+	MinCashReservePct    float64 `json:"min_cash_reserve_pct"`
+	DailyMaxBuyAmount    float64 `json:"daily_max_buy_amount"`
+	DailyMaxBuyCount     int     `json:"daily_max_buy_count"`
+	DailyMaxLoss         float64 `json:"daily_max_loss"`
+	MaxConsecutiveLosses int     `json:"max_consecutive_losses"`
+	MaxOrderAmount       float64 `json:"max_order_amount"`
+	MaxOrderShares       int64   `json:"max_order_shares"`
+	PriceDeviationPct    float64 `json:"price_deviation_pct"`
+	NoOpenBefore         string  `json:"no_open_before"`
+	NoOpenAfter          string  `json:"no_open_after"`
+}
+
+// LiveAccount is the live portfolio ledger state. Positions carry the same
+// lot/T+1/FIFO fields as the backtest engine.
+type LiveAccount struct {
+	InitialCapital float64        `json:"initial_capital"`
+	Cash           float64        `json:"cash"`
+	Positions      []LivePosition `json:"positions"`
+	RiskConfig     LiveRiskConfig `json:"risk_config"`
+	FeeConfig      *BacktestFees  `json:"fee_config"`
+	MarketValue    float64        `json:"market_value"`
+	Equity         float64        `json:"equity"`
+	RealizedPnl    float64        `json:"realized_pnl"`
+	TodayRealized  float64        `json:"today_realized_pnl"`
+	UnrealizedPnl  float64        `json:"unrealized_pnl"`
+	CashFlowTotal  float64        `json:"cash_flow_total"`
+	UpdatedAt      string         `json:"updated_at"`
+}
+
+type LiveCashFlow struct {
+	ID        int64   `json:"id"`
+	Amount    float64 `json:"amount"`
+	Note      string  `json:"note"`
+	CreatedAt string  `json:"created_at"`
+}
+
+type LivePosition struct {
+	Code         string  `json:"code"`
+	Name         string  `json:"name"`
+	Board        string  `json:"board"`
+	Shares       int64   `json:"shares"`
+	Cost         float64 `json:"cost"`
+	Tranches     int     `json:"tranches"`
+	EntryDate    string  `json:"entry_date"`
+	LastPrice    float64 `json:"last_price"`
+	Available    int64   `json:"available_shares"`
+	Realized     float64 `json:"realized"`
+	LotsJSON     string  `json:"-"`
+	EntryIndex   int     `json:"-"`
+	LastAddIndex int     `json:"-"`
+	PrevSealed   bool    `json:"-"`
+	EntryCost    float64 `json:"-"`
+	ConfigID     int64   `json:"config_id"`
+}
+
+// LiveTrade is one recorded fill event in the live ledger. Multiple rows may
+// belong to one partial-fill execution intent.
+type LiveTrade struct {
+	ID          int64   `json:"id"`
+	IntentID    int64   `json:"intent_id"`
+	Code        string  `json:"code"`
+	Name        string  `json:"name"`
+	Board       string  `json:"board"`
+	Side        string  `json:"side"`
+	Action      string  `json:"action"`
+	Shares      int64   `json:"shares"`
+	Price       float64 `json:"price"`
+	Amount      float64 `json:"amount"`
+	Fee         float64 `json:"fee"`
+	RealizedPnL float64 `json:"realized_pnl"`
+	TradeDate   string  `json:"trade_date"`
+	ConfigID    int64   `json:"config_id"`
+	Source      string  `json:"source"`
+	Reversed    bool    `json:"reversed"`
+	Corrected   bool    `json:"corrected"`
+	Note        string  `json:"note"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
+}
+
+type LiveScanLog struct {
+	ID          int64  `json:"id"`
+	ScanAt      string `json:"scan_at"`
+	TradingDate string `json:"trading_date"`
+	ConfigID    int64  `json:"config_id"`
+	StrategyID  int64  `json:"strategy_id"`
+	Code        string `json:"code"`
+	Action      string `json:"action"`
+	Outcome     string `json:"outcome"`
+	Reason      string `json:"reason"`
+	Detail      string `json:"detail"`
+	CreatedAt   string `json:"created_at"`
+}

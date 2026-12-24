@@ -131,6 +131,21 @@ class MinuteAggregator:
         far_future = datetime.now(MARKET_TZ) + timedelta(days=1)
         return self.close_before(far_future)
 
+    def open_bars(self) -> list[dict[str, Any]]:
+        """Return current *unclosed* minute bars without mutating state.
+
+        The live execution engine polls this to see the in-progress minute;
+        completed minutes are persisted by the collector and read from the DB.
+        """
+        out: list[dict[str, Any]] = []
+        for code, window in self._windows.items():
+            if window.closed or not window.samples:
+                continue
+            bar = self._bar(code, window)
+            if bar:
+                out.append(bar)
+        return out
+
     def _bar(self, code: str, window: _Window) -> dict[str, Any] | None:
         priced = [s for s in window.samples if s.price and s.price > 0]
         if not priced:

@@ -1,0 +1,32 @@
+{
+  "base_url": "http://127.0.0.1:8080",
+  "token": "",
+  "username": "admin",
+  "ws_path": "/api/execution/ws",
+  "client_name": "ths-agent",
+  "version": "0.1.0",
+  "dry_run": true,
+  "window_title_contains": ["同花顺远航版", "同花顺"],
+  "window_activate_timeout_ms": 800,
+  "ui_delay_ms": 350,
+  "dialog_delay_ms": 500,
+  "key_delay_ms": 60,
+  "step_delay_ms": 120,
+  "open_buy_key": "f1",
+  "open_sell_key": "f2",
+  "fill_steps": [
+    { "action": "paste", "field": "code" },
+    { "action": "key", "key": "enter" },
+    { "action": "key", "key": "tab" },
+    { "action": "paste", "field": "price", "skip_if_missing": true },
+    { "action": "key", "key": "tab" },
+    { "action": "paste", "field": "shares" }
+  ],
+  "hotkeys": {
+    "fill_buy": "<ctrl>+<alt>+b",
+    "fill_sell": "<ctrl>+<alt>+s",
+    "skip": "<ctrl>+<alt>+n",
+    "done": "<ctrl>+<alt>+d",
+    "pause_toggle": "<ctrl>+<alt>+p"
+  }
+}

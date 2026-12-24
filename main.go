@@ -109,6 +109,10 @@ func main() {
 		wechatPayer = wechatClient
 	}
 	paymentSvc := service.NewPaymentService(database, membershipSvc, wechatPayer)
+	executionSvc := service.NewExecutionService(database)
+	liveEngine := service.NewLiveEngine(database, datasourceSvc, dsRepo, selectionSvc, executionSvc)
+	executionSvc.SetLiveEngine(liveEngine)
+	liveEngine.Start()
 	svc.SetMembership(membershipSvc)
 	backtestSvc.SetMembership(membershipSvc)
 
@@ -129,6 +133,7 @@ func main() {
 	h.SetContactService(contactSvc)
 	h.SetMembershipService(membershipSvc)
 	h.SetPaymentService(paymentSvc)
+	h.SetExecutionService(executionSvc)
 	h.RegisterPublic(r, cookieAuth)
 	h.Register(r, auth.Middleware(cookieAuth), db.WithUserSchema(database))
 	if err := r.Run(":8080"); err != nil {

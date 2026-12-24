@@ -13,6 +13,7 @@ import (
 
 	"github.com/whaeon/record/internal/calendar"
 	"github.com/whaeon/record/internal/condition"
+	"github.com/whaeon/record/internal/indicator"
 	"github.com/whaeon/record/internal/model"
 	"github.com/whaeon/record/internal/repository"
 )
@@ -761,57 +762,23 @@ func (c selectionConditionContext) Enum(field string, window, window2 int) (stri
 const maEpsilon = 1e-9
 
 func maValueFrom(windows map[int]model.MASnapshot, window int, price float64) (float64, bool) {
-	if window < 1 || price <= 0 {
-		return 0, false
-	}
-	snap, ok := windows[window]
-	if !ok || snap.BaseSum < 0 {
-		return 0, false
-	}
-	return (snap.BaseSum + price) / float64(window), true
+	return indicator.MAValueFrom(windows, window, price)
 }
 
 func closeVsMAPctFrom(windows map[int]model.MASnapshot, window int, price float64) (float64, bool) {
-	ma, ok := maValueFrom(windows, window, price)
-	if !ok || ma == 0 {
-		return 0, false
-	}
-	return (price - ma) / ma * 100, true
+	return indicator.CloseVsMAPctFrom(windows, window, price)
 }
 
 func maComparePctFrom(windows map[int]model.MASnapshot, short, long int, price float64) (float64, bool) {
-	mShort, ok1 := maValueFrom(windows, short, price)
-	mLong, ok2 := maValueFrom(windows, long, price)
-	if !ok1 || !ok2 || mLong == 0 {
-		return 0, false
-	}
-	return (mShort - mLong) / mLong * 100, true
+	return indicator.MAComparePctFrom(windows, short, long, price)
 }
 
 func priceCrossMAFrom(windows map[int]model.MASnapshot, window int, price, prevClose float64, up bool) (bool, bool) {
-	ma, ok := maValueFrom(windows, window, price)
-	snap, snapOK := windows[window]
-	if !ok || !snapOK || !snap.HasPrev || prevClose <= 0 {
-		return false, false
-	}
-	if up {
-		return price > ma+maEpsilon && prevClose <= snap.PrevMA+maEpsilon, true
-	}
-	return price < ma-maEpsilon && prevClose >= snap.PrevMA-maEpsilon, true
+	return indicator.PriceCrossMAFrom(windows, window, price, prevClose, up)
 }
 
 func maCrossFrom(windows map[int]model.MASnapshot, short, long int, price float64, up bool) (bool, bool) {
-	mShort, ok1 := maValueFrom(windows, short, price)
-	mLong, ok2 := maValueFrom(windows, long, price)
-	sShort, ok3 := windows[short]
-	sLong, ok4 := windows[long]
-	if !ok1 || !ok2 || !ok3 || !ok4 || !sShort.HasPrev || !sLong.HasPrev {
-		return false, false
-	}
-	if up {
-		return mShort > mLong+maEpsilon && sShort.PrevMA <= sLong.PrevMA+maEpsilon, true
-	}
-	return mShort < mLong-maEpsilon && sShort.PrevMA >= sLong.PrevMA-maEpsilon, true
+	return indicator.MACrossFrom(windows, short, long, price, up)
 }
 
 // addWindowSets splits requested lookbacks into legacy range/amplitude windows
