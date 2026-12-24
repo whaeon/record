@@ -994,7 +994,10 @@ func tradingDaysBetween(from, to string) []string {
 func defaultBacktestConfig() model.BacktestConfig {
 	return model.BacktestConfig{
 		Version: 2,
-		Fill:    model.BacktestFill{Mode: "touch"},
+		Fill: model.BacktestFill{
+			Mode: model.FillModeProbability, FillProbability: 1,
+			QueueMaxAttempts: 1, QueueTimeoutMinutes: 30,
+		},
 		Execution: model.BacktestExecution{
 			Level: "daily", SignalMode: model.SignalModeNextDay, PartialFillMode: model.PartialFillAllow,
 		},
@@ -1107,7 +1110,16 @@ func normalizeLegacyConditionFields(rules []model.TradeActionRule) []model.Trade
 func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	def := defaultBacktestConfig()
 	if c.Fill.Mode == "" {
-		c.Fill.Mode = def.Fill.Mode
+		c.Fill.Mode = model.FillModeProbability
+		if c.Fill.FillProbability == 0 {
+			c.Fill.FillProbability = def.Fill.FillProbability
+		}
+	}
+	if c.Fill.QueueMaxAttempts <= 0 {
+		c.Fill.QueueMaxAttempts = def.Fill.QueueMaxAttempts
+	}
+	if c.Fill.QueueTimeoutMinutes <= 0 {
+		c.Fill.QueueTimeoutMinutes = def.Fill.QueueTimeoutMinutes
 	}
 	if c.Execution.Level == "" {
 		c.Execution.Level = "daily"
@@ -1201,8 +1213,25 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 }
 
 func validateBacktestConfig(c model.BacktestConfig) error {
-	if c.Fill.Mode != "touch" {
-		return fmt.Errorf("%w: fill.mode must be touch", ErrInvalidBacktest)
+	switch c.Fill.Mode {
+	case model.FillModeTouch, model.FillModeProbability, model.FillModeQueue:
+	default:
+		return fmt.Errorf("%w: fill.mode must be touch, probability or queue", ErrInvalidBacktest)
+	}
+	if c.Fill.FillProbability < 0 || c.Fill.FillProbability > 1 || math.IsNaN(c.Fill.FillProbability) {
+		return fmt.Errorf("%w: fill.fill_probability must be in [0,1]", ErrInvalidBacktest)
+	}
+	if c.Fill.QueueMaxAttempts < 1 || c.Fill.QueueMaxAttempts > 100 {
+		return fmt.Errorf("%w: fill.queue_max_attempts must be in [1,100]", ErrInvalidBacktest)
+	}
+	if c.Fill.QueueTimeoutMinutes < 0 || c.Fill.QueueTimeoutMinutes > 1440 {
+		return fmt.Errorf("%w: fill.queue_timeout_minutes must be in [0,1440]", ErrInvalidBacktest)
+	}
+	if c.Fill.QueueMinTurnoverPct < 0 || c.Fill.QueueMinTurnoverPct > 100 || c.Fill.QueueMaxTurnoverPct < 0 || c.Fill.QueueMaxTurnoverPct > 100 {
+		return fmt.Errorf("%w: fill.queue turnover thresholds must be in [0,100]", ErrInvalidBacktest)
+	}
+	if c.Fill.QueueMinTurnoverPct > 0 && c.Fill.QueueMaxTurnoverPct > 0 && c.Fill.QueueMinTurnoverPct > c.Fill.QueueMaxTurnoverPct {
+		return fmt.Errorf("%w: fill.queue_min_turnover_pct must be <= queue_max_turnover_pct", ErrInvalidBacktest)
 	}
 	if c.Version != 2 {
 		return fmt.Errorf("%w: config version must be 2", ErrInvalidBacktest)

@@ -180,15 +180,16 @@ type Fill struct {
 }
 
 type MinuteFillResult struct {
-	Price    float64
-	Index    int
-	Minute   string
-	High     float64
-	Low      float64
-	Volume   float64
-	Audit    OrderAudit
-	OK       bool
-	Degraded bool
+	Price      float64
+	Index      int
+	Minute     string
+	High       float64
+	Low        float64
+	Volume     float64
+	Audit      OrderAudit
+	OK         bool
+	Degraded   bool
+	SkipReason string
 }
 
 // RetrySlice is one later-minute liquidity slice for a remainder of a limit

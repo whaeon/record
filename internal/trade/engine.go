@@ -42,6 +42,12 @@ type Engine struct {
 	// EntryNotBefore maps code -> HH:MM. When signal_mode=minute_replay, entry
 	// execution may not use minutes before the strategy signal first appeared.
 	EntryNotBefore map[string]string
+
+	// ApplyFillModel enables T-145 board fill probability/queue models. Live
+	// execution keeps this false so human-confirmed fills are never randomly
+	// dropped by backtest assumptions.
+	ApplyFillModel bool
+	FillSeed       int64
 }
 
 func NewEngine(cfg model.BacktestConfig) *Engine {
@@ -282,6 +288,17 @@ func (e *Engine) MinuteFill(pos *Position, bar model.SelectionBar, holding int, 
 	if entry {
 		notBefore = e.EntryNotBefore[bar.Code]
 	}
+	side := "buy"
+	if !buySide {
+		side = "sell"
+	}
+	fillMode := e.Config.Fill.Mode
+	fillModelOn := e.ApplyFillModel && fillMode != "" && fillMode != model.FillModeTouch
+	queueBuyPending := false
+	queueStartIdx := -1
+	queueStartMinute := 0
+	queueAttempts := 0
+	lastClock := 0
 	for i, m := range minutes {
 		cumVolume += m.Volume
 		cumAmount += minuteAmount(m)
@@ -304,6 +321,12 @@ func (e *Engine) MinuteFill(pos *Position, bar model.SelectionBar, holding int, 
 		if notBefore != "" && m.TS < notBefore {
 			continue
 		}
+		nowClock := clockMinutes(m.TS)
+		lastClock = nowClock
+		if queueBuyPending && e.Config.Fill.QueueTimeoutMinutes > 0 &&
+			nowClock-queueStartMinute > e.Config.Fill.QueueTimeoutMinutes {
+			return MinuteFillResult{Index: -1, SkipReason: "queue_timeout"}
+		}
 		basePrice := m.Close
 		if rule.At == "open" {
 			basePrice = m.Open
@@ -320,7 +343,11 @@ func (e *Engine) MinuteFill(pos *Position, bar model.SelectionBar, holding int, 
 				prices = append(prices, down)
 			}
 		}
+		queuedThisMinute := false
 		for _, price := range prices {
+			if queuedThisMinute {
+				continue
+			}
 			if buySide {
 				if up > 0 && price >= up-AmountEpsilon && m.Low >= up-AmountEpsilon {
 					continue
@@ -377,6 +404,51 @@ func (e *Engine) MinuteFill(pos *Position, bar model.SelectionBar, holding int, 
 				v := *ffTurnover
 				audit.FreeFloatTurnover = &v
 			}
+			if fillModelOn {
+				atUp := buySide && up > 0 && price >= up-AmountEpsilon
+				atDown := !buySide && down > 0 && price <= down+AmountEpsilon
+				switch fillMode {
+				case model.FillModeProbability:
+					if (atUp || atDown) && !e.boardProbabilityPass(bar.Code, rule, rule.Action, side, m.TS) {
+						return MinuteFillResult{Index: -1, SkipReason: "board_unfilled"}
+					}
+				case model.FillModeQueue:
+					if atUp {
+						if !queueBuyPending {
+							queueBuyPending = true
+							queueStartIdx = i
+							queueStartMinute = nowClock
+							queuedThisMinute = true
+							continue
+						}
+						if i <= queueStartIdx {
+							queuedThisMinute = true
+							continue
+						}
+						// Queue mode waits for a later minute that opens the board
+						// (low below limit) and re-seals by the close.
+						if !(m.Low < up-AmountEpsilon && m.Close >= up-AmountEpsilon) {
+							continue
+						}
+						turnover, hasTurnover := 0.0, false
+						if ffTurnover != nil {
+							turnover, hasTurnover = *ffTurnover, true
+						} else if ctxBar.Turnover != nil {
+							turnover, hasTurnover = *ctxBar.Turnover, true
+						}
+						if max := e.Config.Fill.QueueMaxTurnoverPct; max > 0 && hasTurnover && turnover > max {
+							return MinuteFillResult{Index: -1, SkipReason: "board_unfilled"}
+						}
+						if min := e.Config.Fill.QueueMinTurnoverPct; min > 0 && (!hasTurnover || turnover < min) {
+							queueAttempts++
+							if queueAttempts >= e.Config.Fill.QueueMaxAttempts {
+								return MinuteFillResult{Index: -1, SkipReason: "queue_timeout"}
+							}
+							continue
+						}
+					}
+				}
+			}
 			fillHigh, fillLow := m.High, m.Low
 			if fillHigh <= 0 {
 				fillHigh = price
@@ -386,6 +458,12 @@ func (e *Engine) MinuteFill(pos *Position, bar model.SelectionBar, holding int, 
 			}
 			return MinuteFillResult{Price: price, Index: i, Minute: m.TS, High: fillHigh, Low: fillLow, Volume: m.Volume, Audit: audit, OK: true}
 		}
+	}
+	if queueBuyPending {
+		if e.Config.Fill.QueueTimeoutMinutes > 0 && lastClock-queueStartMinute > e.Config.Fill.QueueTimeoutMinutes {
+			return MinuteFillResult{Index: -1, SkipReason: "queue_timeout"}
+		}
+		return MinuteFillResult{Index: -1, SkipReason: "board_unfilled"}
 	}
 	return MinuteFillResult{Index: -1}
 }
@@ -436,6 +514,11 @@ func (e *Engine) EntryCandidates(bars map[string]model.SelectionBar, date string
 					price, found, mode, minuteIndex, audit = res.Price, true, "minute", res.Index, res.Audit
 					basePrice = res.Price
 					fillHigh, fillLow, volume = res.High, res.Low, res.Volume
+				} else if res.SkipReason != "" {
+					if bump != nil {
+						bump(skips, res.SkipReason)
+					}
+					continue
 				} else if res.Degraded {
 					if e.RequireMinutes {
 						if bump != nil {
@@ -512,6 +595,9 @@ func (e *Engine) SolveEntry(bar model.SelectionBar, rule model.TradeActionRule, 
 		if p >= up-AmountEpsilon && !FillableSeal(bar, up) {
 			blocked = true
 			continue
+		}
+		if reason := e.boardModelDailyReject(bar, rule, "open", "buy", p, up, down); reason != "" {
+			return 0, false, reason
 		}
 		if math.Abs(p-bar.Open) <= AmountEpsilon {
 			return p, true, ""
@@ -709,6 +795,11 @@ func (e *Engine) PlanPositionAction(
 				price, ok, mode, fillMinute = res.Price, true, "minute", res.Index
 				fillHigh, fillLow, volume = res.High, res.Low, res.Volume
 				audit = res.Audit
+			} else if res.SkipReason != "" {
+				if bump != nil {
+					bump(skips, res.SkipReason)
+				}
+				continue
 			} else if res.Degraded {
 				if e.RequireMinutes {
 					if bump != nil {
@@ -746,6 +837,14 @@ func (e *Engine) PlanPositionAction(
 					}
 				}
 				return nil, true
+			}
+			if mode == "daily" && rawPrice >= up-AmountEpsilon {
+				if reason := e.boardModelDailyReject(bar, rule, "add", "buy", rawPrice, up, down); reason != "" {
+					if bump != nil {
+						bump(skips, reason)
+					}
+					return nil, true
+				}
 			}
 		} else {
 			price = e.SellFill(rawPrice, down, fillLow)

@@ -88,6 +88,8 @@ func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfi
 	}
 	core.RequireMinutes = cfg.Execution.SignalMode == model.SignalModeMinuteReplay ||
 		(level != "daily" && fallback != model.MinuteFallbackAllow)
+	core.ApplyFillModel = true
+	core.FillSeed = runID
 	return &backtestEngine{
 		Engine: core, runID: runID, ir: ir, plan: plan,
 		skipped: map[string]int{}, dateIndex: idx, peak: cfg.Size.InitialCapital,

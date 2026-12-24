@@ -755,6 +755,11 @@ function defaultDateRange() {
 function buildConfig(
   form: {
     fillMode: string
+    fillProbability: number
+    queueMaxAttempts: number
+    queueTimeoutMinutes: number
+    queueMinTurnoverPct: number
+    queueMaxTurnoverPct: number
     execLevel: "daily" | "minute" | "auto"
     execSignalMode: "next_day" | "minute_replay"
     initialCapital: number
@@ -791,7 +796,14 @@ function buildConfig(
   const trigger = (r: RuleDraft) => ({ logic: r.logic, conditions: r.conditions })
   return {
     version: 2,
-    fill: { mode: form.fillMode },
+    fill: {
+      mode: form.fillMode,
+      fill_probability: form.fillProbability / 100,
+      queue_max_attempts: form.queueMaxAttempts,
+      queue_timeout_minutes: form.queueTimeoutMinutes,
+      queue_min_turnover_pct: form.queueMinTurnoverPct,
+      queue_max_turnover_pct: form.queueMaxTurnoverPct,
+    },
     execution: {
       level: form.execLevel,
       signal_mode: form.execSignalMode,
@@ -966,7 +978,12 @@ export default function BacktestPage() {
   const [maxTranches, setMaxTranches] = useState(2)
   const [maxPositions, setMaxPositions] = useState(3)
   const [maxHoldingDays, setMaxHoldingDays] = useState(5)
-  const [fillMode, setFillMode] = useState("touch")
+  const [fillMode, setFillMode] = useState("probability")
+  const [fillProbability, setFillProbability] = useState(70)
+  const [queueMaxAttempts, setQueueMaxAttempts] = useState(1)
+  const [queueTimeoutMinutes, setQueueTimeoutMinutes] = useState(30)
+  const [queueMinTurnoverPct, setQueueMinTurnoverPct] = useState(0)
+  const [queueMaxTurnoverPct, setQueueMaxTurnoverPct] = useState(0)
   const [execLevel, setExecLevel] = useState<"daily" | "minute" | "auto">("auto")
   const [execSignalMode, setExecSignalMode] = useState<"next_day" | "minute_replay">("next_day")
   const [maxPositionPct, setMaxPositionPct] = useState(100)
@@ -1020,6 +1037,11 @@ export default function BacktestPage() {
       buildConfig(
         {
           fillMode,
+          fillProbability,
+          queueMaxAttempts,
+          queueTimeoutMinutes,
+          queueMinTurnoverPct,
+          queueMaxTurnoverPct,
           execLevel,
           execSignalMode,
           initialCapital,
@@ -1060,6 +1082,11 @@ export default function BacktestPage() {
       partialFillMode,
       impactCoef,
       fillMode,
+      fillProbability,
+      queueMaxAttempts,
+      queueTimeoutMinutes,
+      queueMinTurnoverPct,
+      queueMaxTurnoverPct,
       execLevel,
       execSignalMode,
       maxPositionPct,
@@ -1245,6 +1272,30 @@ export default function BacktestPage() {
     }
     if (!Number.isFinite(impactCoef) || impactCoef < 0 || impactCoef > 100) {
       toast.error("冲击成本系数必须在 0～100% 之间")
+      return
+    }
+    if (!Number.isFinite(fillProbability) || fillProbability < 0 || fillProbability > 100) {
+      toast.error("成交概率必须在 0～100% 之间")
+      return
+    }
+    if (!Number.isFinite(queueMaxAttempts) || queueMaxAttempts < 1 || queueMaxAttempts > 100) {
+      toast.error("排队最大尝试次数必须在 1～100 之间")
+      return
+    }
+    if (!Number.isFinite(queueTimeoutMinutes) || queueTimeoutMinutes < 0 || queueTimeoutMinutes > 1440) {
+      toast.error("排队超时时间必须在 0～1440 分钟之间")
+      return
+    }
+    if (
+      !Number.isFinite(queueMinTurnoverPct) ||
+      !Number.isFinite(queueMaxTurnoverPct) ||
+      queueMinTurnoverPct < 0 ||
+      queueMaxTurnoverPct < 0 ||
+      queueMinTurnoverPct > 100 ||
+      queueMaxTurnoverPct > 100 ||
+      (queueMaxTurnoverPct > 0 && queueMinTurnoverPct > queueMaxTurnoverPct)
+    ) {
+      toast.error("排队换手率区间必须合法且下限不大于上限")
       return
     }
     setRunning(true)
@@ -1776,17 +1827,87 @@ export default function BacktestPage() {
                     </p>
                   </div>
                   <div className="col-span-2 grid gap-1.5">
-                    <Label htmlFor="bt-fill" className="text-xs">成交假设（打板）</Label>
+                    <Label htmlFor="bt-fill" className="text-xs">打板成交模型</Label>
                     <Select
                       id="bt-fill"
                       value={fillMode}
                       onChange={setFillMode}
-                      options={[{ value: "touch", label: "触及涨停价即成交" }]}
+                      options={[
+                        { value: "probability", label: "成交概率（同一回测可复现）" },
+                        { value: "queue", label: "涨停排队（开板回封 / 换手约束 / 超时撤单）" },
+                        { value: "touch", label: "旧口径：触及涨停价即成交" },
+                      ]}
                     />
                     <p className="text-[11px] text-muted-foreground">
-                      当前仅支持「触及即成交」；开板回封、排队成交等模式后续开放，参数已随回测配置保存。
+                      概率模型按 run/日期/标的/规则确定性抽样；排队模型首次触板不成交，等待后续开板回封且满足换手率约束，超时或尝试耗尽撤单。所有模型下打板买入与加仓共用。
                     </p>
                   </div>
+                  {fillMode === "probability" ? (
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="bt-fill-prob" className="text-xs">成交概率 %</Label>
+                      <Input
+                        id="bt-fill-prob"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={fillProbability}
+                        onChange={(e) => setFillProbability(Number(e.target.value))}
+                        className="h-8"
+                      />
+                    </div>
+                  ) : null}
+                  {fillMode === "queue" ? (
+                    <>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="bt-q-attempts" className="text-xs">排队最大尝试次数</Label>
+                        <Input
+                          id="bt-q-attempts"
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={queueMaxAttempts}
+                          onChange={(e) => setQueueMaxAttempts(Number(e.target.value))}
+                          className="h-8"
+                        />
+                      </div>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="bt-q-timeout" className="text-xs">排队超时（分钟）</Label>
+                        <Input
+                          id="bt-q-timeout"
+                          type="number"
+                          min={0}
+                          max={1440}
+                          value={queueTimeoutMinutes}
+                          onChange={(e) => setQueueTimeoutMinutes(Number(e.target.value))}
+                          className="h-8"
+                        />
+                      </div>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="bt-q-min-turn" className="text-xs">最低换手率 %（0 不限）</Label>
+                        <Input
+                          id="bt-q-min-turn"
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={queueMinTurnoverPct}
+                          onChange={(e) => setQueueMinTurnoverPct(Number(e.target.value))}
+                          className="h-8"
+                        />
+                      </div>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="bt-q-max-turn" className="text-xs">最高换手率 %（0 不限）</Label>
+                        <Input
+                          id="bt-q-max-turn"
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={queueMaxTurnoverPct}
+                          onChange={(e) => setQueueMaxTurnoverPct(Number(e.target.value))}
+                          className="h-8"
+                        />
+                      </div>
+                    </>
+                  ) : null}
                   <div className="grid gap-1.5">
                     <Label htmlFor="bt-max-pos" className="text-xs">单票上限 %</Label>
                     <Input
@@ -2235,8 +2356,16 @@ export default function BacktestPage() {
                         {({ next_day: "收盘信号，次日执行", minute_replay: "分钟逐分钟重放" } as Record<string, string>)[
                           run.config?.execution?.signal_mode ?? "next_day"
                         ] ?? run.config?.execution?.signal_mode}{" "}
-                        · 成交假设{" "}
-                        {run.config?.fill?.mode ?? "touch"} · 初始资金{" "}
+                        · 成交模型{" "}
+                        {({ touch: "触板即成交(旧)", probability: "成交概率", queue: "涨停排队" } as Record<string, string>)[
+                          run.config?.fill?.mode ?? "probability"
+                        ] ?? run.config?.fill?.mode}{" "}
+                        {run.config?.fill?.mode === "probability"
+                          ? `(${Math.round((run.config.fill.fill_probability ?? 1) * 100)}%) `
+                          : run.config?.fill?.mode === "queue"
+                            ? `(尝试${run.config.fill.queue_max_attempts ?? 1}/超时${run.config.fill.queue_timeout_minutes ?? 30}分/换手${run.config.fill.queue_min_turnover_pct ?? 0}~${run.config.fill.queue_max_turnover_pct ?? 0}%) `
+                            : ""}
+                        · 初始资金{" "}
                         {run.config?.size?.initial_capital != null
                           ? `¥${fmtMoney(run.config.size.initial_capital)}`
                           : "—"}

@@ -61,6 +61,11 @@ export type BacktestConfig = {
   rules?: TradeActionRule[]
   fill?: {
     mode: string
+    fill_probability?: number
+    queue_max_attempts?: number
+    queue_timeout_minutes?: number
+    queue_min_turnover_pct?: number
+    queue_max_turnover_pct?: number
   }
   execution?: {
     level: "daily" | "minute" | "auto"

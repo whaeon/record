@@ -71,12 +71,21 @@ const (
 )
 
 // BacktestFill carries the execution assumptions that are not prices or
-// conditions. Mode currently only supports "touch": a limit-up buy fills when
-// the session touches the limit from below. More modes (reopen, queue) can be
-// added without changing the stored shape.
+// conditions. Mode is touch (legacy), probability, or queue.
 type BacktestFill struct {
-	Mode string `json:"mode"`
+	Mode                string  `json:"mode"`
+	FillProbability     float64 `json:"fill_probability"`
+	QueueMaxAttempts    int     `json:"queue_max_attempts"`
+	QueueTimeoutMinutes int     `json:"queue_timeout_minutes"`
+	QueueMinTurnoverPct float64 `json:"queue_min_turnover_pct"`
+	QueueMaxTurnoverPct float64 `json:"queue_max_turnover_pct"`
 }
+
+const (
+	FillModeTouch       = "touch"
+	FillModeProbability = "probability"
+	FillModeQueue       = "queue"
+)
 
 // TradeActionRule is one ordered execution rule. Action is one of
 // open|add|reduce|clear. At is only meaningful for position rules: "open" or
