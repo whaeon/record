@@ -237,9 +237,15 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_daily (
 	sells INTEGER NOT NULL DEFAULT 0,
 	drawdown DOUBLE PRECISION NOT NULL DEFAULT 0,
 	skips TEXT NOT NULL DEFAULT '{}',
+	benchmark_equity DOUBLE PRECISION NOT NULL DEFAULT 0,
+	benchmark_return DOUBLE PRECISION NOT NULL DEFAULT 0,
+	excess_return DOUBLE PRECISION NOT NULL DEFAULT 0,
 	PRIMARY KEY (run_id, date),
 	FOREIGN KEY (run_id) REFERENCES __SCHEMA__.backtest_runs(id) ON DELETE CASCADE
 );
+ALTER TABLE __SCHEMA__.backtest_daily ADD COLUMN IF NOT EXISTS benchmark_equity DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE __SCHEMA__.backtest_daily ADD COLUMN IF NOT EXISTS benchmark_return DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE __SCHEMA__.backtest_daily ADD COLUMN IF NOT EXISTS excess_return DOUBLE PRECISION NOT NULL DEFAULT 0;
 
 -- 执行队列（T-142）：服务端保存人工确认单并通过 WebSocket 主动派发给本地
 -- Windows 同花顺半自动 Agent；服务端不直接连接券商，也不自动提交委托。

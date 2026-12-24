@@ -168,12 +168,19 @@ type BacktestConfig struct {
 	Size          BacktestSize          `json:"size"`
 	Fees          BacktestFees          `json:"fees"`
 	Data          BacktestData          `json:"data"`
+	Benchmark     string                `json:"benchmark,omitempty"`
 	RiskConfig    LiveRiskConfig        `json:"risk_config,omitempty"`
 	PositionRisk  PositionRiskConfig    `json:"position_risk,omitempty"`
 	IntradayGuard BacktestIntradayGuard `json:"intraday_guard,omitempty"`
 	Entry         TradeRule             `json:"entry,omitempty"`
 	Add           TradeRule             `json:"add,omitempty"`
 	Exit          []TradeRule           `json:"exit,omitempty"`
+}
+
+// PeriodReturn is one calendar-period compounded return (fraction, 1 = 100%).
+type PeriodReturn struct {
+	Period string  `json:"period"`
+	Return float64 `json:"return"`
 }
 
 // BacktestSummary is the run-level result. Per-order and per-day detail lives
@@ -216,6 +223,26 @@ type BacktestSummary struct {
 	SlippageCost   float64 `json:"slippage_cost"`
 	TotalFee       float64 `json:"total_fee"`
 	FeeDragPct     float64 `json:"fee_drag_pct"`
+	// Benchmark and performance metrics (T-148).
+	BenchmarkName       string         `json:"benchmark_name,omitempty"`
+	BenchmarkReturn     float64        `json:"benchmark_return,omitempty"`
+	BenchmarkAnnualized float64        `json:"benchmark_annualized_return,omitempty"`
+	ExcessReturn        float64        `json:"excess_return,omitempty"`
+	AnnualizedExcess    float64        `json:"annualized_excess_return,omitempty"`
+	Alpha               float64        `json:"alpha,omitempty"`
+	Beta                float64        `json:"beta,omitempty"`
+	SharpeRatio         float64        `json:"sharpe_ratio,omitempty"`
+	SortinoRatio        float64        `json:"sortino_ratio,omitempty"`
+	CalmarRatio         float64        `json:"calmar_ratio,omitempty"`
+	MaxDrawdownDays     int            `json:"max_drawdown_days,omitempty"`
+	MonthlyReturns      []PeriodReturn `json:"monthly_returns,omitempty"`
+	YearlyReturns       []PeriodReturn `json:"yearly_returns,omitempty"`
+	TurnoverRate        float64        `json:"turnover_rate,omitempty"`
+	CashUtilizationPct  float64        `json:"cash_utilization_pct,omitempty"`
+	SampleSufficient    bool           `json:"sample_sufficient,omitempty"`
+	SampleNote          string         `json:"sample_note,omitempty"`
+	AvgReturnCi95Low    float64        `json:"avg_return_ci95_low,omitempty"`
+	AvgReturnCi95High   float64        `json:"avg_return_ci95_high,omitempty"`
 }
 
 // BacktestRun is one saved backtest execution.
@@ -269,16 +296,19 @@ type BacktestOrder struct {
 
 // BacktestDaily is the marked-to-market daily state.
 type BacktestDaily struct {
-	RunID       int64          `json:"run_id"`
-	Date        string         `json:"date"`
-	Equity      float64        `json:"equity"`
-	Cash        float64        `json:"cash"`
-	MarketValue float64        `json:"market_value"`
-	Positions   int            `json:"positions"`
-	Signals     int            `json:"signals"`
-	Buys        int            `json:"buys"`
-	Adds        int            `json:"adds"`
-	Sells       int            `json:"sells"`
-	Drawdown    float64        `json:"drawdown"`
-	Skips       map[string]int `json:"skips"`
+	RunID           int64          `json:"run_id"`
+	Date            string         `json:"date"`
+	Equity          float64        `json:"equity"`
+	Cash            float64        `json:"cash"`
+	MarketValue     float64        `json:"market_value"`
+	Positions       int            `json:"positions"`
+	Signals         int            `json:"signals"`
+	Buys            int            `json:"buys"`
+	Adds            int            `json:"adds"`
+	Sells           int            `json:"sells"`
+	Drawdown        float64        `json:"drawdown"`
+	Skips           map[string]int `json:"skips"`
+	BenchmarkEquity float64        `json:"benchmark_equity,omitempty"`
+	BenchmarkReturn float64        `json:"benchmark_return,omitempty"`
+	ExcessReturn    float64        `json:"excess_return,omitempty"`
 }

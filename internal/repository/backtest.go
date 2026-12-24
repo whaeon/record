@@ -240,14 +240,18 @@ func (r *BacktestRepository) InsertDaily(ctx context.Context, days []model.Backt
 	for _, d := range days {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO backtest_daily
-			 (run_id, date, equity, cash, market_value, positions, signals, buys, adds, sells, drawdown, skips)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+			 (run_id, date, equity, cash, market_value, positions, signals, buys, adds, sells, drawdown, skips,
+			  benchmark_equity, benchmark_return, excess_return)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 			 ON CONFLICT (run_id, date) DO UPDATE SET
 			   equity=EXCLUDED.equity, cash=EXCLUDED.cash, market_value=EXCLUDED.market_value,
 			   positions=EXCLUDED.positions, signals=EXCLUDED.signals, buys=EXCLUDED.buys,
-			   adds=EXCLUDED.adds, sells=EXCLUDED.sells, drawdown=EXCLUDED.drawdown, skips=EXCLUDED.skips`,
+			   adds=EXCLUDED.adds, sells=EXCLUDED.sells, drawdown=EXCLUDED.drawdown, skips=EXCLUDED.skips,
+			   benchmark_equity=EXCLUDED.benchmark_equity, benchmark_return=EXCLUDED.benchmark_return,
+			   excess_return=EXCLUDED.excess_return`,
 			d.RunID, d.Date, d.Equity, d.Cash, d.MarketValue, d.Positions,
 			d.Signals, d.Buys, d.Adds, d.Sells, d.Drawdown, encodeJSON(d.Skips),
+			d.BenchmarkEquity, d.BenchmarkReturn, d.ExcessReturn,
 		); err != nil {
 			return err
 		}
@@ -284,7 +288,8 @@ func (r *BacktestRepository) Orders(ctx context.Context, runID int64) ([]model.B
 
 func (r *BacktestRepository) Daily(ctx context.Context, runID int64) ([]model.BacktestDaily, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT run_id, date, equity, cash, market_value, positions, signals, buys, adds, sells, drawdown, skips
+		`SELECT run_id, date, equity, cash, market_value, positions, signals, buys, adds, sells, drawdown, skips,
+		        benchmark_equity, benchmark_return, excess_return
 		 FROM backtest_daily WHERE run_id=$1 ORDER BY date ASC`, runID)
 	if err != nil {
 		return nil, err
@@ -295,7 +300,8 @@ func (r *BacktestRepository) Daily(ctx context.Context, runID int64) ([]model.Ba
 		var d model.BacktestDaily
 		var skipsRaw string
 		if err := rows.Scan(&d.RunID, &d.Date, &d.Equity, &d.Cash, &d.MarketValue,
-			&d.Positions, &d.Signals, &d.Buys, &d.Adds, &d.Sells, &d.Drawdown, &skipsRaw); err != nil {
+			&d.Positions, &d.Signals, &d.Buys, &d.Adds, &d.Sells, &d.Drawdown, &skipsRaw,
+			&d.BenchmarkEquity, &d.BenchmarkReturn, &d.ExcessReturn); err != nil {
 			return nil, err
 		}
 		d.Skips = decodeIntMap(skipsRaw)

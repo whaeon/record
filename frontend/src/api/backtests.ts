@@ -114,6 +114,7 @@ export type BacktestConfig = {
   }
   risk_config?: BacktestRiskConfig
   position_risk?: BacktestPositionRiskConfig
+  benchmark?: "none" | "hs300" | "zz500" | "zz1000" | "equal_weight"
   intraday_guard?: BacktestIntradayGuard
 }
 
@@ -153,6 +154,25 @@ export type BacktestSummary = {
   slippage_cost?: number
   total_fee?: number
   fee_drag_pct?: number
+  benchmark_name?: string
+  benchmark_return?: number
+  benchmark_annualized_return?: number
+  excess_return?: number
+  annualized_excess_return?: number
+  alpha?: number
+  beta?: number
+  sharpe_ratio?: number
+  sortino_ratio?: number
+  calmar_ratio?: number
+  max_drawdown_days?: number
+  monthly_returns?: { period: string; return: number }[]
+  yearly_returns?: { period: string; return: number }[]
+  turnover_rate?: number
+  cash_utilization_pct?: number
+  sample_sufficient?: boolean
+  sample_note?: string
+  avg_return_ci95_low?: number
+  avg_return_ci95_high?: number
 }
 
 export type BacktestRun = {
@@ -213,6 +233,9 @@ export type BacktestDaily = {
   sells: number
   drawdown: number
   skips: Record<string, number>
+  benchmark_equity?: number
+  benchmark_return?: number
+  excess_return?: number
 }
 
 export async function listBacktests(limit = 50): Promise<BacktestRun[]> {

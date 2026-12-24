@@ -302,6 +302,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			summary := engine.summary(plan)
 			applyDataSummary(&summary, plan, participatingDays, skippedDays, runtimeSkippedReasons, engine)
 			summary.Warnings = append(summary.Warnings, "运行被取消，结果为取消前已完成部分")
+			summary.Warnings = append(summary.Warnings, s.applyPerformanceMetrics(ctx, run, engine, &summary)...)
 			engine.persist(ctx, s.runs)
 			return s.runs.Finalize(ctx, runID, "cancelled", summary, "", nowISO(), engine.done, len(plan.eligible))
 		}
@@ -424,6 +425,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			summary.Warnings = append(summary.Warnings, "部分交易日缺少分钟数据，实际换手率在该日按全天成交量近似")
 		}
 	}
+	summary.Warnings = append(summary.Warnings, s.applyPerformanceMetrics(ctx, run, engine, &summary)...)
 	engine.persist(ctx, s.runs)
 	return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), engine.done, len(plan.eligible))
 }
@@ -612,6 +614,8 @@ func (s *BacktestService) resolveHitPools(
 	return pools, warnings, nil
 }
 
+// mapNextDaySignalDates maps each eligible execution day to the previous
+// trading day within the run range. The first day has no in-range signal.
 // mapNextDaySignalDates maps each eligible execution day to the previous
 // trading day within the run range. The first day has no in-range signal.
 func mapNextDaySignalDates(plan *backtestPlan) (map[string]string, []string) {
@@ -1020,7 +1024,8 @@ func tradingDaysBetween(from, to string) []string {
 
 func defaultBacktestConfig() model.BacktestConfig {
 	return model.BacktestConfig{
-		Version: 2,
+		Version:   2,
+		Benchmark: "hs300",
 		Fill: model.BacktestFill{
 			Mode: model.FillModeProbability, FillProbability: 1,
 			QueueMaxAttempts: 1, QueueTimeoutMinutes: 30,
@@ -1136,6 +1141,9 @@ func normalizeLegacyConditionFields(rules []model.TradeActionRule) []model.Trade
 
 func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	def := defaultBacktestConfig()
+	if c.Benchmark == "" {
+		c.Benchmark = def.Benchmark
+	}
 	if c.Fill.Mode == "" {
 		c.Fill.Mode = model.FillModeProbability
 		if c.Fill.FillProbability == 0 {
@@ -1246,6 +1254,11 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 func validateBacktestConfig(c model.BacktestConfig) error {
 	if err := validateRiskConfig(c.RiskConfig); err != nil {
 		return fmt.Errorf("%w: risk_config: %v", ErrInvalidBacktest, err)
+	}
+	switch c.Benchmark {
+	case "none", "hs300", "zz500", "zz1000", "equal_weight":
+	default:
+		return fmt.Errorf("%w: benchmark must be none, hs300, zz500, zz1000 or equal_weight", ErrInvalidBacktest)
 	}
 	pr := c.PositionRisk
 	for name, v := range map[string]float64{

@@ -1183,6 +1183,29 @@ func (r *DatasourceRepository) ATRValues(ctx context.Context, asOf string, perio
 	return out, rows.Err()
 }
 
+// EqualWeightDailyPct returns the equal-weight average pct_chg (percentage
+// points) of all daily_bars rows per date in [from, to].
+func (r *DatasourceRepository) EqualWeightDailyPct(ctx context.Context, from, to string) (map[string]float64, error) {
+	out := map[string]float64{}
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT date, AVG(pct_chg) FROM datasource.daily_bars
+		 WHERE date >= $1 AND date <= $2 AND pct_chg IS NOT NULL
+		 GROUP BY date ORDER BY date`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var date string
+		var avg float64
+		if err := rows.Scan(&date, &avg); err != nil {
+			return nil, err
+		}
+		out[date] = avg
+	}
+	return out, rows.Err()
+}
+
 // DailyBarCounts returns the stored daily_bars row count per date in a range.
 // The backtest planner uses it to reject incomplete market days.
 func (r *DatasourceRepository) DailyBarCounts(ctx context.Context, from, to string) (map[string]int, error) {

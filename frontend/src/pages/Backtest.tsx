@@ -782,6 +782,7 @@ function defaultDateRange() {
 
 function buildConfig(
   form: {
+    benchmark: "none" | "hs300" | "zz500" | "zz1000" | "equal_weight"
     fillMode: string
     fillProbability: number
     queueMaxAttempts: number
@@ -847,6 +848,7 @@ function buildConfig(
   const trigger = (r: RuleDraft) => ({ logic: r.logic, conditions: r.conditions })
   return {
     version: 2,
+    benchmark: form.benchmark,
     fill: {
       mode: form.fillMode,
       fill_probability: form.fillProbability / 100,
@@ -1056,6 +1058,7 @@ export default function BacktestPage() {
   const [maxTranches, setMaxTranches] = useState(2)
   const [maxPositions, setMaxPositions] = useState(3)
   const [maxHoldingDays, setMaxHoldingDays] = useState(5)
+  const [benchmark, setBenchmark] = useState<"none" | "hs300" | "zz500" | "zz1000" | "equal_weight">("hs300")
   const [fillMode, setFillMode] = useState("probability")
   const [fillProbability, setFillProbability] = useState(70)
   const [queueMaxAttempts, setQueueMaxAttempts] = useState(1)
@@ -1137,6 +1140,7 @@ export default function BacktestPage() {
     () =>
       buildConfig(
         {
+          benchmark,
           fillMode,
           fillProbability,
           queueMaxAttempts,
@@ -1226,6 +1230,7 @@ export default function BacktestPage() {
       transfer,
       failedBoardStop,
       minBoardFills,
+      benchmark,
       riskMaxTotal,
       riskMaxPosition,
       riskMaxPositions,
@@ -1566,9 +1571,16 @@ export default function BacktestPage() {
         date: d.date,
         equity: d.equity,
         return_pct: base > 0 ? ((d.equity - base) / base) * 100 : 0,
+        benchmark_return_pct: typeof d.benchmark_return === "number" ? d.benchmark_return * 100 : undefined,
+        benchmark_equity: typeof d.benchmark_equity === "number" ? d.benchmark_equity : undefined,
+        excess_return_pct: typeof d.excess_return === "number" ? d.excess_return * 100 : undefined,
         drawdown: d.drawdown * 100,
       }))
   }, [daily, run, summary])
+  const hasBenchmarkCurve = useMemo(
+    () => equity.some((e) => typeof e.benchmark_return_pct === "number" || typeof e.benchmark_equity === "number"),
+    [equity]
+  )
 
   if (loading) {
     return (
@@ -1955,6 +1967,21 @@ export default function BacktestPage() {
                       value={maxHoldingDays}
                       onChange={(e) => setMaxHoldingDays(Number(e.target.value))}
                       className="h-8"
+                    />
+                  </div>
+                  <div className="col-span-2 grid gap-1.5">
+                    <Label htmlFor="bt-benchmark" className="text-xs">业绩基准</Label>
+                    <Select
+                      id="bt-benchmark"
+                      value={benchmark}
+                      onChange={(v) => setBenchmark(v as "none" | "hs300" | "zz500" | "zz1000" | "equal_weight")}
+                      options={[
+                        { value: "hs300", label: "沪深300" },
+                        { value: "zz500", label: "中证500" },
+                        { value: "zz1000", label: "中证1000" },
+                        { value: "equal_weight", label: "等权市场（全市场平均涨幅）" },
+                        { value: "none", label: "不比较基准" },
+                      ]}
                     />
                   </div>
                   <div className="grid gap-1.5">
@@ -2589,6 +2616,74 @@ export default function BacktestPage() {
                 ) : null}
 
                 {summary &&
+                (summary.benchmark_name ||
+                  summary.benchmark_return != null ||
+                  summary.sharpe_ratio != null ||
+                  summary.max_drawdown_days != null ||
+                  summary.turnover_rate != null ||
+                  summary.cash_utilization_pct != null ||
+                  summary.monthly_returns?.length ||
+                  summary.yearly_returns?.length) ? (
+                  <div className="mt-2 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-2">
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] sm:grid-cols-4 lg:grid-cols-6">
+                      {[
+                        ["基准", summary.benchmark_name ?? "—"],
+                        ["基准收益", typeof summary.benchmark_return === "number" ? fmtPct(summary.benchmark_return * 100) : "—"],
+                        ["超额收益", typeof summary.excess_return === "number" ? fmtPct(summary.excess_return * 100) : "—"],
+                        ["Alpha（年化）", typeof summary.alpha === "number" ? fmtPct(summary.alpha * 100) : "—"],
+                        ["Beta", typeof summary.beta === "number" ? summary.beta.toFixed(2) : "—"],
+                        ["夏普比率", typeof summary.sharpe_ratio === "number" ? summary.sharpe_ratio.toFixed(2) : "—"],
+                        ["索提诺比率", typeof summary.sortino_ratio === "number" ? summary.sortino_ratio.toFixed(2) : "—"],
+                        ["卡玛比率", typeof summary.calmar_ratio === "number" ? summary.calmar_ratio.toFixed(2) : "—"],
+                        ["最大回撤持续", typeof summary.max_drawdown_days === "number" ? `${summary.max_drawdown_days} 天` : "—"],
+                        ["年化换手率", typeof summary.turnover_rate === "number" ? `${summary.turnover_rate.toFixed(2)}x` : "—"],
+                        ["现金利用率", typeof summary.cash_utilization_pct === "number" ? `${summary.cash_utilization_pct.toFixed(1)}%` : "—"],
+                        ["费用拖累", typeof summary.fee_drag_pct === "number" ? `${summary.fee_drag_pct.toFixed(2)}%` : "—"],
+                      ].map(([label, value]) => (
+                        <div key={label} className="min-w-0">
+                          <div className="truncate text-[10px] text-muted-foreground" title={label}>{label}</div>
+                          <div className={`mt-0.5 truncate font-medium tabular-nums ${label === "超额收益" && typeof summary.excess_return === "number" ? toneClass(summary.excess_return) : "text-foreground"}`}>
+                            {value}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-1.5 text-[10px] text-muted-foreground">
+                      <span>交易样本 {summary.trade_count ?? 0} 笔</span>
+                      {summary.sample_note ? <span className="text-warning">{summary.sample_note}</span> : null}
+                      {typeof summary.avg_return_ci95_low === "number" && typeof summary.avg_return_ci95_high === "number" ? (
+                        <span>平均收益 95% 区间 {fmtPct(summary.avg_return_ci95_low)} ~ {fmtPct(summary.avg_return_ci95_high)}</span>
+                      ) : null}
+                    </div>
+                    {summary.monthly_returns?.length || summary.yearly_returns?.length ? (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground">月度 / 年度收益</summary>
+                        <div className="mt-1.5 space-y-1.5 text-[11px]">
+                          {summary.monthly_returns?.length ? (
+                            <div className="flex flex-wrap gap-1">
+                              {summary.monthly_returns.map((p) => (
+                                <span key={`m-${p.period}`} className="rounded bg-[var(--ui-surface-hover)] px-1.5 py-0.5 tabular-nums">
+                                  {p.period} <span className={toneClass(p.return)}>{fmtPct(p.return * 100)}</span>
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                          {summary.yearly_returns?.length ? (
+                            <div className="flex flex-wrap gap-1">
+                              {summary.yearly_returns.map((p) => (
+                                <span key={`y-${p.period}`} className="rounded bg-[var(--ui-surface-hover)] px-1.5 py-0.5 tabular-nums">
+                                  {p.period} <span className={toneClass(p.return)}>{fmtPct(p.return * 100)}</span>
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      </details>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {summary &&
                 (summary.participating_days != null ||
                   summary.skipped_days != null ||
                   summary.low_coverage_days != null ||
@@ -2679,6 +2774,10 @@ export default function BacktestPage() {
                         {({ next_day: "收盘信号，次日执行", minute_replay: "分钟逐分钟重放" } as Record<string, string>)[
                           run.config?.execution?.signal_mode ?? "next_day"
                         ] ?? run.config?.execution?.signal_mode}{" "}
+                        · 基准{" "}
+                        {({ none: "不比较", hs300: "沪深300", zz500: "中证500", zz1000: "中证1000", equal_weight: "等权市场" } as Record<string, string>)[
+                          run.config?.benchmark ?? "hs300"
+                        ] ?? run.config?.benchmark}{" "}
                         · 成交模型{" "}
                         {({ touch: "触板即成交(旧)", probability: "成交概率", queue: "涨停排队" } as Record<string, string>)[
                           run.config?.fill?.mode ?? "probability"
@@ -2827,14 +2926,16 @@ export default function BacktestPage() {
                             borderRadius: 8,
                             fontSize: 12,
                           }}
-                          formatter={(value) =>
-                            chartMode === "return"
-                              ? [
-                                  `${Number(value) >= 0 ? "+" : ""}${Number(value).toFixed(2)}%`,
-                                  "收益率",
-                                ]
-                              : [`¥${fmtMoney(Number(value))}`, "权益"]
-                          }
+                          formatter={(value, name) => {
+                            const isBench = String(name) === "基准"
+                            if (chartMode === "return") {
+                              return [
+                                `${Number(value) >= 0 ? "+" : ""}${Number(value).toFixed(2)}%`,
+                                isBench ? "基准" : "策略",
+                              ]
+                            }
+                            return [`¥${fmtMoney(Number(value))}`, isBench ? "基准" : "权益"]
+                          }}
                           labelFormatter={(label, payload) => {
                             const item = Array.isArray(payload) ? payload[0] : undefined
                             const full = (item?.payload as { date?: string } | undefined)?.date
@@ -2844,10 +2945,22 @@ export default function BacktestPage() {
                         <Line
                           type="monotone"
                           dataKey={chartMode === "return" ? "return_pct" : "equity"}
+                          name="策略"
                           stroke="var(--chart-1)"
                           strokeWidth={2}
                           dot={false}
                         />
+                        {hasBenchmarkCurve ? (
+                          <Line
+                            type="monotone"
+                            dataKey={chartMode === "return" ? "benchmark_return_pct" : "benchmark_equity"}
+                            name="基准"
+                            stroke="var(--chart-2)"
+                            strokeWidth={1.5}
+                            strokeDasharray="4 4"
+                            dot={false}
+                          />
+                        ) : null}
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
