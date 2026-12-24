@@ -86,8 +86,18 @@ type TradeActionRule struct {
 // BacktestExecution selects the fill path: daily bars only, minute bars, or
 // auto (minutes when the stock/day has them, daily otherwise).
 type BacktestExecution struct {
-	Level string `json:"level"`
+	Level      string `json:"level"`
+	SignalMode string `json:"signal_mode,omitempty"`
 }
+
+const (
+	// SignalModeNextDay evaluates strategy conditions from a completed trading
+	// day and executes the resulting hit pool no earlier than the next day.
+	SignalModeNextDay = "next_day"
+	// SignalModeMinuteReplay replays strategy conditions minute by minute with
+	// only data visible up to each minute.
+	SignalModeMinuteReplay = "minute_replay"
+)
 
 // BacktestIntradayGuard controls same-day portfolio risk rules. Currently it
 // stops later open/add attempts after a day's board fill breaks once at least

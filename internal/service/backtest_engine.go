@@ -55,11 +55,12 @@ type backtestEngine struct {
 	seal2, seal2Total int
 	sealChecks        []sealCheck
 
-	dateIndex   map[string]int
-	lastInput   *SelectionInput
-	lastDate    string
-	peak        float64
+	dateIndex    map[string]int
+	lastInput    *SelectionInput
+	lastDate     string
+	peak         float64
 	degradedDays int
+	signalStarts map[string]string
 }
 
 func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfig, plan *backtestPlan) *backtestEngine {
@@ -68,6 +69,7 @@ func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfi
 		idx[d] = i
 	}
 	core := trade.NewEngine(cfg)
+	core.RequireMinutes = cfg.Execution.SignalMode == model.SignalModeMinuteReplay
 	return &backtestEngine{
 		Engine: core, runID: runID, ir: ir, plan: plan,
 		skipped: map[string]int{}, dateIndex: idx, peak: cfg.Size.InitialCapital,
@@ -129,10 +131,14 @@ func (e *backtestEngine) buyShares(equity, price float64, size *model.TradeSize,
 	return e.Engine.BuyShares(equity, price, size, posValue)
 }
 
-func (e *backtestEngine) buyFee(amount float64) float64 { return e.Engine.BuyFee(amount) }
+func (e *backtestEngine) buyFee(amount float64) float64  { return e.Engine.BuyFee(amount) }
 func (e *backtestEngine) sellFee(amount float64) float64 { return e.Engine.SellFee(amount) }
-func (e *backtestEngine) buyFill(price, up, high float64) float64 { return e.Engine.BuyFill(price, up, high) }
-func (e *backtestEngine) sellFill(price, down, low float64) float64 { return e.Engine.SellFill(price, down, low) }
+func (e *backtestEngine) buyFill(price, up, high float64) float64 {
+	return e.Engine.BuyFill(price, up, high)
+}
+func (e *backtestEngine) sellFill(price, down, low float64) float64 {
+	return e.Engine.SellFill(price, down, low)
+}
 func (e *backtestEngine) boardBuyBlocked() bool { return e.Engine.BoardBuyBlocked() }
 
 func (e *backtestEngine) recordBoardFill(bar model.SelectionBar, date string, price float64, mode string, fillMinute int) {
@@ -231,6 +237,7 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 	e.lastInput = input
 	e.lastDate = date
 	e.Engine.SetDay(date)
+	e.Engine.EntryNotBefore = e.signalStarts
 	daySignals, dayBuys, dayAdds, daySells := 0, 0, 0, 0
 	daySkips := map[string]int{}
 	if input == nil {

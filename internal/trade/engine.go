@@ -35,6 +35,13 @@ type Engine struct {
 	LiveMinute    string
 	CloseEvalFrom string
 	OpenEvalUntil string
+
+	// RequireMinutes forbids silent daily fallback when minute-level
+	// execution is requested and a code has no minute bars.
+	RequireMinutes bool
+	// EntryNotBefore maps code -> HH:MM. When signal_mode=minute_replay, entry
+	// execution may not use minutes before the strategy signal first appeared.
+	EntryNotBefore map[string]string
 }
 
 func NewEngine(cfg model.BacktestConfig) *Engine {
@@ -57,6 +64,7 @@ func (e *Engine) SetDay(date string) {
 	e.DayBoardFills = 0
 	e.DayBoardBroken = false
 	e.DegradedCodes = map[string]bool{}
+	e.EntryNotBefore = nil
 }
 
 func (e *Engine) SortedPositions() []string {
@@ -270,6 +278,10 @@ func (e *Engine) MinuteFill(pos *Position, bar model.SelectionBar, holding int, 
 	buySide := entry || rule.Action == "add"
 	cumVolume, cumAmount := 0.0, 0.0
 	runHigh, runLow := 0.0, 0.0
+	notBefore := ""
+	if entry {
+		notBefore = e.EntryNotBefore[bar.Code]
+	}
 	for i, m := range minutes {
 		cumVolume += m.Volume
 		cumAmount += minuteAmount(m)
@@ -287,6 +299,9 @@ func (e *Engine) MinuteFill(pos *Position, bar model.SelectionBar, holding int, 
 			break
 		}
 		if rule.At == "close" && i != len(minutes)-1 {
+			continue
+		}
+		if notBefore != "" && m.TS < notBefore {
 			continue
 		}
 		basePrice := m.Close
@@ -338,6 +353,10 @@ func (e *Engine) MinuteFill(pos *Position, bar model.SelectionBar, holding int, 
 				ffTurnover = &v
 			}
 			ctxBar.FreeFloatTurnover = ffTurnover
+			// Do not leak full-day limit-pool facts into a minute evaluation.
+			ctxBar.IsLimitUp = up > 0 && price >= up-AmountEpsilon
+			ctxBar.IsFailedLimit = up > 0 && runHigh >= up-AmountEpsilon && price < up-AmountEpsilon
+			ctxBar.ConsecutiveCount = nil
 			var ctx Context
 			if entry {
 				ctx = e.EntryTradeContext(ctxBar, price, up, down)
@@ -414,6 +433,12 @@ func (e *Engine) EntryCandidates(bars map[string]model.SelectionBar, date string
 					price, found, mode, minuteIndex, audit = res.Price, true, "minute", res.Index, res.Audit
 					fillHigh = res.High
 				} else if res.Degraded {
+					if e.RequireMinutes {
+						if bump != nil {
+							bump(skips, "minute_missing")
+						}
+						continue
+					}
 					price, found, skip = e.SolveEntry(bar, rule, up, down)
 					audit = DailyOrderAudit(bar)
 				} else {
@@ -691,6 +716,12 @@ func (e *Engine) PlanPositionAction(
 				fillHigh, fillLow = res.High, res.Low
 				audit = res.Audit
 			} else if res.Degraded {
+				if e.RequireMinutes {
+					if bump != nil {
+						bump(skips, "minute_missing")
+					}
+					continue
+				}
 				price, ok = e.MatchRule(pos, bar, holding, rule, up, down)
 				audit = DailyOrderAudit(bar)
 			} else {

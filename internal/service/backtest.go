@@ -256,6 +256,9 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		return err
 	}
 	engine := newBacktestEngine(runID, run.IR, run.Config, plan)
+	signalMode := run.Config.Execution.SignalMode
+	modeMinuteReplay := signalMode == model.SignalModeMinuteReplay
+	replayMissingDays := 0
 	usesPrevSeal := tradeRulesUseField(run.Config.Rules, "prev_strategy_seal_rate")
 	usesPrevDayState := tradeRulesUsePrevDayState(run.Config.Rules)
 	usesActualTurnover := tradeRulesUseField(run.Config.Rules, "free_float_turnover")
@@ -304,9 +307,6 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			}
 			engine.setPreviousDayInput(prevDay, prevDate)
 		}
-		if engine.MinuteLevel != "daily" {
-			s.installMinuteLoader(ctx, date, engine, hitPools[date])
-		}
 		input, ierr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows, plan.eventWindows)
 		if ierr != nil {
 			if errors.Is(ierr, ErrNoSelectionData) {
@@ -340,6 +340,21 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		}
 		eligible := plan.eligible[date]
 		pool := hitPools[date]
+		engine.signalStarts = nil
+		if eligible && modeMinuteReplay {
+			replayedPool, starts, minutes, missingDay, rerr := s.replayDaySignals(ctx, date, run.IR, plan, input)
+			if rerr != nil {
+				return rerr
+			}
+			if missingDay {
+				replayMissingDays++
+			}
+			pool = replayedPool
+			engine.signalStarts = starts
+			engine.MinuteLoader = replayMinuteLoader(minutes)
+		} else if engine.MinuteLevel != "daily" {
+			s.installMinuteLoader(ctx, date, engine, pool)
+		}
 		if eligible {
 			engine.processDay(date, i, input, true, pool)
 			engine.done++
@@ -359,13 +374,22 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	if plan.warning != "" {
 		summary.Warnings = append(summary.Warnings, plan.warning)
 	}
+	if replayMissingDays > 0 {
+		summary.Warnings = append(summary.Warnings, fmt.Sprintf(
+			"minute_replay：%d 个交易日缺少分钟数据，已跳过当日策略信号/交易（未回落日线）", replayMissingDays))
+	}
 	if engine.degradedDays > 0 {
-		summary.Warnings = append(summary.Warnings, fmt.Sprintf("%d 个交易日缺少分钟数据，已回退日线近似", engine.degradedDays))
+		if engine.RequireMinutes {
+			summary.Warnings = append(summary.Warnings, fmt.Sprintf(
+				"%d 个交易日存在缺少分钟数据的标的，已跳过其交易（未回落日线）", engine.degradedDays))
+		} else {
+			summary.Warnings = append(summary.Warnings, fmt.Sprintf("%d 个交易日缺少分钟数据，已回退日线近似", engine.degradedDays))
+		}
 	}
 	if usesActualTurnover {
 		if engine.MinuteLevel == "daily" {
 			summary.Warnings = append(summary.Warnings, "实际换手率在日线模式下按当日全天成交量近似，非盘中累计值")
-		} else if engine.degradedDays > 0 {
+		} else if engine.degradedDays > 0 && !engine.RequireMinutes {
 			summary.Warnings = append(summary.Warnings, "部分交易日缺少分钟数据，实际换手率在该日按全天成交量近似")
 		}
 	}
@@ -383,13 +407,23 @@ func (s *BacktestService) resolveHitPools(
 ) (map[string]map[string]bool, []string, error) {
 	pools := make(map[string]map[string]bool)
 	warnings := []string{}
-	eligibleDates := make([]string, 0, len(plan.eligible))
+	mode := run.Config.Execution.SignalMode
+	if mode == model.SignalModeMinuteReplay {
+		// Minute replay evaluates the strategy IR while walking the day's
+		// minutes in runBacktest; it never consumes a close-based snapshot.
+		return pools, warnings, nil
+	}
+	// next_day: each execution day uses the hit pool produced by the prior
+	// trading day's close. The first day of the run has no in-range signal.
+	signalForTrade, signalDates := mapNextDaySignalDates(plan)
 	for _, date := range plan.dates {
 		if plan.eligible[date] {
-			eligibleDates = append(eligibleDates, date)
+			if _, ok := signalForTrade[date]; !ok {
+				pools[date] = map[string]bool{}
+			}
 		}
 	}
-	if len(eligibleDates) == 0 {
+	if len(signalDates) == 0 {
 		return pools, warnings, nil
 	}
 	st, err := s.strategies.GetByID(ctx, run.StrategyID)
@@ -410,16 +444,17 @@ func (s *BacktestService) resolveHitPools(
 	}
 	currentRevision := st != nil && run.RevisionID == latestRevID &&
 		selectedHash != "" && selectedHash == latestHash
+	resolved := make(map[string]map[string]bool, len(signalDates))
 
 	if currentRevision {
 		need := make([]string, 0)
-		for _, date := range eligibleDates {
+		for _, date := range signalDates {
 			list, perr := s.selection.metrics.Picks(ctx, run.StrategyID, date)
 			if perr != nil {
 				return nil, nil, perr
 			}
 			if snapshotMatchesRevision(list, run.RevisionID, selectedHash) {
-				pools[date] = pickListCodes(list)
+				resolved[date] = pickListCodes(list)
 			} else {
 				need = append(need, date)
 			}
@@ -434,46 +469,79 @@ func (s *BacktestService) resolveHitPools(
 			codes, serr := s.screenCurrentDate(ctx, date, run.StrategyID)
 			if serr != nil {
 				if isSelectionDataUnavailable(serr) {
-					warnings = append(warnings, fmt.Sprintf("%s 缺少筛选所需日线行情，已跳过当日建仓：%v", date, serr))
-					pools[date] = map[string]bool{}
+					warnings = append(warnings, fmt.Sprintf("%s 缺少筛选所需日线行情，已跳过对应信号/建仓：%v", date, serr))
+					resolved[date] = map[string]bool{}
 					continue
 				}
 				return nil, nil, serr
 			}
-			pools[date] = codes
+			resolved[date] = codes
 			filled++
 		}
 		if filled > 0 {
 			warnings = append(warnings, fmt.Sprintf("自动补齐了 %d 个缺失/过期交易日的策略筛选快照", filled))
 		}
-		return pools, warnings, nil
-	}
-
-	// Selected revision is not the strategy's current revision (or its IR no
-	// longer matches the latest strategy IR): screen on demand with that IR and
-	// never write into the tracking-page snapshot tables.
-	for i, date := range eligibleDates {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
-		step := fmt.Sprintf("按修订 #%d 重新筛选命中池 %s (%d/%d)", run.RevisionID, date, i+1, len(eligibleDates))
-		_ = s.runs.UpdateProgress(ctx, runID, 0, len(plan.eligible), step)
-		codes, serr := s.screenRevisionDate(ctx, run, st, date)
-		if serr != nil {
-			if isSelectionDataUnavailable(serr) {
-				warnings = append(warnings, fmt.Sprintf("%s 缺少筛选所需日线行情，已跳过当日建仓：%v", date, serr))
-				pools[date] = map[string]bool{}
-				continue
+	} else {
+		// Selected revision is not the strategy's current revision (or its IR no
+		// longer matches the latest strategy IR): screen on demand with that IR and
+		// never write into the tracking-page snapshot tables.
+		for i, date := range signalDates {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
 			}
-			return nil, nil, serr
+			step := fmt.Sprintf("按修订 #%d 重新筛选命中池 %s (%d/%d)", run.RevisionID, date, i+1, len(signalDates))
+			_ = s.runs.UpdateProgress(ctx, runID, 0, len(plan.eligible), step)
+			codes, serr := s.screenRevisionDate(ctx, run, st, date)
+			if serr != nil {
+				if isSelectionDataUnavailable(serr) {
+					warnings = append(warnings, fmt.Sprintf("%s 缺少筛选所需日线行情，已跳过对应信号/建仓：%v", date, serr))
+					resolved[date] = map[string]bool{}
+					continue
+				}
+				return nil, nil, serr
+			}
+			resolved[date] = codes
 		}
-		pools[date] = codes
+		warnings = append(warnings, fmt.Sprintf(
+			"所选策略修订 #%d 与当前最新修订不一致：已按该修订 IR 独立筛选命中池，未覆盖策略追踪页快照",
+			run.RevisionID,
+		))
 	}
-	warnings = append(warnings, fmt.Sprintf(
-		"所选策略修订 #%d 与当前最新修订不一致：已按该修订 IR 独立筛选命中池，未覆盖策略追踪页快照",
-		run.RevisionID,
-	))
+	for date, sig := range signalForTrade {
+		if codes, ok := resolved[sig]; ok {
+			pools[date] = codes
+		} else {
+			pools[date] = map[string]bool{}
+		}
+	}
 	return pools, warnings, nil
+}
+
+// mapNextDaySignalDates maps each eligible execution day to the previous
+// trading day within the run range. The first day has no in-range signal.
+func mapNextDaySignalDates(plan *backtestPlan) (map[string]string, []string) {
+	signalForTrade := map[string]string{}
+	order := make([]string, 0, len(plan.dates))
+	seen := map[string]bool{}
+	if plan == nil || len(plan.dates) == 0 {
+		return signalForTrade, order
+	}
+	first := plan.dates[0]
+	for _, date := range plan.dates {
+		if !plan.eligible[date] {
+			continue
+		}
+		sig := previousTradingDay(date)
+		if sig == "" || sig < first {
+			continue
+		}
+		signalForTrade[date] = sig
+		if !seen[sig] {
+			seen[sig] = true
+			order = append(order, sig)
+		}
+	}
+	return signalForTrade, order
 }
 
 func pickCodes(picks []model.Pick) map[string]bool {
@@ -755,6 +823,7 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 		"daily_bars_min":    backtestMinDailyBars,
 		"completeness":      run.Config.Data.CompletenessRatio,
 		"candidate_order":   "random",
+		"signal_mode":       run.Config.Execution.SignalMode,
 		"from":              run.From,
 		"to":                run.To,
 	}
@@ -791,7 +860,7 @@ func defaultBacktestConfig() model.BacktestConfig {
 	return model.BacktestConfig{
 		Version:   2,
 		Fill:      model.BacktestFill{Mode: "touch"},
-		Execution: model.BacktestExecution{Level: "daily"},
+		Execution: model.BacktestExecution{Level: "daily", SignalMode: model.SignalModeNextDay},
 		Rules: []model.TradeActionRule{
 			{ID: "entry", Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 				{Field: "at_limit_up", Op: "eq", Value: true},
@@ -906,6 +975,9 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	if c.Execution.Level == "" {
 		c.Execution.Level = "daily"
 	}
+	if c.Execution.SignalMode == "" {
+		c.Execution.SignalMode = model.SignalModeNextDay
+	}
 	if c.Version >= 2 {
 		if c.Rules == nil {
 			c.Rules = def.Rules
@@ -996,6 +1068,14 @@ func validateBacktestConfig(c model.BacktestConfig) error {
 	case "daily", "minute", "auto":
 	default:
 		return fmt.Errorf("%w: execution.level must be daily, minute or auto", ErrInvalidBacktest)
+	}
+	switch c.Execution.SignalMode {
+	case model.SignalModeNextDay, model.SignalModeMinuteReplay:
+	default:
+		return fmt.Errorf("%w: execution.signal_mode must be next_day or minute_replay", ErrInvalidBacktest)
+	}
+	if c.Execution.SignalMode == model.SignalModeMinuteReplay && c.Execution.Level == "daily" {
+		return fmt.Errorf("%w: minute_replay requires execution.level minute or auto", ErrInvalidBacktest)
 	}
 	if c.Size.EquityPct <= 0 || c.Size.EquityPct > 1 {
 		return fmt.Errorf("%w: equity_pct must be in (0,1]", ErrInvalidBacktest)

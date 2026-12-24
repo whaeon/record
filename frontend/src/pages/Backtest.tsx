@@ -756,6 +756,7 @@ function buildConfig(
   form: {
     fillMode: string
     execLevel: "daily" | "minute" | "auto"
+    execSignalMode: "next_day" | "minute_replay"
     initialCapital: number
     equityPct: number
     maxPositionPct: number
@@ -784,7 +785,7 @@ function buildConfig(
   return {
     version: 2,
     fill: { mode: form.fillMode },
-    execution: { level: form.execLevel },
+    execution: { level: form.execLevel, signal_mode: form.execSignalMode },
     rules: [
       ...rules.entry.map((r, i) => ({
         id: `entry_${i + 1}`,
@@ -950,6 +951,7 @@ export default function BacktestPage() {
   const [maxHoldingDays, setMaxHoldingDays] = useState(5)
   const [fillMode, setFillMode] = useState("touch")
   const [execLevel, setExecLevel] = useState<"daily" | "minute" | "auto">("auto")
+  const [execSignalMode, setExecSignalMode] = useState<"next_day" | "minute_replay">("next_day")
   const [maxPositionPct, setMaxPositionPct] = useState(100)
   const [maxTotalPct, setMaxTotalPct] = useState(100)
   const [allowAddOnEntryDay, setAllowAddOnEntryDay] = useState(false)
@@ -995,6 +997,7 @@ export default function BacktestPage() {
         {
           fillMode,
           execLevel,
+          execSignalMode,
           initialCapital,
           equityPct,
           maxPositionPct,
@@ -1022,6 +1025,7 @@ export default function BacktestPage() {
       maxHoldingDays,
       fillMode,
       execLevel,
+      execSignalMode,
       maxPositionPct,
       maxTotalPct,
       allowAddOnEntryDay,
@@ -1183,6 +1187,10 @@ export default function BacktestPage() {
     }
     if (from > to) {
       toast.error("开始日期不能晚于结束日期")
+      return
+    }
+    if (execSignalMode === "minute_replay" && execLevel === "daily") {
+      toast.error("分钟逐分钟重放必须选择分钟或自动撮合级别")
       return
     }
     setRunning(true)
@@ -1656,6 +1664,21 @@ export default function BacktestPage() {
                     />
                   </div>
                   <div className="col-span-2 grid gap-1.5">
+                    <Label htmlFor="bt-signal-mode" className="text-xs">信号时点</Label>
+                    <Select
+                      id="bt-signal-mode"
+                      value={execSignalMode}
+                      onChange={(v) => setExecSignalMode(v as "next_day" | "minute_replay")}
+                      options={[
+                        { value: "next_day", label: "收盘信号，下一交易日执行" },
+                        { value: "minute_replay", label: "分钟逐分钟重放（不使用未来数据）" },
+                      ]}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      下一交易日执行：T 日收盘后命中池最早 T+1 才可买入；分钟重放：逐分钟重算策略条件，信号成立后才允许成交，缺少分钟数据时跳过并标注，不回落日线。
+                    </p>
+                  </div>
+                  <div className="col-span-2 grid gap-1.5">
                     <Label htmlFor="bt-exec" className="text-xs">撮合级别</Label>
                     <Select
                       id="bt-exec"
@@ -2028,6 +2051,10 @@ export default function BacktestPage() {
                         {({ daily: "日线", minute: "分钟", auto: "自动" } as Record<string, string>)[
                           run.config?.execution?.level ?? "daily"
                         ] ?? run.config?.execution?.level}{" "}
+                        · 信号时点{" "}
+                        {({ next_day: "收盘信号，次日执行", minute_replay: "分钟逐分钟重放" } as Record<string, string>)[
+                          run.config?.execution?.signal_mode ?? "next_day"
+                        ] ?? run.config?.execution?.signal_mode}{" "}
                         · 成交假设{" "}
                         {run.config?.fill?.mode ?? "touch"} · 初始资金{" "}
                         {run.config?.size?.initial_capital != null

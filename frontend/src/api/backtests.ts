@@ -63,6 +63,7 @@ export type BacktestConfig = {
   }
   execution?: {
     level: "daily" | "minute" | "auto"
+    signal_mode?: "next_day" | "minute_replay"
   }
   size: BacktestSize
   fees: BacktestFees
