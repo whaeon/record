@@ -65,6 +65,11 @@ type backtestEngine struct {
 	replayMissingDay          bool
 	minuteMissingSkippedDays  map[string]bool
 	minuteMissingFallbackDays map[string]bool
+
+	unfilledShares int64
+	unfilledOrders int
+	slippageCost   float64
+	feeTotal       float64
 }
 
 func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfig, plan *backtestPlan) *backtestEngine {
@@ -178,21 +183,125 @@ func (e *backtestEngine) recordFill(fill trade.Fill, date string, idx int) {
 		Shares: fill.Shares, Amount: fill.Amount, Fee: fill.Fee, PnL: fill.PnL,
 		PnLRate: fill.PnLRate, Minute: fill.Minute,
 		FreeFloatTurnover: fill.FreeFloatTurnover,
+		PlannedShares:     fill.PlannedShares,
+		UnfilledShares:    fill.UnfilledShares,
+		UnfilledReason:    fill.UnfilledReason,
+		SlippageCost:      fill.SlippageCost,
 		Reason:            fill.Reason,
 		CreatedAt:         time.Now().UTC().Format(time.RFC3339),
 	}
 	e.orders = append(e.orders, order)
-	if fill.Side == "buy" && fill.Action == "add" {
-		e.adds++
+	e.feeTotal += fill.Fee
+	e.slippageCost += fill.SlippageCost
+	if fill.Side == "sell" && fill.Closed {
+		e.trades = append(e.trades, btTrade{
+			Return: fill.TradeReturn, Pnl: fill.TradePnl, HoldingDays: fill.HoldingDays,
+		})
 	}
-	if fill.Side == "sell" {
-		e.sells++
-		if fill.Closed {
-			e.trades = append(e.trades, btTrade{
-				Return: fill.TradeReturn, Pnl: fill.TradePnl, HoldingDays: fill.HoldingDays,
+}
+
+func (e *backtestEngine) slicePrice(plan *trade.Plan, side string, base, up, down, high, low float64, shares int64, volume float64) float64 {
+	if side == "buy" {
+		return e.Engine.BuyFillForShares(base, up, high, shares, volume)
+	}
+	return e.Engine.SellFillForShares(base, down, low, shares, volume)
+}
+
+// buildOrderSlices applies capacity caps and, in retry mode with minute data,
+// allocates the capped remainder to later-minute liquidity slices.
+func (e *backtestEngine) buildOrderSlices(plan *trade.Plan, bar model.SelectionBar, up, down float64) ([]trade.PlanSlice, int64, string) {
+	planned := plan.PlannedShares
+	if planned <= 0 {
+		planned = plan.Shares
+	}
+	base := plan.BasePrice
+	if base <= 0 {
+		base = plan.Price
+	}
+	high := plan.FillHigh
+	if high <= 0 {
+		high = bar.High
+	}
+	low := plan.FillLow
+	if low <= 0 {
+		low = bar.Low
+	}
+	volume := plan.Volume
+	if volume <= 0 {
+		volume = bar.Volume
+	}
+	capacity := e.Engine.PlanOrderCapacity(planned, plan.Price, volume)
+	slices := make([]trade.PlanSlice, 0, 4)
+	if capacity.FirstShares > 0 {
+		price := e.slicePrice(plan, plan.Side, base, up, down, high, low, capacity.FirstShares, volume)
+		slices = append(slices, trade.PlanSlice{
+			Shares: capacity.FirstShares, Price: price, Audit: plan.Audit, MinuteIndex: plan.MinuteIndex,
+		})
+	}
+	retryRemaining := capacity.RetryRemaining
+	if retryRemaining > 0 && plan.MinuteIndex >= 0 && plan.Side != "" {
+		for _, rs := range e.Engine.RetryLiquidity(bar, plan.Side, base, up, down, plan.MinuteIndex, retryRemaining) {
+			price := e.slicePrice(plan, plan.Side, base, up, down, rs.High, rs.Low, rs.Shares, rs.Volume)
+			slices = append(slices, trade.PlanSlice{
+				Shares: rs.Shares, Price: price, Audit: trade.OrderAudit{Minute: rs.Minute}, MinuteIndex: rs.MinuteIndex,
 			})
+			retryRemaining -= rs.Shares
+			if retryRemaining <= 0 {
+				break
+			}
 		}
 	}
+	unfilled := capacity.Unfilled
+	reason := capacity.Reason
+	if retryRemaining > 0 {
+		unfilled += retryRemaining
+		if reason == "" {
+			reason = "liquidity_cap"
+		}
+	}
+	return slices, unfilled, reason
+}
+
+// applyOrderSlices applies capacity/impact to one logical plan, records every
+// partial fill and returns the fills plus final unfilled shares/reason.
+func (e *backtestEngine) applyOrderSlices(plan *trade.Plan, bar model.SelectionBar, date string, idx int, up, down float64) ([]trade.Fill, int64, string) {
+	if plan == nil {
+		return nil, 0, ""
+	}
+	planned := plan.PlannedShares
+	if planned <= 0 {
+		planned = plan.Shares
+	}
+	slices, unfilled, reason := e.buildOrderSlices(plan, bar, up, down)
+	var fills []trade.Fill
+	if len(slices) > 0 {
+		fills = e.Engine.ApplyPlanSlices(plan, date, idx, slices)
+	}
+	var total int64
+	for _, f := range fills {
+		total += f.Shares
+	}
+	extra := planned - total - unfilled
+	if extra < 0 {
+		extra = 0
+	}
+	if extra > 0 && reason == "" {
+		reason = "no_cash"
+	}
+	finalUnfilled := unfilled + extra
+	if finalUnfilled > 0 {
+		e.unfilledShares += finalUnfilled
+		e.unfilledOrders++
+	}
+	if len(fills) > 0 {
+		fills[0].PlannedShares = planned
+		fills[0].UnfilledShares = finalUnfilled
+		fills[0].UnfilledReason = reason
+		for _, f := range fills {
+			e.recordFill(f, date, idx)
+		}
+	}
+	return fills, finalUnfilled, reason
 }
 
 // runGroup evaluates one action group through the shared trade engine and
@@ -212,14 +321,22 @@ func (e *backtestEngine) runGroup(
 	}
 	plan, handled := e.Engine.PlanPositionAction(pos, bar, date, idx, holding, up, down, equity, action, skips, e.bump)
 	if plan != nil {
-		fill := e.Engine.ApplyPlan(plan, date, idx)
-		e.recordFill(fill, date, idx)
-		if fill.Side == "buy" && fill.Action == "add" {
-			e.recordBoardFill(bar, date, fill.Price, plan.Mode, plan.MinuteIndex)
+		fills, _, reason := e.applyOrderSlices(plan, bar, date, idx, up, down)
+		if len(fills) == 0 {
+			if reason != "" {
+				e.bump(skips, reason)
+			}
+			return handled
+		}
+		if plan.Side == "buy" && plan.Action == "add" {
+			e.adds++
+			e.recordBoardFill(bar, date, fills[0].Price, plan.Mode, plan.MinuteIndex)
 			if next := e.nextDate(idx); next != "" {
 				e.seal2Total++
 				e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: pos.Code, Stage: 2})
 			}
+		} else if plan.Side == "sell" {
+			e.sells++
 		}
 	}
 	return handled
@@ -244,6 +361,9 @@ func (e *backtestEngine) sellShares(
 	}
 	idx := e.dateIndex[date]
 	fill := e.Engine.ApplyPlan(plan, date, idx)
+	if fill.Shares > 0 {
+		e.sells++
+	}
 	e.recordFill(fill, date, idx)
 }
 
@@ -278,12 +398,18 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 			if avail := pos.AvailableShares(date); avail > 0 {
 				if price, ok := trade.SellFillAtClose(bar, down); ok {
 					plan := &trade.Plan{Code: pos.Code, Name: pos.Name, Board: pos.Board, Action: "clear", Side: "sell",
-						Tranche: pos.Tranches, Price: price, Shares: avail, Reason: "max_holding", Audit: trade.DailyOrderAudit(bar)}
-					fill := e.Engine.ApplyPlan(plan, date, idx)
-					e.recordFill(fill, date, idx)
-					daySells++
-					if _, stillHeld := e.Positions[code]; !stillHeld {
-						exitedToday[code] = true
+						Tranche: pos.Tranches, Price: price, Shares: avail, Reason: "max_holding",
+						Audit: trade.DailyOrderAudit(bar), BasePrice: price, FillHigh: bar.High, FillLow: bar.Low,
+						Volume: bar.Volume, PlannedShares: avail}
+					fills, _, reason := e.applyOrderSlices(plan, bar, date, idx, up, down)
+					if len(fills) > 0 {
+						e.sells++
+						daySells++
+						if _, stillHeld := e.Positions[code]; !stillHeld {
+							exitedToday[code] = true
+						}
+					} else if reason != "" {
+						e.bump(daySkips, reason)
 					}
 					continue
 				}
@@ -338,17 +464,25 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 				e.bump(daySkips, skip)
 				continue
 			}
+			up, down, _ := trade.LimitPrices(c.Bar.PreClose, trade.LimitRatioOn(c.Bar.Board, c.Bar.IsST, date))
 			plan := &trade.Plan{
 				Code: c.Bar.Code, Name: c.Bar.Name, Board: c.Bar.Board, Action: "open", Side: "buy",
 				Tranche: 1, Price: c.Limit, Shares: shares, Amount: amount, Fee: fee,
 				RuleID: c.RuleID, Mode: c.Mode, Reason: "rule:" + c.RuleID + "@" + c.Mode,
 				Audit: c.Audit, MinuteIndex: c.MinuteIndex,
+				BasePrice: c.BasePrice, FillHigh: c.FillHigh, FillLow: c.FillLow, Volume: c.Volume,
+				PlannedShares: shares,
 			}
-			fill := e.Engine.ApplyPlan(plan, date, idx)
-			e.recordFill(fill, date, idx)
+			fills, _, reason := e.applyOrderSlices(plan, c.Bar, date, idx, up, down)
+			if len(fills) == 0 {
+				if reason != "" {
+					e.bump(daySkips, reason)
+				}
+				continue
+			}
 			e.buys++
 			dayBuys++
-			e.recordBoardFill(c.Bar, date, c.Limit, c.Mode, c.MinuteIndex)
+			e.recordBoardFill(c.Bar, date, fills[0].Price, c.Mode, c.MinuteIndex)
 			if next := e.nextDate(idx); next != "" {
 				e.seal1Total++
 				e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: c.Bar.Code, Stage: 1})
@@ -459,16 +593,21 @@ func (e *backtestEngine) forceCloseLast(plan *backtestPlan) {
 		if !ok {
 			continue
 		}
-		plan := &trade.Plan{
-			Code: pos.Code, Name: pos.Name, Board: pos.Board, Action: "clear", Side: "sell",
-			Tranche: pos.Tranches, Price: bar.Close, Shares: pos.AvailableShares(e.lastDate),
-			Reason: "range_end", Audit: trade.DailyOrderAudit(bar),
-		}
-		if plan.Shares <= 0 {
+		avail := pos.AvailableShares(e.lastDate)
+		if avail <= 0 {
 			continue
 		}
-		fill := e.Engine.ApplyPlan(plan, e.lastDate, idx)
-		e.recordFill(fill, e.lastDate, idx)
+		up, down, _ := trade.LimitPrices(bar.PreClose, trade.LimitRatioOn(bar.Board, bar.IsST, e.lastDate))
+		plan := &trade.Plan{
+			Code: pos.Code, Name: pos.Name, Board: pos.Board, Action: "clear", Side: "sell",
+			Tranche: pos.Tranches, Price: bar.Close, Shares: avail,
+			Reason: "range_end", Audit: trade.DailyOrderAudit(bar),
+			BasePrice: bar.Close, FillHigh: bar.High, FillLow: bar.Low, Volume: bar.Volume, PlannedShares: avail,
+		}
+		fills, _, _ := e.applyOrderSlices(plan, bar, e.lastDate, idx, up, down)
+		if len(fills) > 0 {
+			e.sells++
+		}
 	}
 }
 
@@ -546,6 +685,13 @@ func (e *backtestEngine) summary(plan *backtestPlan) model.BacktestSummary {
 	s.SealContinue1, s.SealContinue1Total = e.seal1, e.seal1Total
 	s.SealContinue2, s.SealContinue2Total = e.seal2, e.seal2Total
 	s.Skipped = e.skipped
+	s.UnfilledShares = e.unfilledShares
+	s.UnfilledOrders = e.unfilledOrders
+	s.SlippageCost = e.slippageCost
+	s.TotalFee = e.feeTotal
+	if s.InitialCapital > 0 {
+		s.FeeDragPct = e.feeTotal / s.InitialCapital * 100
+	}
 	if len(plan.eligible) == 0 && plan.warning != "" {
 		s.Warnings = append(s.Warnings, plan.warning)
 	}

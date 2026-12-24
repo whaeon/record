@@ -47,6 +47,9 @@ type BacktestFees struct {
 	StampRate      float64 `json:"stamp_rate"`
 	TransferRate   float64 `json:"transfer_rate"`
 	Slippage       float64 `json:"slippage"`
+	// ImpactCoef adds extra adverse price movement proportional to the fill's
+	// share of the execution moment's volume: slip = slippage + impact_coef * participation.
+	ImpactCoef float64 `json:"impact_coef"`
 }
 
 // BacktestData controls which trading windows are eligible and how missing
@@ -98,9 +101,19 @@ type TradeActionRule struct {
 // BacktestExecution selects the fill path: daily bars only, minute bars, or
 // auto (minutes when the stock/day has them, daily otherwise).
 type BacktestExecution struct {
-	Level      string `json:"level"`
-	SignalMode string `json:"signal_mode,omitempty"`
+	Level                     string  `json:"level"`
+	SignalMode                string  `json:"signal_mode,omitempty"`
+	MaxVolumeParticipationPct float64 `json:"max_volume_participation_pct"`
+	MaxOrderAmount            float64 `json:"max_order_amount"`
+	MaxOrderShares            int64   `json:"max_order_shares"`
+	PartialFillMode           string  `json:"partial_fill_mode"`
 }
+
+const (
+	PartialFillAllow  = "allow"
+	PartialFillRetry  = "retry"
+	PartialFillCancel = "cancel"
+)
 
 const (
 	// SignalModeNextDay evaluates strategy conditions from a completed trading
@@ -166,6 +179,12 @@ type BacktestSummary struct {
 	MinuteMissingFallbackDays int            `json:"minute_missing_fallback_days"`
 	MinuteMissingSkippedDays  int            `json:"minute_missing_skipped_days"`
 	DataSkippedReasons        map[string]int `json:"data_skipped_reasons,omitempty"`
+	// Capacity / cost audit (T-144).
+	UnfilledShares int64   `json:"unfilled_shares"`
+	UnfilledOrders int     `json:"unfilled_orders"`
+	SlippageCost   float64 `json:"slippage_cost"`
+	TotalFee       float64 `json:"total_fee"`
+	FeeDragPct     float64 `json:"fee_drag_pct"`
 }
 
 // BacktestRun is one saved backtest execution.
@@ -209,6 +228,10 @@ type BacktestOrder struct {
 	PnLRate           *float64 `json:"pnl_rate,omitempty"`
 	Minute            string   `json:"minute,omitempty"`
 	FreeFloatTurnover *float64 `json:"free_float_turnover,omitempty"`
+	PlannedShares     int64    `json:"planned_shares,omitempty"`
+	UnfilledShares    int64    `json:"unfilled_shares,omitempty"`
+	UnfilledReason    string   `json:"unfilled_reason,omitempty"`
+	SlippageCost      float64  `json:"slippage_cost,omitempty"`
 	Reason            string   `json:"reason"`
 	CreatedAt         string   `json:"created_at"`
 }

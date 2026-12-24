@@ -209,12 +209,20 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_orders (
 	pnl DOUBLE PRECISION NOT NULL DEFAULT 0,
 	minute TEXT NOT NULL DEFAULT '',
 	free_float_turnover DOUBLE PRECISION,
+	planned_shares BIGINT NOT NULL DEFAULT 0,
+	unfilled_shares BIGINT NOT NULL DEFAULT 0,
+	unfilled_reason TEXT NOT NULL DEFAULT '',
+	slippage_cost DOUBLE PRECISION NOT NULL DEFAULT 0,
 	reason TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	FOREIGN KEY (run_id) REFERENCES __SCHEMA__.backtest_runs(id) ON DELETE CASCADE
 );
 ALTER TABLE __SCHEMA__.backtest_orders ADD COLUMN IF NOT EXISTS minute TEXT NOT NULL DEFAULT '';
 ALTER TABLE __SCHEMA__.backtest_orders ADD COLUMN IF NOT EXISTS free_float_turnover DOUBLE PRECISION;
+ALTER TABLE __SCHEMA__.backtest_orders ADD COLUMN IF NOT EXISTS planned_shares BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE __SCHEMA__.backtest_orders ADD COLUMN IF NOT EXISTS unfilled_shares BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE __SCHEMA__.backtest_orders ADD COLUMN IF NOT EXISTS unfilled_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE __SCHEMA__.backtest_orders ADD COLUMN IF NOT EXISTS slippage_cost DOUBLE PRECISION NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_backtest_orders_run ON __SCHEMA__.backtest_orders (run_id, date, id);
 CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_daily (
 	run_id INTEGER NOT NULL,

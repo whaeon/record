@@ -766,6 +766,11 @@ function buildConfig(
     maxTranches: number
     maxPositions: number
     maxHoldingDays: number
+    maxVolumeParticipationPct: number
+    maxOrderAmount: number
+    maxOrderShares: number
+    partialFillMode: "allow" | "retry" | "cancel"
+    impactCoef: number
     completeness: number
     minCoverage: number
     minuteFallback: "allow" | "forbid"
@@ -787,7 +792,14 @@ function buildConfig(
   return {
     version: 2,
     fill: { mode: form.fillMode },
-    execution: { level: form.execLevel, signal_mode: form.execSignalMode },
+    execution: {
+      level: form.execLevel,
+      signal_mode: form.execSignalMode,
+      max_volume_participation_pct: form.maxVolumeParticipationPct / 100,
+      max_order_amount: form.maxOrderAmount,
+      max_order_shares: form.maxOrderShares,
+      partial_fill_mode: form.partialFillMode,
+    },
     rules: [
       ...rules.entry.map((r, i) => ({
         id: `entry_${i + 1}`,
@@ -832,6 +844,7 @@ function buildConfig(
       stamp_rate: form.stamp / 100,
       transfer_rate: form.transfer / 100,
       slippage: form.slippage / 100,
+      impact_coef: form.impactCoef / 100,
     },
     data: {
       completeness_ratio: form.completeness / 100,
@@ -962,6 +975,11 @@ export default function BacktestPage() {
   const [failedBoardStop, setFailedBoardStop] = useState(false)
   const [minBoardFills, setMinBoardFills] = useState(1)
   const [slippage, setSlippage] = useState(0)
+  const [impactCoef, setImpactCoef] = useState(0)
+  const [maxVolumeParticipationPct, setMaxVolumeParticipationPct] = useState(0)
+  const [maxOrderAmount, setMaxOrderAmount] = useState(0)
+  const [maxOrderShares, setMaxOrderShares] = useState(0)
+  const [partialFillMode, setPartialFillMode] = useState<"allow" | "retry" | "cancel">("allow")
   const [completeness, setCompleteness] = useState(90)
   const [minCoverage, setMinCoverage] = useState(0)
   const [minuteFallback, setMinuteFallback] = useState<"allow" | "forbid">("forbid")
@@ -1013,6 +1031,11 @@ export default function BacktestPage() {
           maxTranches,
           maxPositions,
           maxHoldingDays,
+          maxVolumeParticipationPct,
+          maxOrderAmount,
+          maxOrderShares,
+          partialFillMode,
+          impactCoef,
           completeness,
           minCoverage,
           minuteFallback,
@@ -1031,6 +1054,11 @@ export default function BacktestPage() {
       maxTranches,
       maxPositions,
       maxHoldingDays,
+      maxVolumeParticipationPct,
+      maxOrderAmount,
+      maxOrderShares,
+      partialFillMode,
+      impactCoef,
       fillMode,
       execLevel,
       execSignalMode,
@@ -1205,6 +1233,18 @@ export default function BacktestPage() {
     }
     if (!Number.isFinite(minCoverage) || minCoverage < 0 || minCoverage > 100) {
       toast.error("最低覆盖比例必须在 0～100% 之间")
+      return
+    }
+    if (!Number.isFinite(maxVolumeParticipationPct) || maxVolumeParticipationPct < 0 || maxVolumeParticipationPct > 100) {
+      toast.error("成交量参与率上限必须在 0～100% 之间")
+      return
+    }
+    if (!Number.isFinite(maxOrderAmount) || maxOrderAmount < 0 || !Number.isFinite(maxOrderShares) || maxOrderShares < 0) {
+      toast.error("单笔最大金额/股数不能为负")
+      return
+    }
+    if (!Number.isFinite(impactCoef) || impactCoef < 0 || impactCoef > 100) {
+      toast.error("冲击成本系数必须在 0～100% 之间")
       return
     }
     setRunning(true)
@@ -1783,6 +1823,70 @@ export default function BacktestPage() {
                       className="h-8"
                     />
                   </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="bt-impact" className="text-xs" title="额外滑点 = 冲击系数 × 成交量参与率；0 关闭">冲击成本 %</Label>
+                    <Input
+                      id="bt-impact"
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={100}
+                      value={impactCoef}
+                      onChange={(e) => setImpactCoef(Number(e.target.value))}
+                      className="h-8"
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="bt-part" className="text-xs" title="单笔/单分钟最多成交该时段成交量的比例；0 不限">成交量参与率 %</Label>
+                    <Input
+                      id="bt-part"
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      max={100}
+                      value={maxVolumeParticipationPct}
+                      onChange={(e) => setMaxVolumeParticipationPct(Number(e.target.value))}
+                      className="h-8"
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="bt-max-amount" className="text-xs">单笔最大金额（元）</Label>
+                    <Input
+                      id="bt-max-amount"
+                      type="number"
+                      min={0}
+                      value={maxOrderAmount}
+                      onChange={(e) => setMaxOrderAmount(Number(e.target.value))}
+                      className="h-8"
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="bt-max-shares" className="text-xs">单笔最大股数</Label>
+                    <Input
+                      id="bt-max-shares"
+                      type="number"
+                      min={0}
+                      value={maxOrderShares}
+                      onChange={(e) => setMaxOrderShares(Number(e.target.value))}
+                      className="h-8"
+                    />
+                  </div>
+                  <div className="col-span-2 grid gap-1.5">
+                    <Label htmlFor="bt-partial-mode" className="text-xs">部分成交处理</Label>
+                    <Select
+                      id="bt-partial-mode"
+                      value={partialFillMode}
+                      onChange={(v) => setPartialFillMode(v as "allow" | "retry" | "cancel")}
+                      options={[
+                        { value: "allow", label: "允许部分成交，剩余未成交" },
+                        { value: "retry", label: "按分钟重试剩余（仅分钟数据）" },
+                        { value: "cancel", label: "不能全成则撤整单" },
+                      ]}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      容量上限与参与率 (0=不限) 限制单笔/单分钟成交量；每笔部分成交独立计费。冲击成本按参与率叠加在滑点上。
+                    </p>
+                  </div>
                   <label className="col-span-2 flex items-center gap-2 text-xs text-muted-foreground">
                     <input
                       type="checkbox"
@@ -2070,6 +2174,19 @@ export default function BacktestPage() {
                   </div>
                 ) : null}
 
+                {summary &&
+                (summary.unfilled_shares != null ||
+                  summary.unfilled_orders != null ||
+                  summary.slippage_cost != null ||
+                  summary.total_fee != null) ? (
+                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                    <span>未成交 {summary.unfilled_orders ?? 0} 单 / {summary.unfilled_shares ?? 0} 股</span>
+                    <span>滑点成本 ¥{fmtMoney(summary.slippage_cost ?? 0)}</span>
+                    <span>费用合计 ¥{fmtMoney(summary.total_fee ?? 0)}</span>
+                    <span>费用拖累 {(summary.fee_drag_pct ?? 0).toFixed(2)}%</span>
+                  </div>
+                ) : null}
+
                 <div className="mt-3 grid grid-cols-3 gap-1.5 sm:gap-2 lg:grid-cols-6">
                   <Metric
                     label="总收益"
@@ -2135,6 +2252,21 @@ export default function BacktestPage() {
                         {` · 分钟缺失：${run.config?.data?.minute_fallback === "allow" ? "回退日线并告警" : "跳过缺分钟标的"}`}
                         {run.config?.data?.min_coverage_ratio
                           ? ` · 最低覆盖 ${Math.round(run.config.data.min_coverage_ratio * 100)}%`
+                          : ""}
+                        {run.config?.execution?.max_volume_participation_pct
+                          ? ` · 成交量参与率上限 ${Math.round(run.config.execution.max_volume_participation_pct * 100)}%`
+                          : ""}
+                        {run.config?.execution?.max_order_amount
+                          ? ` · 单笔最大金额 ¥${fmtMoney(run.config.execution.max_order_amount)}`
+                          : ""}
+                        {run.config?.execution?.max_order_shares
+                          ? ` · 单笔最大股数 ${run.config.execution.max_order_shares}`
+                          : ""}
+                        {run.config?.execution?.partial_fill_mode
+                          ? ` · 部分成交：${({ allow: "允许", retry: "分钟重试", cancel: "整单撤销" } as Record<string, string>)[run.config.execution.partial_fill_mode] ?? run.config.execution.partial_fill_mode}`
+                          : ""}
+                        {run.config?.fees?.impact_coef
+                          ? ` · 冲击成本 ${(run.config.fees.impact_coef * 100).toFixed(2)}%`
                           : ""}
                       </div>
                       {runRules.length > 0 ? (
@@ -2336,7 +2468,21 @@ export default function BacktestPage() {
                               </span>
                             </td>
                             <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">{o.price.toFixed(2)}</td>
-                            <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">{o.shares}</td>
+                            <td
+                              className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums"
+                              title={
+                                o.unfilled_shares
+                                  ? `计划 ${o.planned_shares ?? o.shares} 股，未成交 ${o.unfilled_shares} 股${o.unfilled_reason ? `（${o.unfilled_reason}）` : ""}${o.slippage_cost ? `，滑点成本 ¥${o.slippage_cost.toFixed(2)}` : ""}`
+                                  : o.slippage_cost
+                                    ? `滑点成本 ¥${o.slippage_cost.toFixed(2)}`
+                                    : undefined
+                              }
+                            >
+                              {o.shares}
+                              {o.unfilled_shares ? (
+                                <span className="ml-1 text-[10px] text-warning">缺{o.unfilled_shares}</span>
+                              ) : null}
+                            </td>
                             <td
                               className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums"
                               title={
@@ -2444,6 +2590,17 @@ export default function BacktestPage() {
                                   </div>
                                 </div>
                               </div>
+                              {o.unfilled_shares || o.slippage_cost ? (
+                                <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-warning">
+                                  {o.unfilled_shares ? (
+                                    <span>
+                                      计划 {o.planned_shares ?? o.shares} 股，未成交 {o.unfilled_shares} 股
+                                      {o.unfilled_reason ? `（${o.unfilled_reason}）` : ""}
+                                    </span>
+                                  ) : null}
+                                  {o.slippage_cost ? <span>滑点成本 ¥{o.slippage_cost.toFixed(2)}</span> : null}
+                                </div>
+                              ) : null}
                               <div className="text-muted-foreground">
                                 {describeOrderReason(o.reason, runRules, irSchema)}
                               </div>

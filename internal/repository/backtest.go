@@ -215,10 +215,12 @@ func (r *BacktestRepository) InsertOrders(ctx context.Context, orders []model.Ba
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO backtest_orders
-			 (run_id, date, code, name, side, tranche, price, shares, amount, fee, pnl, minute, free_float_turnover, reason, created_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+			 (run_id, date, code, name, side, tranche, price, shares, amount, fee, pnl, minute, free_float_turnover,
+			  planned_shares, unfilled_shares, unfilled_reason, slippage_cost, reason, created_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
 			o.RunID, o.Date, o.Code, o.Name, o.Side, o.Tranche, o.Price, o.Shares,
-			o.Amount, o.Fee, o.PnL, o.Minute, fft, o.Reason, o.CreatedAt,
+			o.Amount, o.Fee, o.PnL, o.Minute, fft,
+			o.PlannedShares, o.UnfilledShares, o.UnfilledReason, o.SlippageCost, o.Reason, o.CreatedAt,
 		); err != nil {
 			return err
 		}
@@ -255,7 +257,8 @@ func (r *BacktestRepository) InsertDaily(ctx context.Context, days []model.Backt
 
 func (r *BacktestRepository) Orders(ctx context.Context, runID int64) ([]model.BacktestOrder, error) {
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT id, run_id, date, code, name, side, tranche, price, shares, amount, fee, pnl, minute, free_float_turnover, reason, created_at
+		`SELECT id, run_id, date, code, name, side, tranche, price, shares, amount, fee, pnl, minute, free_float_turnover,
+		        planned_shares, unfilled_shares, unfilled_reason, slippage_cost, reason, created_at
 		 FROM backtest_orders WHERE run_id=$1 ORDER BY date ASC, id ASC`, runID)
 	if err != nil {
 		return nil, err
@@ -266,7 +269,8 @@ func (r *BacktestRepository) Orders(ctx context.Context, runID int64) ([]model.B
 		var o model.BacktestOrder
 		var fft sql.NullFloat64
 		if err := rows.Scan(&o.ID, &o.RunID, &o.Date, &o.Code, &o.Name, &o.Side,
-			&o.Tranche, &o.Price, &o.Shares, &o.Amount, &o.Fee, &o.PnL, &o.Minute, &fft, &o.Reason, &o.CreatedAt); err != nil {
+			&o.Tranche, &o.Price, &o.Shares, &o.Amount, &o.Fee, &o.PnL, &o.Minute, &fft,
+			&o.PlannedShares, &o.UnfilledShares, &o.UnfilledReason, &o.SlippageCost, &o.Reason, &o.CreatedAt); err != nil {
 			return nil, err
 		}
 		if fft.Valid {

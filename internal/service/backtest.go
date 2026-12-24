@@ -993,9 +993,11 @@ func tradingDaysBetween(from, to string) []string {
 
 func defaultBacktestConfig() model.BacktestConfig {
 	return model.BacktestConfig{
-		Version:   2,
-		Fill:      model.BacktestFill{Mode: "touch"},
-		Execution: model.BacktestExecution{Level: "daily", SignalMode: model.SignalModeNextDay},
+		Version: 2,
+		Fill:    model.BacktestFill{Mode: "touch"},
+		Execution: model.BacktestExecution{
+			Level: "daily", SignalMode: model.SignalModeNextDay, PartialFillMode: model.PartialFillAllow,
+		},
 		Rules: []model.TradeActionRule{
 			{ID: "entry", Action: "open", Trigger: model.TradeRule{Logic: "and", Conditions: []model.TradeCondition{
 				{Field: "at_limit_up", Op: "eq", Value: true},
@@ -1113,6 +1115,9 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	if c.Execution.SignalMode == "" {
 		c.Execution.SignalMode = model.SignalModeNextDay
 	}
+	if c.Execution.PartialFillMode == "" {
+		c.Execution.PartialFillMode = model.PartialFillAllow
+	}
 	if c.Version >= 2 {
 		if c.Rules == nil {
 			c.Rules = def.Rules
@@ -1214,6 +1219,26 @@ func validateBacktestConfig(c model.BacktestConfig) error {
 	}
 	if c.Execution.SignalMode == model.SignalModeMinuteReplay && c.Execution.Level == "daily" {
 		return fmt.Errorf("%w: minute_replay requires execution.level minute or auto", ErrInvalidBacktest)
+	}
+	if c.Execution.MaxVolumeParticipationPct < 0 || c.Execution.MaxVolumeParticipationPct > 1 {
+		return fmt.Errorf("%w: execution.max_volume_participation_pct must be in [0,1]", ErrInvalidBacktest)
+	}
+	if c.Execution.MaxOrderAmount < 0 || math.IsNaN(c.Execution.MaxOrderAmount) || math.IsInf(c.Execution.MaxOrderAmount, 0) {
+		return fmt.Errorf("%w: execution.max_order_amount must be >= 0", ErrInvalidBacktest)
+	}
+	if c.Execution.MaxOrderShares < 0 {
+		return fmt.Errorf("%w: execution.max_order_shares must be >= 0", ErrInvalidBacktest)
+	}
+	switch c.Execution.PartialFillMode {
+	case model.PartialFillAllow, model.PartialFillRetry, model.PartialFillCancel:
+	default:
+		return fmt.Errorf("%w: execution.partial_fill_mode must be allow, retry or cancel", ErrInvalidBacktest)
+	}
+	if c.Fees.ImpactCoef < 0 || c.Fees.ImpactCoef > 1 || math.IsNaN(c.Fees.ImpactCoef) {
+		return fmt.Errorf("%w: fees.impact_coef must be in [0,1]", ErrInvalidBacktest)
+	}
+	if c.Fees.Slippage < 0 || c.Fees.Slippage > 1 {
+		return fmt.Errorf("%w: fees.slippage must be in [0,1]", ErrInvalidBacktest)
 	}
 	if c.Size.EquityPct <= 0 || c.Size.EquityPct > 1 {
 		return fmt.Errorf("%w: equity_pct must be in (0,1]", ErrInvalidBacktest)

@@ -57,6 +57,7 @@ func (p *Position) AvailableShares(date string) int64 {
 type Candidate struct {
 	Bar         model.SelectionBar
 	Limit       float64
+	BasePrice   float64
 	RuleID      string
 	Mode        string
 	MinuteIndex int
@@ -64,6 +65,9 @@ type Candidate struct {
 	Size        *model.TradeSize
 	Fillable    bool
 	Skip        string
+	FillHigh    float64
+	FillLow     float64
+	Volume      float64
 }
 
 type OrderAudit struct {
@@ -126,22 +130,27 @@ type Context struct {
 
 // Plan is one buy or sell proposal. It does not mutate portfolio state.
 type Plan struct {
-	Code        string
-	Name        string
-	Board       string
-	Action      string // open/add/reduce/clear
-	Side        string // buy/sell
-	Tranche     int
-	Price       float64
-	Shares      int64
-	Amount      float64
-	Fee         float64
-	FeeSet      bool
-	RuleID      string
-	Mode        string
-	Reason      string
-	Audit       OrderAudit
-	MinuteIndex int
+	Code          string
+	Name          string
+	Board         string
+	Action        string // open/add/reduce/clear
+	Side          string // buy/sell
+	Tranche       int
+	Price         float64
+	Shares        int64
+	Amount        float64
+	Fee           float64
+	FeeSet        bool
+	RuleID        string
+	Mode          string
+	Reason        string
+	Audit         OrderAudit
+	MinuteIndex   int
+	BasePrice     float64
+	FillHigh      float64
+	FillLow       float64
+	Volume        float64
+	PlannedShares int64
 }
 
 // Fill is the result of applying a plan or an actual broker fill.
@@ -164,6 +173,10 @@ type Fill struct {
 	TradeReturn       float64 // whole-position return (%) when Closed
 	TradePnl          float64 // whole-position realized PnL when Closed
 	HoldingDays       int
+	PlannedShares     int64
+	UnfilledShares    int64
+	UnfilledReason    string
+	SlippageCost      float64
 }
 
 type MinuteFillResult struct {
@@ -172,9 +185,29 @@ type MinuteFillResult struct {
 	Minute   string
 	High     float64
 	Low      float64
+	Volume   float64
 	Audit    OrderAudit
 	OK       bool
 	Degraded bool
+}
+
+// RetrySlice is one later-minute liquidity slice for a remainder of a limit
+// order under partial_fill_mode=retry.
+type RetrySlice struct {
+	Shares      int64
+	MinuteIndex int
+	Minute      string
+	High        float64
+	Low         float64
+	Volume      float64
+}
+
+// PlanSlice is one concrete fill slice for ApplyPlanSlices.
+type PlanSlice struct {
+	Shares      int64
+	Price       float64
+	Audit       OrderAudit
+	MinuteIndex int
 }
 
 // ExecutionRecord is persisted for live fill accounting (actual price/shares).

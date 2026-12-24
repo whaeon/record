@@ -34,6 +34,7 @@ export type BacktestFees = {
   stamp_rate: number
   transfer_rate: number
   slippage: number
+  impact_coef?: number
 }
 
 export type TradeSize = {
@@ -64,6 +65,10 @@ export type BacktestConfig = {
   execution?: {
     level: "daily" | "minute" | "auto"
     signal_mode?: "next_day" | "minute_replay"
+    max_volume_participation_pct?: number
+    max_order_amount?: number
+    max_order_shares?: number
+    partial_fill_mode?: "allow" | "retry" | "cancel"
   }
   size: BacktestSize
   fees: BacktestFees
@@ -106,6 +111,11 @@ export type BacktestSummary = {
   minute_missing_fallback_days?: number
   minute_missing_skipped_days?: number
   data_skipped_reasons?: Record<string, number>
+  unfilled_shares?: number
+  unfilled_orders?: number
+  slippage_cost?: number
+  total_fee?: number
+  fee_drag_pct?: number
 }
 
 export type BacktestRun = {
@@ -145,6 +155,10 @@ export type BacktestOrder = {
   pnl_rate?: number
   minute?: string
   free_float_turnover?: number
+  planned_shares?: number
+  unfilled_shares?: number
+  unfilled_reason?: string
+  slippage_cost?: number
   reason: string
   created_at: string
 }

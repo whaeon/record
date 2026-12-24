@@ -384,7 +384,7 @@ func (e *Engine) MinuteFill(pos *Position, bar model.SelectionBar, holding int, 
 			if fillLow <= 0 {
 				fillLow = price
 			}
-			return MinuteFillResult{Price: price, Index: i, Minute: m.TS, High: fillHigh, Low: fillLow, Audit: audit, OK: true}
+			return MinuteFillResult{Price: price, Index: i, Minute: m.TS, High: fillHigh, Low: fillLow, Volume: m.Volume, Audit: audit, OK: true}
 		}
 	}
 	return MinuteFillResult{Index: -1}
@@ -421,17 +421,21 @@ func (e *Engine) EntryCandidates(bars map[string]model.SelectionBar, date string
 				continue
 			}
 			price := 0.0
+			basePrice := 0.0
 			found := false
 			mode := "daily"
 			skip := ""
 			minuteIndex := -1
 			fillHigh := bar.High
+			fillLow := bar.Low
+			volume := bar.Volume
 			audit := OrderAudit{}
 			if e.MinuteLevel != "daily" {
 				res := e.MinuteFill(nil, bar, 0, rule, up, down, true)
 				if res.OK {
 					price, found, mode, minuteIndex, audit = res.Price, true, "minute", res.Index, res.Audit
-					fillHigh = res.High
+					basePrice = res.Price
+					fillHigh, fillLow, volume = res.High, res.Low, res.Volume
 				} else if res.Degraded {
 					if e.RequireMinutes {
 						if bump != nil {
@@ -440,12 +444,14 @@ func (e *Engine) EntryCandidates(bars map[string]model.SelectionBar, date string
 						continue
 					}
 					price, found, skip = e.SolveEntry(bar, rule, up, down)
+					basePrice = price
 					audit = DailyOrderAudit(bar)
 				} else {
 					continue
 				}
 			} else {
 				price, found, skip = e.SolveEntry(bar, rule, up, down)
+				basePrice = price
 				audit = DailyOrderAudit(bar)
 			}
 			if !found {
@@ -454,10 +460,11 @@ func (e *Engine) EntryCandidates(bars map[string]model.SelectionBar, date string
 				}
 				continue
 			}
-			price = e.BuyFill(price, up, fillHigh)
+			price = e.BuyFill(basePrice, up, fillHigh)
 			out = append(out, Candidate{
-				Bar: bar, Limit: price, RuleID: rule.ID, Mode: mode,
+				Bar: bar, Limit: price, BasePrice: basePrice, RuleID: rule.ID, Mode: mode,
 				MinuteIndex: minuteIndex, Audit: audit, Fillable: true, Size: rule.Size,
+				FillHigh: fillHigh, FillLow: fillLow, Volume: volume,
 			})
 			break
 		}
@@ -642,25 +649,11 @@ func (e *Engine) SellFee(amount float64) float64 {
 }
 
 func (e *Engine) BuyFill(price, up, high float64) float64 {
-	p := RoundPrice(price * (1 + e.Config.Fees.Slippage))
-	if up > 0 && p > up {
-		p = up
-	}
-	if high > 0 && p > high {
-		p = high
-	}
-	return p
+	return e.BuyFillForShares(price, up, high, 0, 0)
 }
 
 func (e *Engine) SellFill(price, down, low float64) float64 {
-	p := RoundPrice(price * (1 - e.Config.Fees.Slippage))
-	if down > 0 && p < down {
-		p = down
-	}
-	if low > 0 && p < low {
-		p = low
-	}
-	return p
+	return e.SellFillForShares(price, down, low, 0, 0)
 }
 
 // --- action planning (no state mutation) -------------------------------------
@@ -708,12 +701,13 @@ func (e *Engine) PlanPositionAction(
 		mode := "daily"
 		fillMinute := -1
 		fillHigh, fillLow := bar.High, bar.Low
+		volume := bar.Volume
 		audit := OrderAudit{}
 		if e.MinuteLevel != "daily" {
 			res := e.MinuteFill(pos, bar, holding, rule, up, down, false)
 			if res.OK {
 				price, ok, mode, fillMinute = res.Price, true, "minute", res.Index
-				fillHigh, fillLow = res.High, res.Low
+				fillHigh, fillLow, volume = res.High, res.Low, res.Volume
 				audit = res.Audit
 			} else if res.Degraded {
 				if e.RequireMinutes {
@@ -740,8 +734,9 @@ func (e *Engine) PlanPositionAction(
 			}
 			return nil, false
 		}
+		rawPrice := price
 		if action == "add" {
-			price = e.BuyFill(price, up, fillHigh)
+			price = e.BuyFill(rawPrice, up, fillHigh)
 			if mode == "daily" && up > 0 && price >= up-AmountEpsilon && !FillableSeal(bar, up) {
 				if bump != nil {
 					if OpenAtLimit(bar, up) {
@@ -753,7 +748,7 @@ func (e *Engine) PlanPositionAction(
 				return nil, true
 			}
 		} else {
-			price = e.SellFill(price, down, fillLow)
+			price = e.SellFill(rawPrice, down, fillLow)
 		}
 		reason := "rule:" + rule.ID + "@" + mode
 		switch action {
@@ -765,7 +760,9 @@ func (e *Engine) PlanPositionAction(
 				}
 				return nil, true
 			}
-			return e.makePlan(pos, bar, "clear", price, avail, rule, mode, reason, audit, fillMinute), true
+			p := e.makePlan(pos, bar, "clear", price, avail, rule, mode, reason, audit, fillMinute)
+			p.BasePrice, p.FillHigh, p.FillLow, p.Volume, p.PlannedShares = rawPrice, fillHigh, fillLow, volume, avail
+			return p, true
 		case "reduce":
 			avail := pos.AvailableShares(date)
 			if avail <= 0 {
@@ -788,7 +785,9 @@ func (e *Engine) PlanPositionAction(
 			if shares > avail {
 				shares = avail
 			}
-			return e.makePlan(pos, bar, "reduce", price, shares, rule, mode, reason, audit, fillMinute), true
+			p := e.makePlan(pos, bar, "reduce", price, shares, rule, mode, reason, audit, fillMinute)
+			p.BasePrice, p.FillHigh, p.FillLow, p.Volume, p.PlannedShares = rawPrice, fillHigh, fillLow, volume, shares
+			return p, true
 		case "add":
 			posValue := float64(pos.Shares) * price
 			shares, amount, fee, skip := e.BuyShares(equity, price, rule.Size, posValue)
@@ -801,6 +800,7 @@ func (e *Engine) PlanPositionAction(
 			plan := e.makePlan(pos, bar, "add", price, shares, rule, mode, reason, audit, fillMinute)
 			plan.Amount, plan.Fee, plan.FeeSet = amount, fee, true
 			plan.Tranche = pos.Tranches + 1
+			plan.BasePrice, plan.FillHigh, plan.FillLow, plan.Volume, plan.PlannedShares = rawPrice, fillHigh, fillLow, volume, shares
 			return plan, true
 		}
 	}
@@ -855,18 +855,27 @@ func (e *Engine) ApplyPlan(plan *Plan, date string, idx int) Fill {
 			pos.LastAddIndex = idx
 			pos.LastPrice = plan.Price
 		}
+		slippageCost := 0.0
+		if plan.BasePrice > 0 {
+			slippageCost = math.Abs(plan.Price-plan.BasePrice) * float64(plan.Shares)
+		}
 		return Fill{
 			Code: plan.Code, Name: plan.Name, Action: plan.Action, Side: "buy",
 			Tranche: pos.Tranches, Price: plan.Price, Shares: plan.Shares,
 			Amount: amount, Fee: fee, Reason: plan.Reason,
 			Minute: plan.Audit.Minute, FreeFloatTurnover: plan.Audit.FreeFloatTurnover,
+			SlippageCost: slippageCost,
 		}
 	}
 	pos := e.Positions[plan.Code]
 	if pos == nil {
 		return Fill{}
 	}
-	return e.applySell(pos, plan.Action, plan.Price, plan.Shares, date, idx, plan.Reason, plan.Audit)
+	fill := e.applySell(pos, plan.Action, plan.Price, plan.Shares, date, idx, plan.Reason, plan.Audit)
+	if plan.BasePrice > 0 && fill.Shares > 0 {
+		fill.SlippageCost = math.Abs(plan.Price-plan.BasePrice) * float64(fill.Shares)
+	}
+	return fill
 }
 
 func (e *Engine) applySell(pos *Position, action string, price float64, shares int64, date string, idx int, reason string, audit OrderAudit) Fill {
@@ -1033,6 +1042,7 @@ func (e *Engine) ApplyBuyCandidate(c Candidate, shares int64, date string, idx i
 		Amount: float64(shares) * c.Limit,
 		Reason: "rule:" + c.RuleID + "@" + c.Mode,
 		RuleID: c.RuleID, Mode: c.Mode, Audit: c.Audit, MinuteIndex: c.MinuteIndex,
+		BasePrice: c.BasePrice, PlannedShares: shares,
 	}
 	plan.Fee = e.BuyFee(plan.Amount)
 	plan.FeeSet = true
