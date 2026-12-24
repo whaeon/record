@@ -75,6 +75,7 @@ type backtestEngine struct {
 	riskDailyBuyCount     int
 	riskDailyRealized     float64
 	riskConsecutiveLosses int
+	riskExitReasons       map[string]int
 }
 
 func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfig, plan *backtestPlan) *backtestEngine {
@@ -99,6 +100,7 @@ func newBacktestEngine(runID int64, ir model.StrategyIR, cfg model.BacktestConfi
 		Engine: core, runID: runID, ir: ir, plan: plan,
 		skipped: map[string]int{}, dateIndex: idx, peak: cfg.Size.InitialCapital,
 		minuteMissingSkippedDays: map[string]bool{}, minuteMissingFallbackDays: map[string]bool{},
+		riskExitReasons: map[string]int{},
 	}
 }
 
@@ -389,6 +391,38 @@ func (e *backtestEngine) applyAccountBuyRisk(
 	return decision.Shares, ""
 }
 
+func (e *backtestEngine) applyRiskExit(
+	pos *btPosition,
+	bar model.SelectionBar,
+	date string,
+	idx int,
+	up, down float64,
+	price float64,
+	shares int64,
+	reason string,
+	skips map[string]int,
+) bool {
+	if pos == nil || shares <= 0 || price <= 0 {
+		return false
+	}
+	plan := &trade.Plan{
+		Code: pos.Code, Name: pos.Name, Board: pos.Board, Action: "clear", Side: "sell",
+		Tranche: pos.Tranches, Price: price, Shares: shares, Reason: reason,
+		Audit: trade.DailyOrderAudit(bar), BasePrice: price,
+		FillHigh: bar.High, FillLow: bar.Low, Volume: bar.Volume,
+		PlannedShares: shares, ATR: bar.ATR,
+	}
+	fills, _, skip := e.applyOrderSlices(plan, bar, date, idx, up, down)
+	if len(fills) == 0 {
+		if skip != "" {
+			e.bump(skips, skip)
+		}
+		return false
+	}
+	e.riskExitReasons[reason]++
+	return true
+}
+
 // runGroup evaluates one action group through the shared trade engine and
 // applies the resulting plan. It preserves the first-matching-rule semantics.
 func (e *backtestEngine) runGroup(
@@ -407,6 +441,19 @@ func (e *backtestEngine) runGroup(
 	plan, handled := e.Engine.PlanPositionAction(pos, bar, date, idx, holding, up, down, equity, action, skips, e.bump)
 	if plan != nil {
 		if plan.Side == "buy" && plan.Action == "add" {
+			if sized, skip := e.Engine.CapBuySharesByRisk(plan.Shares, pos.Shares, equity, plan.Price, bar); skip != "" {
+				e.bump(skips, skip)
+				return handled
+			} else if sized <= 0 {
+				e.bump(skips, "risk_per_trade_cap")
+				return handled
+			} else if sized != plan.Shares {
+				plan.Shares = sized
+				plan.PlannedShares = sized
+				plan.Amount = float64(sized) * plan.Price
+				plan.Fee = e.Engine.BuyFee(plan.Amount)
+				plan.FeeSet = true
+			}
 			posValue := float64(pos.Shares) * plan.Price
 			if _, skip := e.applyAccountBuyRisk(plan, equity, bar.Close, orderHHMM(plan.Audit), posValue); skip != "" {
 				e.bump(skips, skip)
@@ -473,6 +520,21 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 		e.appendDaily(date, e.Cash, 0, 0, 0, 0, 0, 0, map[string]int{"no_data": 1})
 		return
 	}
+	drawdownStop := false
+	if cfg := e.Config.PositionRisk; cfg.DrawdownStopPct > 0 && e.peak > 0 {
+		openEquity := e.Cash
+		for code, p := range e.Positions {
+			price := p.LastPrice
+			if bar, ok := input.Bars[code]; ok && bar.Open > 0 {
+				price = bar.Open
+			}
+			openEquity += float64(p.Shares) * price
+		}
+		if openEquity > 0 && openEquity < e.peak &&
+			(e.peak-openEquity)/e.peak >= cfg.DrawdownStopPct {
+			drawdownStop = true
+		}
+	}
 
 	exitedToday := map[string]bool{}
 	for _, code := range e.sortedPositions() {
@@ -489,6 +551,31 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 			continue
 		}
 		holding := idx - pos.EntryIndex
+		if drawdownStop {
+			avail := pos.AvailableShares(date)
+			if avail > 0 {
+				if price, ok := trade.SellFillAtOpen(bar, down); ok {
+					if e.applyRiskExit(pos, bar, date, idx, up, down, price, avail, "drawdown_stop", daySkips) {
+						e.sells++
+						daySells++
+						if _, stillHeld := e.Positions[code]; !stillHeld {
+							exitedToday[code] = true
+						}
+					}
+					continue
+				}
+			}
+		}
+		if exit := e.Engine.RiskExit(pos, bar, date, holding, up, down); exit != nil {
+			if e.applyRiskExit(pos, bar, date, idx, up, down, exit.Price, exit.Shares, exit.Reason, daySkips) {
+				e.sells++
+				daySells++
+				if _, stillHeld := e.Positions[code]; !stillHeld {
+					exitedToday[code] = true
+				}
+			}
+			continue
+		}
 		if holding > e.Config.Size.MaxHoldingDays {
 			if avail := pos.AvailableShares(date); avail > 0 {
 				if price, ok := trade.SellFillAtClose(bar, down); ok {
@@ -532,59 +619,74 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 	}
 
 	if eligible {
-		cands := e.Engine.EntryCandidates(input.Bars, date, daySkips, pool, e.bump)
-		e.signals += len(cands)
-		daySignals = len(cands)
-		e.shuffleCandidates(cands, date)
-		for _, c := range cands {
-			if _, held := e.Positions[c.Bar.Code]; held {
-				e.bump(daySkips, "already_held")
-				continue
-			}
-			if exitedToday[c.Bar.Code] {
-				e.bump(daySkips, "sold_today")
-				continue
-			}
-			if len(e.Positions) >= e.Config.Size.MaxPositions {
-				e.bump(daySkips, "max_positions")
-				continue
-			}
-			if e.boardBuyBlocked() {
-				e.bump(daySkips, "day_broken_board")
-				continue
-			}
-			equity := e.equityAtOpen(input, idx)
-			shares, amount, fee, skip := e.buyShares(equity, c.Limit, c.Size, 0)
-			if shares <= 0 {
-				e.bump(daySkips, skip)
-				continue
-			}
-			up, down, _ := trade.LimitPrices(c.Bar.PreClose, trade.LimitRatioOn(c.Bar.Board, c.Bar.IsST, date))
-			plan := &trade.Plan{
-				Code: c.Bar.Code, Name: c.Bar.Name, Board: c.Bar.Board, Action: "open", Side: "buy",
-				Tranche: 1, Price: c.Limit, Shares: shares, Amount: amount, Fee: fee,
-				RuleID: c.RuleID, Mode: c.Mode, Reason: "rule:" + c.RuleID + "@" + c.Mode,
-				Audit: c.Audit, MinuteIndex: c.MinuteIndex,
-				BasePrice: c.BasePrice, FillHigh: c.FillHigh, FillLow: c.FillLow, Volume: c.Volume,
-				PlannedShares: shares,
-			}
-			if _, skip := e.applyAccountBuyRisk(plan, equity, c.Bar.Close, orderHHMM(c.Audit), 0); skip != "" {
-				e.bump(daySkips, skip)
-				continue
-			}
-			fills, _, reason := e.applyOrderSlices(plan, c.Bar, date, idx, up, down)
-			if len(fills) == 0 {
-				if reason != "" {
-					e.bump(daySkips, reason)
+		if drawdownStop {
+			e.bump(daySkips, "drawdown_stop")
+		} else {
+			cands := e.Engine.EntryCandidates(input.Bars, date, daySkips, pool, e.bump)
+			e.signals += len(cands)
+			daySignals = len(cands)
+			e.shuffleCandidates(cands, date)
+			for _, c := range cands {
+				if _, held := e.Positions[c.Bar.Code]; held {
+					e.bump(daySkips, "already_held")
+					continue
 				}
-				continue
-			}
-			e.buys++
-			dayBuys++
-			e.recordBoardFill(c.Bar, date, fills[0].Price, c.Mode, c.MinuteIndex)
-			if next := e.nextDate(idx); next != "" {
-				e.seal1Total++
-				e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: c.Bar.Code, Stage: 1})
+				if exitedToday[c.Bar.Code] {
+					e.bump(daySkips, "sold_today")
+					continue
+				}
+				if len(e.Positions) >= e.Config.Size.MaxPositions {
+					e.bump(daySkips, "max_positions")
+					continue
+				}
+				if e.boardBuyBlocked() {
+					e.bump(daySkips, "day_broken_board")
+					continue
+				}
+				equity := e.equityAtOpen(input, idx)
+				shares, amount, fee, skip := e.buyShares(equity, c.Limit, c.Size, 0)
+				if shares <= 0 {
+					e.bump(daySkips, skip)
+					continue
+				}
+				if sized, riskSkip := e.Engine.CapBuySharesByRisk(shares, 0, equity, c.Limit, c.Bar); riskSkip != "" {
+					e.bump(daySkips, riskSkip)
+					continue
+				} else if sized <= 0 {
+					e.bump(daySkips, "risk_per_trade_cap")
+					continue
+				} else if sized != shares {
+					shares = sized
+					amount = float64(shares) * c.Limit
+					fee = e.Engine.BuyFee(amount)
+				}
+				up, down, _ := trade.LimitPrices(c.Bar.PreClose, trade.LimitRatioOn(c.Bar.Board, c.Bar.IsST, date))
+				plan := &trade.Plan{
+					Code: c.Bar.Code, Name: c.Bar.Name, Board: c.Bar.Board, Action: "open", Side: "buy",
+					Tranche: 1, Price: c.Limit, Shares: shares, Amount: amount, Fee: fee,
+					RuleID: c.RuleID, Mode: c.Mode, Reason: "rule:" + c.RuleID + "@" + c.Mode,
+					Audit: c.Audit, MinuteIndex: c.MinuteIndex,
+					BasePrice: c.BasePrice, FillHigh: c.FillHigh, FillLow: c.FillLow, Volume: c.Volume,
+					PlannedShares: shares, ATR: c.Bar.ATR,
+				}
+				if _, skip := e.applyAccountBuyRisk(plan, equity, c.Bar.Close, orderHHMM(c.Audit), 0); skip != "" {
+					e.bump(daySkips, skip)
+					continue
+				}
+				fills, _, reason := e.applyOrderSlices(plan, c.Bar, date, idx, up, down)
+				if len(fills) == 0 {
+					if reason != "" {
+						e.bump(daySkips, reason)
+					}
+					continue
+				}
+				e.buys++
+				dayBuys++
+				e.recordBoardFill(c.Bar, date, fills[0].Price, c.Mode, c.MinuteIndex)
+				if next := e.nextDate(idx); next != "" {
+					e.seal1Total++
+					e.sealChecks = append(e.sealChecks, sealCheck{Date: next, Code: c.Bar.Code, Stage: 1})
+				}
 			}
 		}
 	}
@@ -592,6 +694,7 @@ func (e *backtestEngine) processDay(date string, idx int, input *SelectionInput,
 	for _, pos := range e.Positions {
 		if bar, ok := input.Bars[pos.Code]; ok {
 			pos.LastPrice = bar.Close
+			e.Engine.UpdatePositionPeak(pos, bar.High)
 			up, _, lok := trade.LimitPrices(bar.PreClose, trade.LimitRatioOn(bar.Board, bar.IsST, date))
 			pos.PrevSealed = lok && trade.SealedAtLimit(bar, up)
 		}
@@ -784,6 +887,12 @@ func (e *backtestEngine) summary(plan *backtestPlan) model.BacktestSummary {
 	s.SealContinue1, s.SealContinue1Total = e.seal1, e.seal1Total
 	s.SealContinue2, s.SealContinue2Total = e.seal2, e.seal2Total
 	s.Skipped = e.skipped
+	if len(e.riskExitReasons) > 0 {
+		s.RiskExitReasons = make(map[string]int, len(e.riskExitReasons))
+		for k, v := range e.riskExitReasons {
+			s.RiskExitReasons[k] = v
+		}
+	}
 	s.UnfilledShares = e.unfilledShares
 	s.UnfilledOrders = e.unfilledOrders
 	s.SlippageCost = e.slippageCost

@@ -41,6 +41,8 @@ type Position struct {
 	Lots         []Lot
 	EntryCost    float64
 	Realized     float64
+	PeakPrice    float64
+	EntryATR     float64
 }
 
 // AvailableShares returns the shares sellable on date (bought before date).
@@ -151,6 +153,7 @@ type Plan struct {
 	FillLow       float64
 	Volume        float64
 	PlannedShares int64
+	ATR           float64
 }
 
 // Fill is the result of applying a plan or an actual broker fill.

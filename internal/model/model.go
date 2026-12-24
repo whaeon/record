@@ -303,6 +303,9 @@ type SelectionBar struct {
 	WindowRange map[int]float64
 	// WindowAmplitude maps lookback -> (max high - min low)/pre-window close *100.
 	WindowAmplitude map[int]float64
+	// ATR is the prior-session average true range (absolute price), attached
+	// when position risk sizing/ATR stops are enabled.
+	ATR float64
 	// MAWindows maps moving-average period -> prior-close sums for dynamic MA checks.
 	MAWindows map[int]MASnapshot
 	// LimitEvents maps window length -> limit-up / consecutive-board / limit-down
@@ -804,6 +807,8 @@ type LivePosition struct {
 	LastAddIndex int     `json:"-"`
 	PrevSealed   bool    `json:"-"`
 	EntryCost    float64 `json:"-"`
+	PeakPrice    float64 `json:"-"`
+	EntryATR     float64 `json:"-"`
 	ConfigID     int64   `json:"config_id"`
 }
 

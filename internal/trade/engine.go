@@ -914,7 +914,7 @@ func (e *Engine) makePlan(pos *Position, bar model.SelectionBar, action string, 
 	p := &Plan{
 		Code: bar.Code, Name: bar.Name, Board: bar.Board, Action: action, Side: side,
 		Price: price, Shares: shares, RuleID: rule.ID, Mode: mode, Reason: reason,
-		Audit: audit, MinuteIndex: fillMinute,
+		Audit: audit, MinuteIndex: fillMinute, ATR: bar.ATR,
 	}
 	if pos != nil {
 		p.Tranche = pos.Tranches
@@ -940,7 +940,7 @@ func (e *Engine) ApplyPlan(plan *Plan, date string, idx int) Fill {
 				Code: plan.Code, Name: plan.Name, Board: plan.Board,
 				Shares: plan.Shares, Cost: amount + fee, Tranches: 1,
 				EntryDate: date, EntryIndex: idx, LastAddIndex: -1,
-				LastPrice: plan.Price,
+				LastPrice: plan.Price, PeakPrice: plan.Price, EntryATR: plan.ATR,
 				Lots:      []Lot{{Date: date, Shares: plan.Shares, Cost: amount + fee}},
 				EntryCost: amount + fee,
 			}
@@ -953,6 +953,12 @@ func (e *Engine) ApplyPlan(plan *Plan, date string, idx int) Fill {
 			pos.Tranches++
 			pos.LastAddIndex = idx
 			pos.LastPrice = plan.Price
+			if plan.Price > pos.PeakPrice {
+				pos.PeakPrice = plan.Price
+			}
+			if pos.EntryATR <= 0 && plan.ATR > 0 {
+				pos.EntryATR = plan.ATR
+			}
 		}
 		slippageCost := 0.0
 		if plan.BasePrice > 0 {
@@ -1141,7 +1147,7 @@ func (e *Engine) ApplyBuyCandidate(c Candidate, shares int64, date string, idx i
 		Amount: float64(shares) * c.Limit,
 		Reason: "rule:" + c.RuleID + "@" + c.Mode,
 		RuleID: c.RuleID, Mode: c.Mode, Audit: c.Audit, MinuteIndex: c.MinuteIndex,
-		BasePrice: c.BasePrice, PlannedShares: shares,
+		BasePrice: c.BasePrice, PlannedShares: shares, ATR: c.Bar.ATR,
 	}
 	plan.Fee = e.BuyFee(plan.Amount)
 	plan.FeeSet = true

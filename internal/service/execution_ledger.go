@@ -448,7 +448,7 @@ func (s *ExecutionService) GetLiveAccount(ctx context.Context) (*model.LiveAccou
 	}
 	rows, err := q.QueryContext(ctx,
 		`SELECT code, name, board, shares, cost, tranches, entry_date, entry_index, last_add_index,
-		        last_price, prev_sealed, lots, entry_cost, realized, config_id
+		        last_price, prev_sealed, lots, entry_cost, realized, config_id, peak_price, entry_atr
 		 FROM live_positions ORDER BY code ASC`)
 	if err != nil {
 		return nil, err
@@ -460,7 +460,7 @@ func (s *ExecutionService) GetLiveAccount(ctx context.Context) (*model.LiveAccou
 		var lotsRaw string
 		if err := rows.Scan(&p.Code, &p.Name, &p.Board, &p.Shares, &p.Cost, &p.Tranches,
 			&p.EntryDate, &p.EntryIndex, &p.LastAddIndex, &p.LastPrice, &p.PrevSealed, &lotsRaw,
-			&p.EntryCost, &p.Realized, &p.ConfigID); err != nil {
+			&p.EntryCost, &p.Realized, &p.ConfigID, &p.PeakPrice, &p.EntryATR); err != nil {
 			return nil, err
 		}
 		p.LotsJSON = lotsRaw
@@ -785,11 +785,11 @@ func rebuildLiveLedgerTx(ctx context.Context, tx *sql.Tx, now string) (*trade.En
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO live_positions
 			 (code, name, board, shares, cost, tranches, entry_date, entry_index, last_add_index,
-			  last_price, prev_sealed, lots, entry_cost, realized, config_id, updated_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+			  last_price, prev_sealed, lots, entry_cost, realized, config_id, peak_price, entry_atr, updated_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 			pos.Code, pos.Name, pos.Board, pos.Shares, pos.Cost, pos.Tranches, pos.EntryDate,
 			pos.EntryIndex, pos.LastAddIndex, pos.LastPrice, pos.PrevSealed, string(lotsJSON),
-			pos.EntryCost, pos.Realized, posConfig[pos.Code], now); err != nil {
+			pos.EntryCost, pos.Realized, posConfig[pos.Code], pos.PeakPrice, pos.EntryATR, now); err != nil {
 			return nil, err
 		}
 	}
@@ -1097,7 +1097,7 @@ func loadLiveEngineState(ctx context.Context, q executionQuerier, cfg model.Back
 	}
 	rows, err := q.QueryContext(ctx,
 		`SELECT code, name, board, shares, cost, tranches, entry_date, entry_index, last_add_index,
-		        last_price, prev_sealed, lots, entry_cost, realized, config_id
+		        last_price, prev_sealed, lots, entry_cost, realized, config_id, peak_price, entry_atr
 		 FROM live_positions ORDER BY code ASC`)
 	if err != nil {
 		return nil, err
@@ -1111,11 +1111,18 @@ func loadLiveEngineState(ctx context.Context, q executionQuerier, cfg model.Back
 		var configID int64
 		if err := rows.Scan(&p.Code, &p.Name, &p.Board, &p.Shares, &p.Cost, &p.Tranches,
 			&p.EntryDate, &p.EntryIndex, &p.LastAddIndex, &p.LastPrice, &p.PrevSealed, &lotsRaw,
-			&p.EntryCost, &p.Realized, &configID); err != nil {
+			&p.EntryCost, &p.Realized, &configID, &p.PeakPrice, &p.EntryATR); err != nil {
 			return nil, err
 		}
 		if jerr := json.Unmarshal([]byte(lotsRaw), &p.Lots); jerr != nil {
 			p.Lots = nil
+		}
+		if p.PeakPrice <= 0 {
+			if p.LastPrice > 0 {
+				p.PeakPrice = p.LastPrice
+			} else if p.Shares > 0 {
+				p.PeakPrice = p.Cost / float64(p.Shares)
+			}
 		}
 		eng.Positions[p.Code] = &p
 	}

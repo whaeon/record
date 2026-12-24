@@ -344,6 +344,13 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			lastLoadedDate = date
 			lastLoadedInput = input
 		}
+		if run.Config.PositionRisk.NeedsATR() {
+			period := run.Config.PositionRisk.ATRPeriod
+			if period <= 0 {
+				period = 14
+			}
+			s.attachATR(ctx, date, input, period)
+		}
 		if usesPrevSeal {
 			sealCache[date] = computeStrategySealRate(run.IR, input)
 			prevDate := ""
@@ -452,6 +459,26 @@ func applyDataSummary(
 	if engine != nil {
 		summary.MinuteMissingSkippedDays = len(engine.minuteMissingSkippedDays)
 		summary.MinuteMissingFallbackDays = len(engine.minuteMissingFallbackDays)
+	}
+}
+
+func (s *BacktestService) attachATR(ctx context.Context, date string, input *SelectionInput, period int) {
+	if input == nil || period <= 0 || s.ds == nil {
+		return
+	}
+	asOf := previousTradingDay(date)
+	if asOf == "" {
+		return
+	}
+	atr, err := s.ds.ATRValues(ctx, asOf, period)
+	if err != nil {
+		return
+	}
+	for code, v := range atr {
+		if bar, ok := input.Bars[code]; ok {
+			bar.ATR = v
+			input.Bars[code] = bar
+		}
 	}
 }
 
@@ -1210,12 +1237,35 @@ func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 		c.Data.MinuteFallback = model.MinuteFallbackForbid
 	}
 	c.RiskConfig = normalizeRiskConfig(c.RiskConfig)
+	if c.PositionRisk.NeedsATR() && c.PositionRisk.ATRPeriod <= 0 {
+		c.PositionRisk.ATRPeriod = 14
+	}
 	return c
 }
 
 func validateBacktestConfig(c model.BacktestConfig) error {
 	if err := validateRiskConfig(c.RiskConfig); err != nil {
 		return fmt.Errorf("%w: risk_config: %v", ErrInvalidBacktest, err)
+	}
+	pr := c.PositionRisk
+	for name, v := range map[string]float64{
+		"risk_per_trade_pct": pr.RiskPerTradePct, "stop_loss_pct": pr.StopLossPct,
+		"take_profit_pct": pr.TakeProfitPct, "trailing_stop_pct": pr.TrailingStopPct,
+		"trailing_activation_pct": pr.TrailingActivationPct,
+		"volatility_target_pct":   pr.VolatilityTargetPct, "drawdown_stop_pct": pr.DrawdownStopPct,
+	} {
+		if v < 0 || v > 1 || math.IsNaN(v) {
+			return fmt.Errorf("%w: position_risk.%s must be in [0,1]", ErrInvalidBacktest, name)
+		}
+	}
+	if pr.ATRPeriod < 0 || pr.ATRPeriod > 250 {
+		return fmt.Errorf("%w: position_risk.atr_period must be in [0,250]", ErrInvalidBacktest)
+	}
+	if pr.ATRStopMultiplier < 0 || pr.ATRStopMultiplier > 100 || math.IsNaN(pr.ATRStopMultiplier) {
+		return fmt.Errorf("%w: position_risk.atr_stop_multiplier must be in [0,100]", ErrInvalidBacktest)
+	}
+	if pr.TimeStopDays < 0 || pr.TimeStopDays > 1000 {
+		return fmt.Errorf("%w: position_risk.time_stop_days must be in [0,1000]", ErrInvalidBacktest)
 	}
 	switch c.Fill.Mode {
 	case model.FillModeTouch, model.FillModeProbability, model.FillModeQueue:

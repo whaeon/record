@@ -136,6 +136,25 @@ const (
 // BacktestIntradayGuard controls same-day portfolio risk rules. Currently it
 // stops later open/add attempts after a day's board fill breaks once at least
 // MinBoardFills board fills (open + add) have occurred; reduce/clear stay free.
+// PositionRiskConfig controls shared position sizing and stop/exit risk for
+// backtests and live execution. Zero values disable each feature.
+type PositionRiskConfig struct {
+	RiskPerTradePct       float64 `json:"risk_per_trade_pct"`
+	StopLossPct           float64 `json:"stop_loss_pct"`
+	TakeProfitPct         float64 `json:"take_profit_pct"`
+	TrailingStopPct       float64 `json:"trailing_stop_pct"`
+	TrailingActivationPct float64 `json:"trailing_activation_pct"`
+	ATRPeriod             int     `json:"atr_period"`
+	ATRStopMultiplier     float64 `json:"atr_stop_multiplier"`
+	VolatilityTargetPct   float64 `json:"volatility_target_pct"`
+	TimeStopDays          int     `json:"time_stop_days"`
+	DrawdownStopPct       float64 `json:"drawdown_stop_pct"`
+}
+
+func (p PositionRiskConfig) NeedsATR() bool {
+	return p.ATRStopMultiplier > 0 || p.VolatilityTargetPct > 0
+}
+
 type BacktestIntradayGuard struct {
 	FailedBoardStop bool `json:"failed_board_stop"`
 	MinBoardFills   int  `json:"min_board_fills"`
@@ -150,6 +169,7 @@ type BacktestConfig struct {
 	Fees          BacktestFees          `json:"fees"`
 	Data          BacktestData          `json:"data"`
 	RiskConfig    LiveRiskConfig        `json:"risk_config,omitempty"`
+	PositionRisk  PositionRiskConfig    `json:"position_risk,omitempty"`
 	IntradayGuard BacktestIntradayGuard `json:"intraday_guard,omitempty"`
 	Entry         TradeRule             `json:"entry,omitempty"`
 	Add           TradeRule             `json:"add,omitempty"`
@@ -189,6 +209,7 @@ type BacktestSummary struct {
 	MinuteMissingFallbackDays int            `json:"minute_missing_fallback_days"`
 	MinuteMissingSkippedDays  int            `json:"minute_missing_skipped_days"`
 	DataSkippedReasons        map[string]int `json:"data_skipped_reasons,omitempty"`
+	RiskExitReasons           map[string]int `json:"risk_exit_reasons,omitempty"`
 	// Capacity / cost audit (T-144).
 	UnfilledShares int64   `json:"unfilled_shares"`
 	UnfilledOrders int     `json:"unfilled_orders"`

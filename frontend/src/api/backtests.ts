@@ -56,6 +56,19 @@ export type BacktestIntradayGuard = {
   min_board_fills?: number
 }
 
+export type BacktestPositionRiskConfig = {
+  risk_per_trade_pct?: number
+  stop_loss_pct?: number
+  take_profit_pct?: number
+  trailing_stop_pct?: number
+  trailing_activation_pct?: number
+  atr_period?: number
+  atr_stop_multiplier?: number
+  volatility_target_pct?: number
+  time_stop_days?: number
+  drawdown_stop_pct?: number
+}
+
 export type BacktestRiskConfig = {
   max_total_pct?: number
   max_position_pct?: number
@@ -100,6 +113,7 @@ export type BacktestConfig = {
     require_limit_pool: boolean
   }
   risk_config?: BacktestRiskConfig
+  position_risk?: BacktestPositionRiskConfig
   intraday_guard?: BacktestIntradayGuard
 }
 
@@ -133,6 +147,7 @@ export type BacktestSummary = {
   minute_missing_fallback_days?: number
   minute_missing_skipped_days?: number
   data_skipped_reasons?: Record<string, number>
+  risk_exit_reasons?: Record<string, number>
   unfilled_shares?: number
   unfilled_orders?: number
   slippage_cost?: number

@@ -341,7 +341,19 @@ func (l *LiveEngine) scanUser(ctx context.Context, userID int64) (int, int, *liv
 		return len(bundles), 0, &liveDataDiag{Status: "no_calendar"}, fmt.Errorf("no previous trading day for %s", today)
 	}
 	windows, maWindows, eventWindows := liveWindowSets(bundles)
-	base, err := l.ensureLiveBase(ctx, userID, today, prevDate, windows, maWindows, eventWindows)
+	atrPeriod := 0
+	for _, b := range bundles {
+		if b.cfg.PositionRisk.NeedsATR() {
+			p := b.cfg.PositionRisk.ATRPeriod
+			if p <= 0 {
+				p = 14
+			}
+			if p > atrPeriod {
+				atrPeriod = p
+			}
+		}
+	}
+	base, err := l.ensureLiveBase(ctx, userID, today, prevDate, windows, maWindows, eventWindows, atrPeriod)
 	if err != nil {
 		diag := &liveDataDiag{Status: "base_unavailable", Error: err.Error()}
 		l.logScan(ctx, q, today, model.LiveScanLog{ConfigID: 0, Outcome: "error", Reason: "base_unavailable", Detail: err.Error()})
@@ -431,8 +443,8 @@ func liveWindowSets(bundles []liveConfigBundle) ([]int, []int, []int) {
 	return windowListFrom(windows), windowListFrom(maWindows), windowListFrom(eventWindows)
 }
 
-func (l *LiveEngine) ensureLiveBase(ctx context.Context, userID int64, today, prevDate string, windows, maWindows, eventWindows []int) (*liveUserBase, error) {
-	sig := fmt.Sprintf("%v|%v|%v|%s", windows, maWindows, eventWindows, prevDate)
+func (l *LiveEngine) ensureLiveBase(ctx context.Context, userID int64, today, prevDate string, windows, maWindows, eventWindows []int, atrPeriod int) (*liveUserBase, error) {
+	sig := fmt.Sprintf("%v|%v|%v|%s|%d", windows, maWindows, eventWindows, prevDate, atrPeriod)
 	l.stateMu.Lock()
 	st := l.baseState[userID]
 	if st != nil && st.day == today && st.baseSig == sig && st.baseBars != nil {
@@ -446,6 +458,16 @@ func (l *LiveEngine) ensureLiveBase(ctx context.Context, userID int64, today, pr
 		return nil, err
 	}
 	baseBars := baseInput.Bars
+	if atrPeriod > 0 {
+		if atrs, aerr := l.dsRepo.ATRValues(ctx, prevDate, atrPeriod); aerr == nil {
+			for code, v := range atrs {
+				if bar, ok := baseBars[code]; ok {
+					bar.ATR = v
+					baseBars[code] = bar
+				}
+			}
+		}
+	}
 	if len(maWindows) > 0 {
 		ranges := make([]repository.MAWindowRange, 0, len(maWindows))
 		for _, w := range maWindows {
@@ -759,7 +781,7 @@ func (l *LiveEngine) loadScanShared(
 	// Refresh held position prices / previous-day sealed state.
 	rows, err := q.QueryContext(ctx,
 		`SELECT code, name, board, shares, cost, tranches, entry_date, entry_index, last_add_index,
-		        last_price, prev_sealed, lots, entry_cost, realized, config_id
+		        last_price, prev_sealed, lots, entry_cost, realized, config_id, peak_price
 		 FROM live_positions ORDER BY code ASC`)
 	if err != nil {
 		return nil, err
@@ -769,6 +791,7 @@ func (l *LiveEngine) loadScanShared(
 		shares            int64
 		cost              float64
 		lastPrice         float64
+		peakPrice         float64
 		prevSealed        bool
 		configID          int64
 		entryIndex        int
@@ -780,7 +803,7 @@ func (l *LiveEngine) loadScanShared(
 		var tranches, lastAddIndex int
 		var entryCost, realized float64
 		if err := rows.Scan(&p.code, &p.name, &p.board, &p.shares, &p.cost, &tranches, &entryDate,
-			&p.entryIndex, &lastAddIndex, &p.lastPrice, &p.prevSealed, &lots, &entryCost, &realized, &p.configID); err != nil {
+			&p.entryIndex, &lastAddIndex, &p.lastPrice, &p.prevSealed, &lots, &entryCost, &realized, &p.configID, &p.peakPrice); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -794,9 +817,19 @@ func (l *LiveEngine) loadScanShared(
 	}
 	for _, p := range positions {
 		price := p.lastPrice
+		peak := p.peakPrice
 		if bar, ok := liveBars[p.code]; ok && bar.Close > 0 {
 			price = bar.Close
+			if bar.High > peak {
+				peak = bar.High
+			}
 			_, _ = q.ExecContext(ctx, `UPDATE live_positions SET last_price = $2, updated_at = $3 WHERE code = $1`, p.code, price, nowISO)
+		}
+		if peak <= 0 {
+			peak = price
+		}
+		if peak > p.peakPrice {
+			_, _ = q.ExecContext(ctx, `UPDATE live_positions SET peak_price = $2, updated_at = $3 WHERE code = $1`, p.code, peak, nowISO)
 		}
 		// PrevSealed for held positions reflects the previous day's close seal.
 		sealed := false
@@ -1073,6 +1106,20 @@ func (l *LiveEngine) runBundles(
 		eng.SetPreviousDayInput(prevBars, prevDate)
 		equity := sh.equity
 		todayIdx := liveTradingDayIndex(sh.today)
+		for _, p := range eng.Positions {
+			if p.PeakPrice <= 0 {
+				if bar, ok := liveBars[p.Code]; ok && bar.High > 0 {
+					p.PeakPrice = bar.High
+				} else {
+					p.PeakPrice = p.LastPrice
+				}
+			}
+			if p.EntryATR <= 0 && b.cfg.PositionRisk.NeedsATR() {
+				if bar, ok := liveBars[p.Code]; ok && bar.ATR > 0 {
+					p.EntryATR = bar.ATR
+				}
+			}
+		}
 		skips := map[string]int{}
 		bump := func(m map[string]int, k string) {
 			if k != "" {
@@ -1102,6 +1149,23 @@ func (l *LiveEngine) runBundles(
 			holding := todayIdx - pos.EntryIndex
 			if holding < 0 {
 				holding = 0
+			}
+			if exit := eng.RiskExit(pos, bar, sh.today, holding, up, down); exit != nil {
+				plan := &trade.Plan{
+					Code: code, Name: bar.Name, Board: pos.Board, Action: "clear", Side: "sell",
+					Tranche: pos.Tranches, Price: exit.Price, Shares: exit.Shares,
+					RuleID: "risk_" + exit.Reason, Reason: "risk:" + exit.Reason,
+					Audit: trade.DailyOrderAudit(bar), ATR: bar.ATR,
+				}
+				if intent, createdNow, reason := l.createSignal(ctx, q, userID, sh, b, bar, plan, false); createdNow {
+					created++
+					emitted[code] = true
+					sh.activeCodes[code] = true
+					_ = intent
+				} else if reason != "" {
+					l.logSkip(ctx, q, sh.today, b, code, "clear", reason, exit.Reason)
+				}
+				continue
 			}
 			if b.cfg.Size.MaxHoldingDays > 0 && holding > b.cfg.Size.MaxHoldingDays {
 				avail := pos.AvailableShares(sh.today)
@@ -1196,7 +1260,7 @@ func (l *LiveEngine) runBundles(
 					Code: code, Name: c.Bar.Name, Board: c.Bar.Board, Action: "open", Side: "buy",
 					Tranche: 1, Price: c.Limit, Shares: shares, Amount: amount, Fee: fee,
 					RuleID: c.RuleID, Mode: c.Mode, Reason: "rule:" + c.RuleID + "@" + c.Mode,
-					Audit: c.Audit, MinuteIndex: c.MinuteIndex,
+					Audit: c.Audit, MinuteIndex: c.MinuteIndex, ATR: c.Bar.ATR,
 				}
 				if intent, createdNow, reason := l.createSignal(ctx, q, userID, sh, b, c.Bar, plan, true); createdNow {
 					created++
@@ -1304,6 +1368,17 @@ func (l *LiveEngine) adjustBuyPlan(sh *liveScanShared, b liveConfigBundle, plan 
 		if last, ok := sh.lastBuyAt[plan.Code]; ok && sh.now.Sub(last) < time.Duration(lp.AddMinIntervalMinutes)*time.Minute {
 			return 0, 0, 0, "add_interval"
 		}
+	}
+	existingShares := int64(0)
+	if pos := eng.Positions[plan.Code]; pos != nil {
+		existingShares = pos.Shares
+	}
+	if sized, skip := eng.CapBuySharesByRisk(plan.Shares, existingShares, sh.equity, price, bar); skip != "" {
+		return 0, 0, 0, skip
+	} else if sized <= 0 {
+		return 0, 0, 0, "risk_per_trade_cap"
+	} else {
+		plan.Shares = sized
 	}
 	posValue := 0.0
 	if plan.Action == "add" {

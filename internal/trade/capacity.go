@@ -280,6 +280,7 @@ func (e *Engine) ApplyPlanSlices(plan *Plan, date string, idx int, slices []Plan
 					Code: plan.Code, Name: plan.Name, Board: plan.Board,
 					Shares: shares, Cost: amount + fee, Tranches: 1,
 					EntryDate: date, EntryIndex: idx, LastAddIndex: -1, LastPrice: price,
+					PeakPrice: price, EntryATR: plan.ATR,
 					Lots: []Lot{{Date: date, Shares: shares, Cost: amount + fee}}, EntryCost: amount + fee,
 				}
 				e.Positions[plan.Code] = pos
@@ -294,6 +295,12 @@ func (e *Engine) ApplyPlanSlices(plan *Plan, date string, idx int, slices []Plan
 				pos.Cost += amount + fee
 				pos.EntryCost += amount + fee
 				pos.LastPrice = price
+				if price > pos.PeakPrice {
+					pos.PeakPrice = price
+				}
+				if pos.EntryATR <= 0 && plan.ATR > 0 {
+					pos.EntryATR = plan.ATR
+				}
 				pos.Lots = append(pos.Lots, Lot{Date: date, Shares: shares, Cost: amount + fee})
 			}
 			slipCost := 0.0

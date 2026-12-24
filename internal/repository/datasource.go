@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"time"
 
+	"github.com/whaeon/record/internal/calendar"
 	"github.com/whaeon/record/internal/model"
 )
 
@@ -1096,6 +1098,89 @@ type MarketBar struct {
 	PreClose float64
 	Board    string
 	IsST     bool
+}
+
+// ATRValues computes a simple average true range (period) as of the last
+// completed trading day for every code with a complete prior-session window.
+func (r *DatasourceRepository) ATRValues(ctx context.Context, asOf string, period int) (map[string]float64, error) {
+	out := map[string]float64{}
+	if period <= 0 || asOf == "" {
+		return out, nil
+	}
+	end, err := time.Parse("2006-01-02", asOf)
+	if err != nil {
+		return out, nil
+	}
+	start := ""
+	need := period + 1
+	count := 0
+	for i := 0; i < need*4+30; i++ {
+		iso := end.Format("2006-01-02")
+		if calendar.IsTradingDay(iso) {
+			count++
+			if count == need {
+				start = iso
+				break
+			}
+		}
+		end = end.AddDate(0, 0, -1)
+	}
+	if start == "" {
+		return out, nil
+	}
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`WITH bars AS (
+		   SELECT code, date, high, low, close,
+		          LAG(close) OVER (PARTITION BY code ORDER BY date) AS prev_close
+		   FROM datasource.daily_bars
+		   WHERE date >= $1 AND date <= $2 AND high > 0 AND low > 0 AND close > 0
+		 )
+		 SELECT code, high, low, close, prev_close FROM bars ORDER BY code, date`, start, asOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type acc struct {
+		trs []float64
+	}
+	byCode := map[string]*acc{}
+	cur := ""
+	var curAcc *acc
+	flush := func() {
+		if curAcc != nil && len(curAcc.trs) == period {
+			sum := 0.0
+			for _, v := range curAcc.trs {
+				sum += v
+			}
+			out[cur] = sum / float64(period)
+		}
+	}
+	for rows.Next() {
+		var code string
+		var high, low, closePrice float64
+		var prev sql.NullFloat64
+		if err := rows.Scan(&code, &high, &low, &closePrice, &prev); err != nil {
+			return nil, err
+		}
+		if code != cur {
+			flush()
+			cur = code
+			curAcc = &acc{}
+			byCode[code] = curAcc
+		}
+		if prev.Valid && prev.Float64 > 0 {
+			tr := high - low
+			if d := math.Abs(high - prev.Float64); d > tr {
+				tr = d
+			}
+			if d := math.Abs(low - prev.Float64); d > tr {
+				tr = d
+			}
+			curAcc.trs = append(curAcc.trs, tr)
+		}
+	}
+	flush()
+	return out, rows.Err()
 }
 
 // DailyBarCounts returns the stored daily_bars row count per date in a range.

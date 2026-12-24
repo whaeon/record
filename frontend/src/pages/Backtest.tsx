@@ -694,6 +694,11 @@ function describeOrderReason(reason: string, rules: TradeActionRule[], schema?: 
     exit_close: "收盘卖出",
     range_end: "回测结束平仓",
     max_holding: "超过最长持有天数",
+    stop_loss: "固定止损",
+    take_profit: "固定止盈",
+    trailing_stop: "移动止损（回撤）",
+    time_stop: "时间止损",
+    drawdown_stop: "账户回撤止损",
   }
   if (legacy[reason]) return legacy[reason]
   const m = /^rule:(.+?)(?:@(daily|minute))?$/.exec(reason)
@@ -729,6 +734,29 @@ const SKIP_LABEL: Record<string, string> = {
   no_fill: "未触及成交价",
   no_data: "缺少当日数据",
   day_broken_board: "当日炸板熔断",
+  board_unfilled: "打板未成交",
+  queue_timeout: "排队超时/撤单",
+  liquidity_cap: "成交量参与率不足",
+  max_order_amount: "超过单笔最大金额",
+  max_order_shares: "超过单笔最大股数",
+  capacity: "容量不足一手",
+  daily_max_loss: "达到每日最大亏损",
+  consecutive_losses: "达到最大连续亏损",
+  daily_max_buy_amount: "达到每日买入金额上限",
+  daily_max_buy_count: "达到每日买入笔数上限",
+  min_cash_reserve: "低于最低现金保留",
+  outside_entry_window: "不在开仓时间窗",
+  price_deviation: "价格偏离过大",
+  risk_per_trade_cap: "单笔风险仓位上限",
+  missing_stop_distance: "缺少止损距离",
+  missing_atr: "缺少 ATR 数据",
+  volatility_target_cap: "波动率目标仓位上限",
+  risk_sizing_invalid: "风险仓位参数无效",
+  drawdown_stop: "账户回撤止损",
+  stop_loss: "止损",
+  take_profit: "止盈",
+  trailing_stop: "移动止损",
+  time_stop: "时间止损",
 }
 
 const SIDE_LABEL: Record<string, string> = {
@@ -798,6 +826,16 @@ function buildConfig(
     riskPriceDeviation: number
     riskNoOpenBefore: string
     riskNoOpenAfter: string
+    posRiskPerTrade: number
+    posStopLoss: number
+    posTakeProfit: number
+    posTrailingStop: number
+    posTrailingActivation: number
+    posATRPeriod: number
+    posATRStopMultiplier: number
+    posVolatilityTarget: number
+    posTimeStopDays: number
+    posDrawdownStop: number
   },
   rules: {
     entry: RuleDraft[]
@@ -876,6 +914,18 @@ function buildConfig(
       min_coverage_ratio: form.minCoverage / 100,
       minute_fallback: form.minuteFallback,
       require_limit_pool: true,
+    },
+    position_risk: {
+      risk_per_trade_pct: form.posRiskPerTrade / 100,
+      stop_loss_pct: form.posStopLoss / 100,
+      take_profit_pct: form.posTakeProfit / 100,
+      trailing_stop_pct: form.posTrailingStop / 100,
+      trailing_activation_pct: form.posTrailingActivation / 100,
+      atr_period: form.posATRPeriod,
+      atr_stop_multiplier: form.posATRStopMultiplier,
+      volatility_target_pct: form.posVolatilityTarget / 100,
+      time_stop_days: form.posTimeStopDays,
+      drawdown_stop_pct: form.posDrawdownStop / 100,
     },
     risk_config: {
       max_total_pct: form.riskMaxTotal / 100,
@@ -1032,6 +1082,16 @@ export default function BacktestPage() {
   const [riskPriceDeviation, setRiskPriceDeviation] = useState(0)
   const [riskNoOpenBefore, setRiskNoOpenBefore] = useState("")
   const [riskNoOpenAfter, setRiskNoOpenAfter] = useState("")
+  const [posRiskPerTrade, setPosRiskPerTrade] = useState(0)
+  const [posStopLoss, setPosStopLoss] = useState(0)
+  const [posTakeProfit, setPosTakeProfit] = useState(0)
+  const [posTrailingStop, setPosTrailingStop] = useState(0)
+  const [posTrailingActivation, setPosTrailingActivation] = useState(0)
+  const [posATRPeriod, setPosATRPeriod] = useState(14)
+  const [posATRStopMultiplier, setPosATRStopMultiplier] = useState(0)
+  const [posVolatilityTarget, setPosVolatilityTarget] = useState(0)
+  const [posTimeStopDays, setPosTimeStopDays] = useState(0)
+  const [posDrawdownStop, setPosDrawdownStop] = useState(0)
   const [slippage, setSlippage] = useState(0)
   const [impactCoef, setImpactCoef] = useState(0)
   const [maxVolumeParticipationPct, setMaxVolumeParticipationPct] = useState(0)
@@ -1121,6 +1181,16 @@ export default function BacktestPage() {
           riskPriceDeviation,
           riskNoOpenBefore,
           riskNoOpenAfter,
+          posRiskPerTrade,
+          posStopLoss,
+          posTakeProfit,
+          posTrailingStop,
+          posTrailingActivation,
+          posATRPeriod,
+          posATRStopMultiplier,
+          posVolatilityTarget,
+          posTimeStopDays,
+          posDrawdownStop,
         },
         { entry: entryRules, add: addRules, reduce: reduceRules, clear: clearRules }
       ),
@@ -1169,6 +1239,16 @@ export default function BacktestPage() {
       riskPriceDeviation,
       riskNoOpenBefore,
       riskNoOpenAfter,
+      posRiskPerTrade,
+      posStopLoss,
+      posTakeProfit,
+      posTrailingStop,
+      posTrailingActivation,
+      posATRPeriod,
+      posATRStopMultiplier,
+      posVolatilityTarget,
+      posTimeStopDays,
+      posDrawdownStop,
       entryRules,
       addRules,
       reduceRules,
@@ -1383,6 +1463,28 @@ export default function BacktestPage() {
     }
     if (riskNoOpenBefore && riskNoOpenAfter && riskNoOpenAfter < riskNoOpenBefore) {
       toast.error("开仓结束时间不能早于开始时间")
+      return
+    }
+    for (const [label, value] of [
+      ["单笔风险比例", posRiskPerTrade],
+      ["固定止损", posStopLoss],
+      ["固定止盈", posTakeProfit],
+      ["移动止损", posTrailingStop],
+      ["移动止损激活", posTrailingActivation],
+      ["波动率目标", posVolatilityTarget],
+      ["账户回撤止损", posDrawdownStop],
+    ] as const) {
+      if (!Number.isFinite(value) || value < 0 || value > 100) {
+        toast.error(`${label}必须在 0～100% 之间`)
+        return
+      }
+    }
+    if (
+      !Number.isFinite(posATRPeriod) || posATRPeriod < 0 || posATRPeriod > 250 ||
+      !Number.isFinite(posATRStopMultiplier) || posATRStopMultiplier < 0 || posATRStopMultiplier > 100 ||
+      !Number.isFinite(posTimeStopDays) || posTimeStopDays < 0 || posTimeStopDays > 1000
+    ) {
+      toast.error("ATR 周期/止损倍数或时间止损天数不合法")
       return
     }
     if (
@@ -2226,6 +2328,57 @@ export default function BacktestPage() {
                 </div>
               </details>
 
+              <details className="rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-2">
+                <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                  仓位管理、止损止盈与移动止损（共享引擎）
+                </summary>
+                <div className="mt-3 grid grid-cols-2 gap-2.5">
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-p-risk" className="text-[11px]">单笔风险比例 %</Label>
+                    <Input id="bt-p-risk" type="number" min={0} max={100} step="0.1" value={posRiskPerTrade} onChange={(e) => setPosRiskPerTrade(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-p-stop" className="text-[11px]">固定止损 %</Label>
+                    <Input id="bt-p-stop" type="number" min={0} max={100} step="0.1" value={posStopLoss} onChange={(e) => setPosStopLoss(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-p-tp" className="text-[11px]">固定止盈 %</Label>
+                    <Input id="bt-p-tp" type="number" min={0} max={100} step="0.1" value={posTakeProfit} onChange={(e) => setPosTakeProfit(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-p-trail" className="text-[11px]">移动止损（回撤）%</Label>
+                    <Input id="bt-p-trail" type="number" min={0} max={100} step="0.1" value={posTrailingStop} onChange={(e) => setPosTrailingStop(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-p-trail-act" className="text-[11px]">移动止损激活盈利 %</Label>
+                    <Input id="bt-p-trail-act" type="number" min={0} max={100} step="0.1" value={posTrailingActivation} onChange={(e) => setPosTrailingActivation(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-p-atr-period" className="text-[11px]">ATR 周期</Label>
+                    <Input id="bt-p-atr-period" type="number" min={0} max={250} value={posATRPeriod} onChange={(e) => setPosATRPeriod(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-p-atr-mult" className="text-[11px]">ATR 止损倍数</Label>
+                    <Input id="bt-p-atr-mult" type="number" min={0} max={100} step="0.1" value={posATRStopMultiplier} onChange={(e) => setPosATRStopMultiplier(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-p-vol" className="text-[11px]">波动率目标 %</Label>
+                    <Input id="bt-p-vol" type="number" min={0} max={100} step="0.1" value={posVolatilityTarget} onChange={(e) => setPosVolatilityTarget(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-p-time" className="text-[11px]">时间止损（交易日，0 关闭）</Label>
+                    <Input id="bt-p-time" type="number" min={0} max={1000} value={posTimeStopDays} onChange={(e) => setPosTimeStopDays(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="bt-p-dd" className="text-[11px]">账户回撤止损 %</Label>
+                    <Input id="bt-p-dd" type="number" min={0} max={100} step="0.1" value={posDrawdownStop} onChange={(e) => setPosDrawdownStop(Number(e.target.value))} className="h-8" />
+                  </div>
+                  <p className="col-span-2 text-[10px] leading-4 text-muted-foreground">
+                    单笔风险 = 权益×风险比例 ÷ 止损距离（ATR×倍数优先，否则固定止损%）；波动率目标按 目标÷(ATR/价格) 折算仓位。止损/止盈/移动止损/时间止损按 跳空开盘价→盘中触发价→T+1 可卖 执行，优先级高于交易规则；账户回撤达到阈值时次日开盘强平并停止新开仓。
+                  </p>
+                </div>
+              </details>
+
               <div className="rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-2 text-[11px] leading-5 text-muted-foreground">
                 触板且非一字/开盘涨停才成交；T+1 才能卖；跌停或停牌卖不出顺延。
                 每次买入按当时权益的 {equityPct}% ，最多 {maxTranches} 笔。
@@ -2440,7 +2593,8 @@ export default function BacktestPage() {
                   summary.skipped_days != null ||
                   summary.low_coverage_days != null ||
                   summary.minute_missing_skipped_days != null ||
-                  summary.minute_missing_fallback_days != null) ? (
+                  summary.minute_missing_fallback_days != null ||
+                  summary.risk_exit_reasons != null) ? (
                   <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                     <span>参与交易日 {summary.participating_days ?? 0}</span>
                     <span>跳过 {summary.skipped_days ?? 0}</span>
@@ -2451,6 +2605,13 @@ export default function BacktestPage() {
                       ? Object.entries(summary.data_skipped_reasons).map(([key, value]) => (
                           <span key={key} className="text-warning">
                             {key} {value}
+                          </span>
+                        ))
+                      : null}
+                    {summary.risk_exit_reasons
+                      ? Object.entries(summary.risk_exit_reasons).map(([key, value]) => (
+                          <span key={`risk-${key}`} className="text-info">
+                            风控退出 {key} {value}
                           </span>
                         ))
                       : null}
