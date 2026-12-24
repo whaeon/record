@@ -1,13 +1,13 @@
 # DATASETS · 数据字典与上游映射
 
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 > 本文件是数据源规范数据集「字段语义、上游来源、转换规则、范围限制、schema_version」的唯一来源；表结构以 `docs/SPEC.md` 为准。
 > 服务边界、数据集声明与跨层引用规则见 `docs/DATASOURCE.md`；变更留痕规则见 `docs/WORKFLOW.md`「数据字典与映射变更约定」。变更记录只增不改。
 > 上游具体字段以各适配任务的实测响应为准：T-46 akshare 证券/日线（已完成，见 `docs/archive/datasets/`），T-47 涨停池（已完成），T-48 自由流通（T-69 改为股本变更点），T-62 停复牌。
 
 ## 约定
 
-- 数据集名：`securities` / `daily_bars` / `minute_bars` / `limit_pool` / `limit_reason` / `free_float` / `suspension` / `indices` / `index_daily_bars` / `index_minute_bars` / `index_quotes`。`securities_memberships` 是 `securities` 的派生历史表（非独立上游数据集），见下文。
+- 数据集名：`securities` / `daily_bars` / `corporate_actions` / `minute_bars` / `limit_pool` / `limit_reason` / `free_float` / `suspension` / `indices` / `index_daily_bars` / `index_minute_bars` / `index_quotes`。`securities_memberships` 是 `securities` 的派生历史表（非独立上游数据集），见下文。
 - 每个数据集 `schema_version` 独立编号，从 1 起整数递增。
 - 时间一律 ISO8601 TEXT：日期 `YYYY-MM-DD`，时间戳带时区。唯一例外是 `minute_bars.ts`：`TIMESTAMPTZ`（分钟开始时间，`Asia/Shanghai`），用于 TimescaleDB 分块与压缩；见 SPEC「SQL 方言」。
 - 金额单位：元；比率单位：百分数（如涨跌幅 5.23 表示 5.23%）。
@@ -101,6 +101,8 @@
 | schema_version | INTEGER | 字典版本 | —— | 派生 | 当前版本，三源共用 |
 | fetched_at | TEXT | 采集时间 | —— | 派生 | ISO8601 |
 
+**复权**：本表只存不复权原始价；除权除息/分红送转事件见 `corporate_actions`，回测与选股读取时按所选口径按需计算，不写回复权价。
+
 **变更记录**
 
 | 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
@@ -109,6 +111,36 @@
 | 2026-12-10 | 3 | 上游字段变更 | 全部 | 新增当日全市场快照源 `stock_zh_a_spot_em`（一次请求覆盖全市场，字段语义不变）；历史/补齐仍走新浪（主）/东财（备） | akshare 实测（`stock_zh_a_spot_em` 返回 今开/最高/最低/最新价/昨收/涨跌幅/成交量/成交额/换手率） | T-58 |
 | 2026-12-02 | 2 | 上游字段变更 | 全部 | 上游来源由「待定稿」→ 新浪日线（主）/ 东财（备）；pre_close/pct_chg 派生规则明确；volume/turnover 单位换算明确 | akshare 实测（`docs/archive/datasets/daily_bars-2026-12-02.json`） | T-46 |
 | 2026-12-02 | 1 | 初始定义 | 全部 | —— | 依据 T-44 定稿 | T-44 |
+
+---
+
+## corporate_actions · 分红送转/除权除息事件（T-151）
+
+**用途**：提供分红、送股、转增的除权除息事件，供回测/选股按前复权或后复权口径调整价格、均线、区间与收益。
+**更新频率**：低频事件；按需/回填按代码批拉取，不纳入每日自动采集（`default_scheduled=false`、`auto_backfill=false`），支持 `start`/`end` 区间过滤除权除息日。
+**上游与范围限制**：akshare `stock_fhps_detail_em(symbol=code)`（东财数据中心-分红配股详情），返回单只股票全部报告期的分红送转历史。仅保留方案进度含「实施」、除权除息日有效且落在请求区间的记录；同一除权日多条实施记录按现金/送股/转增分别求和。上游缺失/范围外不推断、不伪造。
+**单位换算**：上游现金分红比例、送股比例、转股比例均按每 10 股披露，入库统一除以 10 转为每股口径（元/股、股/股）。比例为空按 0 处理；三项均非正则不写入，避免生成无效复权事件。
+
+| 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
+|---|---|---|---|---|---|
+| date | TEXT PK | 除权除息日 | —— | `除权除息日` | 归一 YYYY-MM-DD；为空/未实施/范围外丢弃 |
+| code | TEXT PK | 证券代码 | —— | 请求参数 `code` | 6 位去前缀 |
+| report_period | TEXT | 报告期 | —— | `报告期` | 归一 YYYY-MM-DD；同一事件合并时取最新报告期；可空 |
+| cash_dividend | DOUBLE | 每股现金分红（税前） | 元/股 | `现金分红-现金分红比例` | `max(值,0)/10`，保留 6 位；空值 0 |
+| bonus_shares | DOUBLE | 每股送股 | 股/股 | `送转股份-送股比例` | `max(值,0)/10`，保留 6 位；空值 0 |
+| transfer_shares | DOUBLE | 每股转增 | 股/股 | `送转股份-转股比例` | `max(值,0)/10`，保留 6 位；空值 0 |
+| schema_version | INTEGER | 字典版本 | —— | 派生 | 当前 1 |
+| fetched_at | TEXT | 采集时间 | —— | 派生 | ISO8601 |
+
+**复权语义**：事件比率 `r = (前收 - cash_dividend) / (前收 × (1 + bonus_shares + transfer_shares))`，其中前收取该除权除息日前一交易日不复权收盘价；前收缺失、比率非正或参数非法的事件跳过，不生成虚假复权。前复权以运行结束日为锚点，对除权日之前的日期乘以后续事件比率；后复权对除权日及之后乘以前述比率的倒数；`none` 保持原始价。详细计算与消费见 `docs/SPEC.md`。
+
+**变更记录**
+
+| 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
+|---|---|---|---|---|---|---|
+| 2026-12-24 | 1 | 初始定义 | 全部 | 新增数据集 `corporate_actions`：`date/code/report_period/cash_dividend/bonus_shares/transfer_shares/schema_version/fetched_at`；按代码批回填、除权日范围过滤、实施记录每 10 股转每股 | akshare 1.20.73 `stock_fhps_detail_em(symbol='600000')` 返回列 `报告期/业绩披露日期/送转股份-送转总比例/送转股份-送股比例/送转股份-转股比例/现金分红-现金分红比例/现金分红-现金分红比例描述/.../方案进度/.../除权除息日`；实测 `2025-12-31` 行 `现金分红-现金分红比例=4.20`、`方案进度=实施分配`、`除权除息日=2026-07-16`（即 10 派 4.20 元）；样本 `docs/archive/datasets/corporate_actions-2026-12-24.json` | T-151 |
+
+---
 
 ---
 
@@ -370,7 +402,7 @@
 
 **用途**：核心宽基指数历史日线。
 **更新频率**：每日盘后；支持区间/全历史回填。
-**范围限制**：akshare `index_zh_daily_sina` 返回各指数全部历史日线；`amount` 上游不提供，留空 `NULL`；`pre_close`/`pct_chg` 由按日期排序后的前一根 close 派生（首行 pct_chg=0）；实测 9 个指数合并历史 44,262 行（1990-12-19 起至最新）。
+**范围限制**：akshare `index_zh_daily_sina` 返回各指数全部历史日线，但盘后更新存在指数间延迟（实测 2026-12-24 17:34 时 `sz399001`/`sz399006` 仍停在 12-23，其余 7 个已到 12-24）；单日/近期缺失日改用同源新浪指数分钟线（`scale=1` 最近 1023 根，至少 200 根完整当日分钟）聚合当日开高低收/成交量兜底，不足 200 根或窗口外不聚合、不伪造；`amount` 上游不提供，固定留空 `NULL`；`pre_close`/`pct_chg` 由按日期排序后的前一根 close 派生（首行 pct_chg=0）；实测 9 个指数合并历史 44,262 行（1990-12-19 起至最新）。单日请求要求该日应有数据的核心指数全部返回（已上市且未在源端缺失），缺任一指数整体 `out_of_range` 失败等待重试，避免部分成功写库后不再补采。
 
 | 字段 | 类型 | 含义 | 单位 | 上游来源 | 转换规则 |
 |---|---|---|---|---|---|
@@ -381,13 +413,14 @@
 | pct_chg | DOUBLE PRECISION | 涨跌幅 | % | 派生 | `(close-pre_close)/pre_close*100`，首行 0 |
 | volume | DOUBLE PRECISION | 成交量 | 股 | `volume` | 原样 |
 | amount | DOUBLE PRECISION，可空 | 成交额 | 元 | 上游未提供 | 固定 `NULL`，不估算 |
-| schema_version | INTEGER | 字典版本 | —— | 派生 | 1 |
+| schema_version | INTEGER | 字典版本 | —— | 派生 | 2 |
 | fetched_at | TEXT | 采集时间 | —— | 派生 | ISO8601 |
 
 **变更记录**
 
 | 日期 | schema_version | 变更类型 | 涉及字段 | 变更前后 | 上游依据 | 关联任务 |
 |---|---|---|---|---|---|---|
+| 2026-12-24 | 2 | 范围限制变更 | 全部 | 新增盘后延迟兜底：单日/近期缺失日用完整新浪指数分钟线（≥200 根）聚合当日 OHLCV；单日请求要求该日应有核心指数全部返回，缺任一整体失败重试；字段语义不变 | 实测 2026-12-24 17:34 `index_zh_daily_sina` 仅 7/9 个指数含当日，`sz399001`/`sz399006` 停在 12-23；同日新浪分钟线每指数 239 根（09:31–15:00）且成交量与日线一致；此前 2026-12-23 采集成功仅存 7/9 行并被跳过 | —（T-139 修复） |
 | 2026-12-23 | 1 | 初始定义 | 全部 | 新增独立指数日线数据集；按 symbol 建键，避免与股票 daily_bars 代码冲突 | 实测 `akshare.index_zh_daily_sina('sh000300')` 返回 date/open/high/low/close/volume；样本 `docs/archive/datasets/indices-2026-12-23.json` | T-139 |
 
 ---

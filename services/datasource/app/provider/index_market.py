@@ -21,14 +21,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date as _date
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from .akshare_provider import MARKET_TZ
 from .base import FetchResult, OutOfRange, ParamSpec, ProviderError, UnsupportedDataset
 
 INDICES_SCHEMA_VERSION = 1
-INDEX_DAILY_SCHEMA_VERSION = 1
+INDEX_DAILY_SCHEMA_VERSION = 2
 INDEX_MINUTE_SCHEMA_VERSION = 1
 INDEX_QUOTES_SCHEMA_VERSION = 1
 
@@ -146,6 +146,10 @@ def _parse_quote_text(text: str) -> dict[str, list[str]]:
     return out
 
 
+def _market_today() -> str:
+    return datetime.now(MARKET_TZ).date().isoformat()
+
+
 def _parse_timestamp(raw: str) -> datetime | None:
     digits = "".join(ch for ch in str(raw) if ch.isdigit())
     if len(digits) < 14:
@@ -207,6 +211,81 @@ class IndexMarketProvider:
             schema_version=INDICES_SCHEMA_VERSION,
         )
 
+    def _minute_daily_bars(
+        self, symbol: str, start: str, end: str
+    ) -> dict[str, dict[str, Any]]:
+        """Aggregate complete same-day minute bars into daily index bars.
+
+        Sina's daily endpoint can lag individual indices by a session or more
+        after the close. The minute endpoint already carries the full current
+        session (~239 one-minute bars) and is used only as a fallback for
+        missing recent days; partial windows (less than 200 bars) are ignored
+        instead of fabricating an incomplete daily bar.
+        """
+        url = SINA_MINUTE_URL + "?" + urllib.parse.urlencode(
+            {"symbol": symbol, "scale": 1, "ma": "no", "datalen": 1023}
+        )
+        payload = _http_json(url, source="index_market")
+        if not isinstance(payload, list):
+            return {}
+        buckets: dict[str, dict[str, Any]] = {}
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            raw_ts = str(item.get("day") or "").strip()
+            ts = None
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+                try:
+                    ts = datetime.strptime(raw_ts, fmt).replace(tzinfo=MARKET_TZ)
+                    break
+                except ValueError:
+                    continue
+            if ts is None:
+                continue
+            day = ts.date().isoformat()
+            if day < start or day > end:
+                continue
+            o = _to_float(item.get("open"))
+            h = _to_float(item.get("high"))
+            l = _to_float(item.get("low"))
+            c = _to_float(item.get("close"))
+            v = _to_float(item.get("volume"))
+            if o is None or h is None or l is None or c is None or v is None:
+                continue
+            if c <= 0 or l <= 0:
+                continue
+            bucket = buckets.get(day)
+            if bucket is None:
+                buckets[day] = {
+                    "open": o, "high": h, "low": l, "close": c, "volume": v,
+                    "count": 1, "open_ts": ts, "close_ts": ts,
+                }
+                continue
+            bucket["count"] += 1
+            if ts < bucket["open_ts"]:
+                bucket["open_ts"] = ts
+                bucket["open"] = o
+            if ts >= bucket["close_ts"]:
+                bucket["close_ts"] = ts
+                bucket["close"] = c
+            if h > bucket["high"]:
+                bucket["high"] = h
+            if l < bucket["low"]:
+                bucket["low"] = l
+            bucket["volume"] += v
+        out: dict[str, dict[str, Any]] = {}
+        for day, bucket in buckets.items():
+            if bucket["count"] < 200:
+                continue
+            out[day] = {
+                "open": bucket["open"],
+                "high": bucket["high"],
+                "low": bucket["low"],
+                "close": bucket["close"],
+                "volume": bucket["volume"],
+            }
+        return out
+
     def _fetch_daily(self, params: dict[str, Any]) -> FetchResult:
         start = _norm_date(params.get("start") or params.get("date"))
         end = _norm_date(params.get("end") or params.get("date"))
@@ -219,29 +298,41 @@ class IndexMarketProvider:
             )
         if start > end:
             start, end = end, start
+        single_target = _norm_date(params.get("date"))
+        if not single_target and start == end:
+            single_target = start
+        today = _market_today()
+        recent_start = (datetime.strptime(today, "%Y-%m-%d").date() - timedelta(days=7)).isoformat()
         rows: list[dict[str, Any]] = []
         errors: list[str] = []
         raw_parts: list[str] = []
+        first_day: dict[str, str] = {}
+        fetch_failed: dict[str, bool] = {}
+        minute_added: dict[str, int] = {}
         for symbol, _name, _market, _sort in CORE_INDICES:
             try:
                 df = _load_daily_frame(symbol)
             except Exception as exc:  # noqa: BLE001 - normalized below
                 errors.append(f"{symbol}: {type(exc).__name__} {str(exc)[:120]}")
+                fetch_failed[symbol] = True
                 continue
             if df is None:
                 errors.append(f"{symbol}: empty daily series")
+                fetch_failed[symbol] = True
                 continue
             if hasattr(df, "to_dict"):
                 if getattr(df, "empty", False):
                     errors.append(f"{symbol}: empty daily series")
+                    fetch_failed[symbol] = True
                     continue
                 records = df.to_dict("records")
             else:
                 records = list(df)
                 if not records:
                     errors.append(f"{symbol}: empty daily series")
+                    fetch_failed[symbol] = True
                     continue
-            parsed: list[tuple[str, dict[str, Any]]] = []
+            by_day: dict[str, dict[str, Any]] = {}
             for rec in records:
                 day = _date_text(rec.get("date"))
                 if not day:
@@ -255,17 +346,44 @@ class IndexMarketProvider:
                     continue
                 if c <= 0 or l <= 0:
                     continue
-                parsed.append((day, {"open": o, "high": h, "low": l, "close": c, "volume": v}))
-            parsed.sort(key=lambda item: item[0])
+                by_day[day] = {"open": o, "high": h, "low": l, "close": c, "volume": v}
+            if by_day:
+                first_day[symbol] = min(by_day)
+            # Recent daily endpoint lag: fall back to complete same-day minute
+            # aggregation for the missing requested day (or a missing recent
+            # range endpoint).
+            need_fallback = False
+            if single_target and recent_start <= single_target <= today and single_target not in by_day:
+                need_fallback = True
+            elif not single_target and end >= recent_start and start <= today:
+                latest_target = min(end, today)
+                if latest_target >= recent_start and latest_target not in by_day:
+                    need_fallback = True
+            if need_fallback:
+                try:
+                    fb_start = max(start, recent_start)
+                    fb_end = min(end, today)
+                    minute_days = self._minute_daily_bars(symbol, fb_start, fb_end)
+                    added = 0
+                    for day, values in minute_days.items():
+                        if day not in by_day:
+                            by_day[day] = values
+                            added += 1
+                    if added:
+                        minute_added[symbol] = added
+                        if not first_day.get(symbol):
+                            first_day[symbol] = min(by_day)
+                except ProviderError as exc:
+                    errors.append(f"{symbol}: minute fallback {exc.code} {exc.message[:100]}")
             prev_close: float | None = None
-            for day, values in parsed:
+            for day in sorted(by_day):
+                values = by_day[day]
                 close = values["close"]
                 pre_close = prev_close if prev_close is not None else close
                 pct_chg = ((close - pre_close) / pre_close * 100.0) if pre_close else 0.0
                 prev_close = close
                 if day < start or day > end:
                     continue
-                amount = _to_float(None)
                 rows.append(
                     {
                         "date": day,
@@ -277,17 +395,32 @@ class IndexMarketProvider:
                         "pre_close": pre_close,
                         "pct_chg": pct_chg,
                         "volume": values["volume"],
-                        "amount": amount,
+                        "amount": None,
                         "schema_version": INDEX_DAILY_SCHEMA_VERSION,
                     }
                 )
-            raw_parts.append(f"{symbol}: {len(parsed)} history rows")
+            raw_parts.append(
+                f"{symbol}: {len(by_day)} history rows"
+                + (f", minute fallback added={minute_added[symbol]}" if minute_added.get(symbol) else "")
+            )
             time.sleep(0.05)
         if not rows:
             detail = f"no index daily bars in {start}..{end}"
             if errors:
                 detail += f" ({'; '.join(errors[:3])})"
             raise OutOfRange("index_daily_bars", source=self.name, detail=detail)
+        if single_target:
+            seen = {row["symbol"] for row in rows if row["date"] == single_target}
+            missing = []
+            for symbol, _name, _market, _sort in CORE_INDICES:
+                if fetch_failed.get(symbol) or not first_day.get(symbol) or first_day[symbol] <= single_target:
+                    if symbol not in seen:
+                        missing.append(symbol)
+            if missing:
+                detail = f"incomplete index daily bars for {single_target}: missing {','.join(missing)}"
+                if errors:
+                    detail += f" ({'; '.join(errors[:3])})"
+                raise OutOfRange("index_daily_bars", source=self.name, detail=detail)
         return FetchResult(
             dataset="index_daily_bars",
             source=self.name,

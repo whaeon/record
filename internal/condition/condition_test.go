@@ -49,14 +49,15 @@ func TestRegistryCoversSelectionAndTradeFields(t *testing.T) {
 	for _, id := range []string{
 		"pct_chg", "amplitude", "open_pct", "high_ratio", "close",
 		"free_float_mktcap", "consecutive_count", "list_days",
-		"prev_limit_up", "prev_consecutive_count", "is_st", "board", "open_limit",
+		"prev_limit_up", "prev_limit_down", "prev_consecutive_count", "is_st", "board", "open_limit",
 		"window_range_pct", "window_amplitude_pct",
 		"holding_days", "prev_sealed", "touched_limit", "sealed",
 		"prev_day_status",
 		"price", "limit_price", "limit_down", "at_limit_up",
 		"at_limit_down", "one_word_up", "one_word_down", "opened_after_seal",
 		"from_open_pct", "prev_strategy_seal_rate",
-		"close_vs_ma_pct", "ma_compare_pct", "price_cross_up_ma", "price_cross_down_ma",
+		"close_vs_ma_pct", "ma_compare_pct", "ma_vs_prev_ma_pct",
+		"price_cross_up_ma", "price_cross_down_ma",
 		"ma_cross_up", "ma_cross_down",
 		"total_mktcap", "had_consecutive_board", "had_limit_up", "had_limit_down",
 		"turnover", "free_float_turnover",
@@ -126,6 +127,18 @@ func TestValidationDomainsAndTiming(t *testing.T) {
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "close_vs_ma_pct", Op: "lt", Window: 10, Window2: 20, Value: 0.0}}, screen); err == nil {
 		t.Fatal("window2 accepted for single-window MA field")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "ma_vs_prev_ma_pct", Op: "lt", Window: 20, Value: 0.0}}, screen); err != nil {
+		t.Fatalf("ma_vs_prev_ma_pct screening: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "ma_vs_prev_ma_pct", Op: "lt", Window: 20, Value: 0.0}}, trade); err != nil {
+		t.Fatalf("ma_vs_prev_ma_pct trade: %v", err)
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "ma_vs_prev_ma_pct", Op: "lt", Window: 15, Value: 0.0}}, screen); err == nil {
+		t.Fatal("unsupported period for ma_vs_prev_ma_pct accepted")
+	}
+	if err := ValidateGroup("and", []Condition{{Field: "ma_vs_prev_ma_pct", Op: "lt", Window: 20, Window2: 10, Value: 0.0}}, screen); err == nil {
+		t.Fatal("window2 accepted for ma_vs_prev_ma_pct")
 	}
 	if err := ValidateGroup("and", []Condition{{Field: "ma_compare_pct", Op: "gt", Window: 5, Window2: 10, Value: 0.0}}, trade); err != nil {
 		t.Fatalf("ma_compare_pct trade: %v", err)
@@ -283,10 +296,15 @@ func TestExplainCondition(t *testing.T) {
 	}{
 		{Condition{Field: "open_limit", Op: "eq", Value: false}, "开盘价 ≠ 涨停价"},
 		{Condition{Field: "prev_limit_up", Op: "eq", Value: true}, "昨日涨停"},
+		{Condition{Field: "prev_limit_down", Op: "eq", Value: true}, "昨日跌停"},
+		{Condition{Field: "prev_limit_down", Op: "eq", Value: false}, "昨日未跌停"},
 		{Condition{Field: "prev_consecutive_count", Op: "eq", Value: 1.0}, "昨日连板数 = 1"},
 		{Condition{Field: "prev_strategy_seal_rate", Op: "gte", Value: 60.0}, "前一日策略封板率(%) ≥ 60"},
 		{Condition{Field: "close_vs_ma_pct", Op: "lt", Window: 10, Value: 0.0}, "股价 < 10日均线"},
 		{Condition{Field: "ma_compare_pct", Op: "gt", Window: 5, Window2: 10, Value: 0.0}, "5日线 > 10日线"},
+		{Condition{Field: "ma_vs_prev_ma_pct", Op: "lt", Window: 5, Value: 0.0}, "5日均线 < 昨日5日均线"},
+		{Condition{Field: "ma_vs_prev_ma_pct", Op: "gte", Window: 10, Value: 0.0}, "10日均线 ≥ 昨日10日均线"},
+		{Condition{Field: "ma_vs_prev_ma_pct", Op: "gt", Window: 20, Value: 1.0}, "20日均线相对昨日20日均线(%) > 1"},
 		{Condition{Field: "price_cross_up_ma", Op: "eq", Window: 5, Value: true}, "股价上穿5日均线"},
 		{Condition{Field: "price_cross_up_ma", Op: "eq", Window: 5, Value: false}, "股价未上穿5日均线"},
 		{Condition{Field: "ma_cross_down", Op: "eq", Window: 5, Window2: 20, Value: true}, "5日线下穿20日线"},

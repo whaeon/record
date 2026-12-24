@@ -176,15 +176,29 @@ func (s *SelectionService) LoadInput(ctx context.Context, date string) (*Selecti
 	return s.loadInput(ctx, date, []int{10}, nil, nil)
 }
 
-// loadInput assembles one date's screening input, precomputing range/amplitude
-// windows and moving-average prior-close snapshots for the requested lookbacks.
+// loadInput assembles one date's screening input without price adjustment.
 func (s *SelectionService) loadInput(ctx context.Context, date string, windows, maWindows, eventWindows []int) (*SelectionInput, error) {
+	return s.loadInputAdjusted(ctx, date, windows, maWindows, eventWindows, nil)
+}
+
+// loadInputAdjusted assembles one date's screening input, precomputing
+// range/amplitude windows and moving-average prior-close snapshots for the
+// requested lookbacks. With a non-nil adjustment it reads raw daily_bars and
+// applies the selected 前复权/后复权 convention to prices, rolling aggregates and
+// MA bases; when corporate actions are missing the raw prices remain untouched
+// (missing events are never fabricated).
+func (s *SelectionService) loadInputAdjusted(ctx context.Context, date string, windows, maWindows, eventWindows []int, adj *priceAdjust) (*SelectionInput, error) {
 	bars, err := s.repo.DailyBars(ctx, date)
 	if err != nil {
 		return nil, err
 	}
 	if len(bars) == 0 {
 		return nil, ErrNoSelectionData
+	}
+	if adj != nil {
+		for i := range bars {
+			adj.adjustBarRow(&bars[i], date)
+		}
 	}
 	input := &SelectionInput{Bars: make(map[string]model.SelectionBar, len(bars))}
 	for _, b := range bars {
@@ -219,6 +233,20 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 			return nil, err
 		}
 	}
+	// The as-of membership table is the authoritative universe: daily rows for
+	// codes outside that day's pool (e.g. a delisted sample after its interval)
+	// must not leak into screening/backtest input.
+	if len(secs) > 0 {
+		allowed := make(map[string]bool, len(secs))
+		for _, sec := range secs {
+			allowed[sec.Code] = true
+		}
+		for code := range input.Bars {
+			if !allowed[code] {
+				delete(input.Bars, code)
+			}
+		}
+	}
 	for _, sec := range secs {
 		if bar, ok := input.Bars[sec.Code]; ok {
 			bar.Name = sec.Name
@@ -246,6 +274,9 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 	if prev := previousTradingDay(date); prev != "" {
 		if streaks, uerr := s.repo.LimitUpStreaks(ctx, prev); uerr == nil {
 			applyPreviousLimitUp(input, streaks)
+		}
+		if downs, derr := s.repo.LimitDownCodes(ctx, prev); derr == nil {
+			applyPreviousLimitDown(input, downs)
 		}
 	}
 
@@ -295,6 +326,12 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 			if rerr != nil {
 				return nil, rerr
 			}
+			if adj != nil {
+				ranges, rerr = adj.adjustWindowAggregates(ctx, s.repo, ranges, start, preDate, date)
+				if rerr != nil {
+					return nil, rerr
+				}
+			}
 			for code, agg := range ranges {
 				bar, ok := input.Bars[code]
 				if !ok {
@@ -341,6 +378,12 @@ func (s *SelectionService) loadInput(ctx context.Context, date string, windows, 
 			snaps, merr := s.repo.MASnapshots(ctx, ranges)
 			if merr != nil {
 				return nil, merr
+			}
+			if adj != nil {
+				snaps, merr = adj.adjustMASnapshots(ctx, s.repo, ranges, snaps)
+				if merr != nil {
+					return nil, merr
+				}
 			}
 			for w, byCode := range snaps {
 				for code, snap := range byCode {
@@ -538,6 +581,17 @@ func applyPreviousLimitUp(input *SelectionInput, streaks map[string]*int) {
 	}
 }
 
+func applyPreviousLimitDown(input *SelectionInput, codes map[string]bool) {
+	for code := range codes {
+		bar, ok := input.Bars[code]
+		if !ok {
+			continue
+		}
+		bar.PrevLimitDown = true
+		input.Bars[code] = bar
+	}
+}
+
 // previousTradingDay returns the last trading day strictly before date.
 func previousTradingDay(date string) string {
 	d, err := time.Parse("2006-01-02", date)
@@ -660,6 +714,8 @@ func (c selectionConditionContext) Number(field string, window, window2 int) (fl
 		return closeVsMAPctFrom(b.MAWindows, window, b.Close)
 	case model.FieldMACompare:
 		return maComparePctFrom(b.MAWindows, window, window2, b.Close)
+	case model.FieldMAVsPrevMA:
+		return maVsPrevMAPctFrom(b.MAWindows, window, b.Close)
 	case model.FieldPctChg:
 		return b.PctChg, true
 	case model.FieldAmplitude:
@@ -700,6 +756,8 @@ func (c selectionConditionContext) Bool(field string, window, window2, offset in
 	switch field {
 	case model.FieldPrevLimitUp:
 		return c.bar.PrevLimitUp, true
+	case model.FieldPrevLimitDown:
+		return c.bar.PrevLimitDown, true
 	case model.FieldIsST:
 		return c.bar.IsST, true
 	case model.FieldOpenLimit:
@@ -773,6 +831,10 @@ func maComparePctFrom(windows map[int]model.MASnapshot, short, long int, price f
 	return indicator.MAComparePctFrom(windows, short, long, price)
 }
 
+func maVsPrevMAPctFrom(windows map[int]model.MASnapshot, window int, price float64) (float64, bool) {
+	return indicator.MAVsPrevMAPctFrom(windows, window, price)
+}
+
 func priceCrossMAFrom(windows map[int]model.MASnapshot, window int, price, prevClose float64, up bool) (bool, bool) {
 	return indicator.PriceCrossMAFrom(windows, window, price, prevClose, up)
 }
@@ -786,7 +848,7 @@ func maCrossFrom(windows map[int]model.MASnapshot, short, long int, price float6
 func addWindowSets(legacy, ma, events map[int]bool, conds []condition.Condition) {
 	for _, c := range conds {
 		switch c.Field {
-		case model.FieldCloseVsMA, model.FieldMACompare, model.FieldPriceCrossUpMA,
+		case model.FieldCloseVsMA, model.FieldMACompare, model.FieldMAVsPrevMA, model.FieldPriceCrossUpMA,
 			model.FieldPriceCrossDnMA, model.FieldMACrossUp, model.FieldMACrossDown:
 			if c.Window > 0 {
 				ma[c.Window] = true
@@ -1026,6 +1088,16 @@ func (s *SelectionService) ScreenForRevision(
 	st model.Strategy,
 	ir model.StrategyIR,
 ) (model.SelectionResult, error) {
+	return s.screenForRevisionWithAdjust(ctx, date, st, ir, nil)
+}
+
+func (s *SelectionService) screenForRevisionWithAdjust(
+	ctx context.Context,
+	date string,
+	st model.Strategy,
+	ir model.StrategyIR,
+	adj *priceAdjust,
+) (model.SelectionResult, error) {
 	if _, err := parseSelectionDate(date); err != nil {
 		return model.SelectionResult{}, err
 	}
@@ -1033,7 +1105,7 @@ func (s *SelectionService) ScreenForRevision(
 	maWindows := map[int]bool{}
 	eventWindows := map[int]bool{}
 	addWindowSets(windows, maWindows, eventWindows, ir.Conditions)
-	input, err := s.loadInput(ctx, date, windowListFrom(windows), windowListFrom(maWindows), windowListFrom(eventWindows))
+	input, err := s.loadInputAdjusted(ctx, date, windowListFrom(windows), windowListFrom(maWindows), windowListFrom(eventWindows), adj)
 	if err != nil {
 		return model.SelectionResult{}, err
 	}

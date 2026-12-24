@@ -34,6 +34,20 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.daily_bars (
 );
 CREATE INDEX IF NOT EXISTS idx_daily_bars_code_date ON __SCHEMA__.daily_bars (code, date);
 
+-- T-151: 分红送转/除权除息事件。日期为除权除息日，金额与股数均按每股口径。
+CREATE TABLE IF NOT EXISTS __SCHEMA__.corporate_actions (
+	date TEXT NOT NULL,
+	code TEXT NOT NULL,
+	report_period TEXT NOT NULL DEFAULT '',
+	cash_dividend DOUBLE PRECISION NOT NULL DEFAULT 0,
+	bonus_shares DOUBLE PRECISION NOT NULL DEFAULT 0,
+	transfer_shares DOUBLE PRECISION NOT NULL DEFAULT 0,
+	schema_version INTEGER NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (date, code)
+);
+CREATE INDEX IF NOT EXISTS idx_corporate_actions_code_date ON __SCHEMA__.corporate_actions (code, date);
+
 -- T-90: 全市场 1 分钟 K 线。TimescaleDB hypertable：按 ts 每天分块，历史块可压缩，
 -- 时间区间扫描成本可预期。ts 是分钟时间点（Asia/Shanghai，存 timestamptz）；
 -- 行内不存 fetched_at，采集时间记在 fetch_runs 与本地 spool，避免每行重复元数据。

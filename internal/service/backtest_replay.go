@@ -208,7 +208,7 @@ func (b *replayMinuteBaseline) apply(st *replayMinuteState, m model.MinuteBar, d
 }
 
 func (s *BacktestService) loadReplayWindowBaselines(
-	ctx context.Context, date string, windows []int, codes []string,
+	ctx context.Context, date string, windows []int, codes []string, adj *priceAdjust,
 ) (map[string]map[int]replayWindowBaseline, error) {
 	out := make(map[string]map[int]replayWindowBaseline)
 	prevDate := previousTradingDay(date)
@@ -224,6 +224,12 @@ func (s *BacktestService) loadReplayWindowBaselines(
 		aggs, err := s.ds.WindowAggregates(ctx, start, preDate, prevDate)
 		if err != nil {
 			return nil, err
+		}
+		if adj != nil {
+			aggs, err = adj.adjustWindowAggregates(ctx, s.ds, aggs, start, preDate, prevDate)
+			if err != nil {
+				return nil, err
+			}
 		}
 		for _, code := range codes {
 			agg, ok := aggs[code]
@@ -349,6 +355,7 @@ func (s *BacktestService) replayDaySignals(
 	ir model.StrategyIR,
 	plan *backtestPlan,
 	input *SelectionInput,
+	adj *priceAdjust,
 ) (map[string]bool, map[string]string, map[string][]model.MinuteBar, bool, error) {
 	pool := map[string]bool{}
 	starts := map[string]string{}
@@ -361,6 +368,11 @@ func (s *BacktestService) replayDaySignals(
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
+	if adj != nil {
+		for _, code := range codes {
+			minutes[code] = adj.adjustMinuteBars(minutes[code], code, date)
+		}
+	}
 	active := make([]string, 0, len(codes))
 	for _, code := range codes {
 		if len(minutes[code]) > 0 {
@@ -370,7 +382,7 @@ func (s *BacktestService) replayDaySignals(
 	if len(active) == 0 {
 		return pool, starts, minutes, true, nil
 	}
-	winBaselines, err := s.loadReplayWindowBaselines(ctx, date, plan.windows, codes)
+	winBaselines, err := s.loadReplayWindowBaselines(ctx, date, plan.windows, codes, adj)
 	if err != nil {
 		return nil, nil, nil, false, err
 	}

@@ -25,6 +25,21 @@ func CloseVsMAPctFrom(windows map[int]model.MASnapshot, window int, price float6
 	return (price - ma) / ma * 100, true
 }
 
+// MAVsPrevMAPctFrom returns ((today's N-day MA) - (previous day's complete
+// N-day MA)) / prevMA * 100. Today's MA includes the current price and the
+// prior N-1 closes; HasPrev guarantees the prior N closes are complete.
+func MAVsPrevMAPctFrom(windows map[int]model.MASnapshot, window int, price float64) (float64, bool) {
+	ma, ok := MAValueFrom(windows, window, price)
+	if !ok {
+		return 0, false
+	}
+	snap, ok := windows[window]
+	if !ok || !snap.HasPrev || snap.PrevMA <= 0 {
+		return 0, false
+	}
+	return (ma - snap.PrevMA) / snap.PrevMA * 100, true
+}
+
 func MAComparePctFrom(windows map[int]model.MASnapshot, short, long int, price float64) (float64, bool) {
 	mShort, ok1 := MAValueFrom(windows, short, price)
 	mLong, ok2 := MAValueFrom(windows, long, price)

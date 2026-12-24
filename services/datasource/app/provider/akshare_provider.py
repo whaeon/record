@@ -36,6 +36,7 @@ SECURITIES_SCHEMA_VERSION = 3
 # Shared by every daily_bars source (akshare snapshot/history, tencent_batch,
 # sina_batch) so mixed-source days never write inconsistent versions.
 DAILY_BARS_SCHEMA_VERSION = 4
+CORPORATE_ACTIONS_SCHEMA_VERSION = 1
 MINUTE_BARS_SCHEMA_VERSION = 1
 LIMIT_POOL_SCHEMA_VERSION = 6
 SUSPENSION_SCHEMA_VERSION = 2
@@ -239,6 +240,12 @@ class AkshareProvider:
                 ParamSpec("start", required=False, description="区间起始日 YYYY-MM-DD"),
                 ParamSpec("end", required=False, description="区间结束日 YYYY-MM-DD"),
                 ParamSpec("codes", required=False, description="限定代码列表；缺省为全市场"),
+            ],
+            "corporate_actions": [
+                ParamSpec("codes", required=True, description="必填代码批次；按代码拉取分红送转历史"),
+                ParamSpec("start", required=False, description="除权除息日起始日 YYYY-MM-DD"),
+                ParamSpec("end", required=False, description="除权除息日结束日 YYYY-MM-DD"),
+                ParamSpec("date", required=False, description="单个除权除息日 YYYY-MM-DD"),
             ],
             "minute_bars": [
                 ParamSpec("date", required=False, description="单个交易日 YYYY-MM-DD"),
@@ -904,6 +911,150 @@ class AkshareProvider:
         y, m, d = (int(p) for p in date.split("-"))
         return (_date(y, m, d) + timedelta(days=days)).isoformat()
 
+    # ---- corporate_actions ------------------------------------------------
+    def _normalize_corporate_actions(
+        self, code: str, df: Any, start: str = "", end: str = ""
+    ) -> list[dict[str, Any]]:
+        """Normalize one code's 分红配股 history into per-share event rows.
+
+        Eastmoney reports cash/bonus/transfer ratios per 10 shares; the
+        canonical table stores per-share values. Only implemented plans with a
+        valid ex-dividend date inside the requested range are kept.
+        """
+        if df is None or getattr(df, "empty", True):
+            return []
+        merged: dict[tuple[str, str], dict[str, Any]] = {}
+        for _, r in df.iterrows():
+            progress = str(r.get("方案进度") or "")
+            if "实施" not in progress:
+                continue
+            ex_date = self._norm_date(r.get("除权除息日"))
+            if not ex_date:
+                continue
+            if start and ex_date < start:
+                continue
+            if end and ex_date > end:
+                continue
+            cash = _to_float(r.get("现金分红-现金分红比例")) or 0.0
+            bonus = _to_float(r.get("送转股份-送股比例")) or 0.0
+            transfer = _to_float(r.get("送转股份-转股比例")) or 0.0
+            cash = round(max(cash, 0.0) / 10.0, 6)
+            bonus = round(max(bonus, 0.0) / 10.0, 6)
+            transfer = round(max(transfer, 0.0) / 10.0, 6)
+            if cash <= 0 and bonus <= 0 and transfer <= 0:
+                continue
+            key = (ex_date, code)
+            row = merged.get(key)
+            if row is None:
+                row = {
+                    "date": ex_date,
+                    "code": code,
+                    "report_period": self._norm_date(r.get("报告期")) or "",
+                    "cash_dividend": 0.0,
+                    "bonus_shares": 0.0,
+                    "transfer_shares": 0.0,
+                    "schema_version": CORPORATE_ACTIONS_SCHEMA_VERSION,
+                }
+                merged[key] = row
+            row["cash_dividend"] = round(row["cash_dividend"] + cash, 6)
+            row["bonus_shares"] = round(row["bonus_shares"] + bonus, 6)
+            row["transfer_shares"] = round(row["transfer_shares"] + transfer, 6)
+            report_period = self._norm_date(r.get("报告期"))
+            if report_period and report_period > row["report_period"]:
+                row["report_period"] = report_period
+        return [merged[k] for k in sorted(merged)]
+
+    def _fetch_corporate_actions(self, params: dict[str, Any]) -> FetchResult:
+        import akshare as ak
+
+        raw_codes = params.get("codes")
+        if not raw_codes and params.get("code"):
+            raw_codes = [params.get("code")]
+        if not isinstance(raw_codes, (list, tuple)) or not raw_codes:
+            raise ProviderError(
+                "invalid_params",
+                "corporate_actions requires an explicit codes batch",
+                dataset="corporate_actions",
+                source=self.name,
+            )
+        codes: list[str] = []
+        seen: set[str] = set()
+        for raw in raw_codes:
+            code = normalize_code(raw)
+            if code and code not in seen:
+                seen.add(code)
+                codes.append(code)
+        if not codes:
+            raise ProviderError(
+                "invalid_params",
+                "corporate_actions requires at least one valid code",
+                dataset="corporate_actions",
+                source=self.name,
+            )
+        start = self._norm_date(params.get("start") or params.get("date")) or ""
+        end = self._norm_date(params.get("end") or params.get("date")) or ""
+        if (params.get("start") or params.get("date")) and not start:
+            raise ProviderError("invalid_params", "invalid start date", dataset="corporate_actions", source=self.name)
+        if (params.get("end") or params.get("date")) and not end:
+            raise ProviderError("invalid_params", "invalid end date", dataset="corporate_actions", source=self.name)
+        if start and end and start > end:
+            raise ProviderError("invalid_params", "start must be <= end", dataset="corporate_actions", source=self.name)
+
+        rows: list[dict[str, Any]] = []
+        raw_parts: list[str] = []
+        errors: list[str] = []
+        attempted = 0
+        budget_exhausted = False
+        started = time.monotonic()
+        for code in codes:
+            if time.monotonic() - started > BATCH_TIME_BUDGET_SECONDS:
+                budget_exhausted = True
+                errors.append("batch time budget exhausted; remaining codes deferred")
+                break
+            self._throttle()
+            try:
+                df = _run_with_timeout(lambda: ak.stock_fhps_detail_em(symbol=code))
+            except Exception as exc:  # noqa: BLE001
+                err = _classify_exception(exc)
+                if err.code == "rate_limited":
+                    raise ProviderError(
+                        "rate_limited",
+                        err.message,
+                        dataset="corporate_actions",
+                        source=self.name,
+                        raw="\n".join(raw_parts + errors),
+                        partial_rows=rows,
+                    )
+                errors.append(f"{code}: {err.code} {err.message}")
+                continue
+            attempted += 1
+            part = self._normalize_corporate_actions(code, df, start, end)
+            rows.extend(part)
+            if len(raw_parts) < 10:
+                raw_parts.append(f"{code}: rows={0 if df is None else len(df)} events={len(part)}")
+        if not rows and errors:
+            raise ProviderError(
+                "upstream_error",
+                "; ".join(errors[:20]),
+                dataset="corporate_actions",
+                source=self.name,
+                raw="\n".join(raw_parts),
+            )
+        rows.sort(key=lambda r: (r.get("date", ""), r.get("code", "")))
+        return FetchResult(
+            dataset="corporate_actions",
+            source=self.name,
+            rows=rows,
+            raw="\n".join(raw_parts + errors[:20]),
+            schema_version=CORPORATE_ACTIONS_SCHEMA_VERSION,
+            meta={
+                "path": "per_code",
+                "codes_requested": len(codes),
+                "partial_errors": errors[:50],
+                "time_budget_exhausted": budget_exhausted,
+            },
+        )
+
     # ---- minute_bars -----------------------------------------------------
     def _fetch_minute_bars(self, params: dict[str, Any]) -> FetchResult:
         """1-minute bars for an explicit code batch.
@@ -1051,6 +1202,8 @@ class AkshareProvider:
             return self._fetch_securities()
         if dataset == "daily_bars":
             return self._fetch_daily_bars(params)
+        if dataset == "corporate_actions":
+            return self._fetch_corporate_actions(params)
         if dataset == "minute_bars":
             return self._fetch_minute_bars(params)
         if dataset == "limit_pool":

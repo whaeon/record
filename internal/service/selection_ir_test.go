@@ -83,6 +83,29 @@ func TestApplyPreviousLimitUp(t *testing.T) {
 	}
 }
 
+func TestApplyPreviousLimitDown(t *testing.T) {
+	input := &SelectionInput{Bars: map[string]model.SelectionBar{
+		"000001": {Code: "000001"},
+		"000002": {Code: "000002"},
+	}}
+	applyPreviousLimitDown(input, map[string]bool{"000001": true, "999999": true})
+	if !input.Bars["000001"].PrevLimitDown {
+		t.Fatalf("000001 should be previous-day limit-down: %+v", input.Bars["000001"])
+	}
+	if input.Bars["000002"].PrevLimitDown {
+		t.Fatalf("000002 should not be previous-day limit-down: %+v", input.Bars["000002"])
+	}
+	ir := model.StrategyIR{Version: 1, Logic: "and", Conditions: []model.StrategyCondition{
+		{Field: model.FieldPrevLimitDown, Op: "eq", Value: true},
+	}}
+	if ok, res := EvaluateIR(ir, input.Bars["000001"]); !ok || len(res) != 1 || !res[0].Pass {
+		t.Fatalf("prev_limit_down eq true should pass: ok=%v res=%+v", ok, res)
+	}
+	if ok, _ := EvaluateIR(ir, input.Bars["000002"]); ok {
+		t.Fatal("prev_limit_down eq true should fail for other codes")
+	}
+}
+
 func TestApplyDerivedFailedLimits(t *testing.T) {
 	input := &SelectionInput{Bars: map[string]model.SelectionBar{
 		"main_failed": {Code: "main_failed", Board: "main", PreClose: 10, High: 11.0, Close: 10.5},

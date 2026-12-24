@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -27,6 +28,9 @@ func (h *Handler) registerBacktest(api *gin.RouterGroup) {
 	api.GET("/backtests/:id/daily", h.BacktestDaily)
 	api.POST("/backtests/:id/cancel", h.CancelBacktest)
 	api.POST("/backtests/:id/star", h.StarBacktest)
+	api.POST("/backtests/:id/variants", h.CreateBacktestVariants)
+	api.GET("/backtests/:id/variants", h.ListBacktestVariants)
+	api.POST("/backtests/:id/walk-forward", h.CreateBacktestWalkForward)
 	api.DELETE("/backtests/:id", h.DeleteBacktest)
 }
 
@@ -59,6 +63,89 @@ func (h *Handler) CreateBacktest(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusAccepted, run)
+}
+
+func (h *Handler) CreateBacktestWalkForward(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	userID, ok := auth.UserIDFromContext(c.Request.Context())
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized", "code": "unauthorized"})
+		return
+	}
+	var req model.WalkForwardConfig
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		return
+	}
+	run, err := h.svc.Backtest().CreateWalkForward(c.Request.Context(), userID, id, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrBacktestActive):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "backtest_in_progress"})
+		case errors.Is(err, service.ErrInvalidBacktest):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		case errors.Is(err, service.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "not_found"})
+		default:
+			writeError(c, err)
+		}
+		return
+	}
+	c.JSON(http.StatusAccepted, run)
+}
+
+func (h *Handler) CreateBacktestVariants(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	userID, ok := auth.UserIDFromContext(c.Request.Context())
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized", "code": "unauthorized"})
+		return
+	}
+	var req struct {
+		Kinds []string `json:"kinds"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		return
+	}
+	runs, err := h.svc.Backtest().CreateVariants(c.Request.Context(), userID, id, req.Kinds)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrBacktestActive):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "backtest_in_progress"})
+		case errors.Is(err, service.ErrInvalidBacktest):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_params"})
+		case errors.Is(err, service.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "not_found"})
+		default:
+			writeError(c, err)
+		}
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"items": runs})
+}
+
+func (h *Handler) ListBacktestVariants(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	list, err := h.svc.Backtest().ListVariants(c.Request.Context(), id)
+	if err != nil {
+		if errors.Is(err, service.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "not_found"})
+			return
+		}
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": list})
 }
 
 func (h *Handler) ListBacktests(c *gin.Context) {

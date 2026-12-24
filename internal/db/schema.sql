@@ -187,11 +187,16 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_runs (
 	current_step TEXT NOT NULL DEFAULT '',
 	error TEXT NOT NULL DEFAULT '',
 	starred BOOLEAN NOT NULL DEFAULT FALSE,
+	parent_run_id BIGINT NOT NULL DEFAULT 0,
+	variant_kind TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	started_at TEXT NOT NULL DEFAULT '',
 	finished_at TEXT NOT NULL DEFAULT ''
 );
 ALTER TABLE __SCHEMA__.backtest_runs ADD COLUMN IF NOT EXISTS starred BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE __SCHEMA__.backtest_runs ADD COLUMN IF NOT EXISTS parent_run_id BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE __SCHEMA__.backtest_runs ADD COLUMN IF NOT EXISTS variant_kind TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_backtest_runs_parent ON __SCHEMA__.backtest_runs (parent_run_id, id);
 CREATE INDEX IF NOT EXISTS idx_backtest_runs_strategy ON __SCHEMA__.backtest_runs (strategy_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_backtest_runs_status ON __SCHEMA__.backtest_runs (status, id);
 CREATE TABLE IF NOT EXISTS __SCHEMA__.backtest_orders (

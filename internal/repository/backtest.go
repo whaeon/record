@@ -20,7 +20,7 @@ func NewBacktestRepository(db *sql.DB) *BacktestRepository {
 
 const backtestRunColumns = `id, strategy_id, strategy_name, revision_id, from_date, to_date,
 	status, config, ir, summary, data_versions, progress_done, progress_total,
-	current_step, error, starred, created_at, started_at, finished_at`
+	current_step, error, starred, parent_run_id, variant_kind, created_at, started_at, finished_at`
 
 func decodeJSONMap(raw string) map[string]any {
 	out := map[string]any{}
@@ -50,7 +50,7 @@ func scanBacktestRun(scanner interface {
 		&r.ID, &r.StrategyID, &r.StrategyName, &r.RevisionID, &r.From, &r.To,
 		&r.Status, &configRaw, &irRaw, &summaryRaw, &dataRaw,
 		&r.ProgressDone, &r.ProgressTotal, &r.CurrentStep, &r.Error, &r.Starred,
-		&r.CreatedAt, &r.StartedAt, &r.FinishedAt,
+		&r.ParentRunID, &r.VariantKind, &r.CreatedAt, &r.StartedAt, &r.FinishedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -70,13 +70,14 @@ func (r *BacktestRepository) Create(ctx context.Context, run *model.BacktestRun)
 		`INSERT INTO backtest_runs
 		 (strategy_id, strategy_name, revision_id, from_date, to_date, status, config, ir,
 		  summary, data_versions, progress_done, progress_total, current_step, error,
-		  created_at, started_at, finished_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+		  parent_run_id, variant_kind, created_at, started_at, finished_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 		 RETURNING id`,
 		run.StrategyID, run.StrategyName, run.RevisionID, run.From, run.To, run.Status,
 		encodeJSON(run.Config), encodeJSON(run.IR), encodeJSON(run.Summary),
 		encodeJSON(run.DataVersions), run.ProgressDone, run.ProgressTotal,
-		run.CurrentStep, run.Error, run.CreatedAt, run.StartedAt, run.FinishedAt,
+		run.CurrentStep, run.Error, run.ParentRunID, run.VariantKind,
+		run.CreatedAt, run.StartedAt, run.FinishedAt,
 	).Scan(&run.ID)
 }
 
@@ -95,12 +96,34 @@ func (r *BacktestRepository) List(ctx context.Context, limit int) ([]model.Backt
 		limit = 50
 	}
 	rows, err := q(ctx, r.db).QueryContext(ctx,
-		`SELECT `+backtestRunColumns+` FROM backtest_runs ORDER BY starred DESC, id DESC LIMIT $1`, limit)
+		`SELECT `+backtestRunColumns+` FROM backtest_runs
+		 WHERE variant_kind <> 'walk_forward_internal'
+		 ORDER BY starred DESC, id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]model.BacktestRun, 0, limit)
+	for rows.Next() {
+		run, serr := scanBacktestRun(rows)
+		if serr != nil {
+			return nil, serr
+		}
+		out = append(out, *run)
+	}
+	return out, rows.Err()
+}
+
+func (r *BacktestRepository) Variants(ctx context.Context, parentID int64) ([]model.BacktestRun, error) {
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT `+backtestRunColumns+` FROM backtest_runs
+		 WHERE parent_run_id = $1 AND variant_kind <> 'walk_forward_internal'
+		 ORDER BY id ASC`, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]model.BacktestRun, 0, 4)
 	for rows.Next() {
 		run, serr := scanBacktestRun(rows)
 		if serr != nil {

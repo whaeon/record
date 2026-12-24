@@ -99,6 +99,7 @@ export type BacktestConfig = {
   execution?: {
     level: "daily" | "minute" | "auto"
     signal_mode?: "next_day" | "minute_replay"
+    signal_delay_days?: number
     max_volume_participation_pct?: number
     max_order_amount?: number
     max_order_shares?: number
@@ -114,8 +115,68 @@ export type BacktestConfig = {
   }
   risk_config?: BacktestRiskConfig
   position_risk?: BacktestPositionRiskConfig
+  adjust?: "none" | "qfq" | "hfq"
   benchmark?: "none" | "hs300" | "zz500" | "zz1000" | "equal_weight"
   intraday_guard?: BacktestIntradayGuard
+  walk_forward?: WalkForwardConfig
+}
+
+export type WalkForwardConfig = {
+  train_days: number
+  test_days: number
+  step_days?: number
+  objective?: "total_return" | "sharpe_ratio" | "calmar_ratio"
+  candidates?: BacktestConfig[]
+}
+
+export type WalkForwardCandidateScore = {
+  name: string
+  train_return: number
+  train_sharpe: number
+  train_calmar: number
+  selected: boolean
+}
+
+export type WalkForwardWindow = {
+  index: number
+  train_from: string
+  train_to: string
+  test_from: string
+  test_to: string
+  best_candidate: string
+  train_return: number
+  train_sharpe: number
+  train_calmar: number
+  test_is_out_of_sample: boolean
+  test_return: number
+  test_max_drawdown: number
+  test_sharpe: number
+  test_trade_count: number
+  test_win_count: number
+  test_loss_count: number
+  test_win_rate: number
+  candidates?: WalkForwardCandidateScore[]
+}
+
+export type WalkForwardResult = {
+  out_of_sample: boolean
+  train_days: number
+  test_days: number
+  step_days: number
+  objective: string
+  windows: WalkForwardWindow[]
+  oos_compounded_return: number
+  oos_average_window_return: number
+  oos_max_drawdown: number
+  oos_sharpe_ratio: number
+  oos_positive_windows: number
+  oos_window_count: number
+  oos_positive_rate: number
+  oos_return_std_dev: number
+  oos_worst_window_return: number
+  oos_best_window_return: number
+  unstable: boolean
+  stability_note?: string
 }
 
 export type BacktestSummary = {
@@ -173,6 +234,7 @@ export type BacktestSummary = {
   sample_note?: string
   avg_return_ci95_low?: number
   avg_return_ci95_high?: number
+  walk_forward?: WalkForwardResult
 }
 
 export type BacktestRun = {
@@ -191,6 +253,8 @@ export type BacktestRun = {
   current_step: string
   error: string
   starred: boolean
+  parent_run_id?: number
+  variant_kind?: string
   created_at: string
   started_at: string
   finished_at: string
@@ -245,6 +309,35 @@ export async function listBacktests(limit = 50): Promise<BacktestRun[]> {
 
 export async function getBacktest(id: number): Promise<BacktestRun> {
   const res = await apiFetch(`/api/backtests/${id}`)
+  return parseJson<BacktestRun>(res)
+}
+
+export async function createBacktestVariants(
+  id: number,
+  kinds?: string[]
+): Promise<{ items: BacktestRun[] }> {
+  const res = await apiFetch(`/api/backtests/${id}/variants`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(kinds?.length ? { kinds } : {}),
+  })
+  return parseJson<{ items: BacktestRun[] }>(res)
+}
+
+export async function getBacktestVariants(id: number): Promise<{ items: BacktestRun[] }> {
+  const res = await apiFetch(`/api/backtests/${id}/variants`)
+  return parseJson<{ items: BacktestRun[] }>(res)
+}
+
+export async function createBacktestWalkForward(
+  id: number,
+  config: WalkForwardConfig
+): Promise<BacktestRun> {
+  const res = await apiFetch(`/api/backtests/${id}/walk-forward`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(config),
+  })
   return parseJson<BacktestRun>(res)
 }
 

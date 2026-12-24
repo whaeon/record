@@ -90,6 +90,8 @@ func (t conditionContext) Number(field string, window, window2 int) (float64, bo
 		return indicator.CloseVsMAPctFrom(c.MAWindows, window, c.Price)
 	case "ma_compare_pct":
 		return indicator.MAComparePctFrom(c.MAWindows, window, window2, c.Price)
+	case "ma_vs_prev_ma_pct":
+		return indicator.MAVsPrevMAPctFrom(c.MAWindows, window, c.Price)
 	case "price":
 		return c.Price, c.Price > 0
 	case "limit_price":
@@ -256,6 +258,21 @@ func PriceCandidates(trigger model.TradeRule, bar model.SelectionBar, up, down f
 							if p > 0 {
 								out = append(out, RoundPrice(p))
 							}
+						}
+					}
+				}
+			}
+		case "ma_vs_prev_ma_pct":
+			if window > 0 {
+				if snap, ok := bar.MAWindows[window]; ok && snap.HasPrev && snap.PrevMA > 0 {
+					base := float64(window)*snap.PrevMA - snap.BaseSum
+					if base > 0 {
+						out = append(out, RoundPrice(base))
+					}
+					for _, f := range numericValues(value) {
+						p := float64(window)*snap.PrevMA*(1+f/100) - snap.BaseSum
+						if p > 0 {
+							out = append(out, RoundPrice(p))
 						}
 					}
 				}

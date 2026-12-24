@@ -16,6 +16,8 @@ export function explainCondition(c: StrategyCondition, schema?: IRSchema | null)
     field = `股价相对${c.window}日均线(%)`
   } else if (c.field === "ma_compare_pct" && c.window && c.window2) {
     field = `${c.window}日线相对${c.window2}日线(%)`
+  } else if (c.field === "ma_vs_prev_ma_pct" && c.window) {
+    field = `${c.window}日均线相对昨日${c.window}日均线(%)`
   } else if (c.window && meta?.window) {
     field = `${offsetPrefix}${c.window}日${meta.label}`
   }
@@ -31,6 +33,9 @@ export function explainCondition(c: StrategyCondition, schema?: IRSchema | null)
     if (c.field === "close_vs_ma_pct" && c.window) {
       return `股价 ${directSym} ${c.window}日均线`
     }
+    if (c.field === "ma_vs_prev_ma_pct" && c.window) {
+      return `${c.window}日均线 ${directSym} 昨日${c.window}日均线`
+    }
   }
   if (c.op === "between") {
     const pair = Array.isArray(c.value) ? (c.value as unknown[]) : []
@@ -44,6 +49,7 @@ export function explainCondition(c: StrategyCondition, schema?: IRSchema | null)
   if (typeof c.value === "boolean") {
     if (c.field === "open_limit") return c.value ? "开盘价 = 涨停价" : "开盘价 ≠ 涨停价"
     if (c.field === "prev_limit_up") return c.value ? "昨日涨停" : "昨日未涨停"
+    if (c.field === "prev_limit_down") return c.value ? "昨日跌停" : "昨日未跌停"
     if (
       c.field === "had_consecutive_board" ||
       c.field === "had_limit_up" ||

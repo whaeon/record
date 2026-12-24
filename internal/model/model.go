@@ -297,6 +297,7 @@ type SelectionBar struct {
 	HighRatio            float64
 	ListDays             int
 	PrevLimitUp          bool
+	PrevLimitDown        bool
 	PrevConsecutiveCount *int
 	OpenLimit            bool
 	// WindowRange maps lookback (trading days) -> (max high - min low)/min low *100.

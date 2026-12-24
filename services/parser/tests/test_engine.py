@@ -29,6 +29,7 @@ FIELD_CONTRACT = {
         {"id": "consecutive_count", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening", "trade_trigger"], "window": False},
         {"id": "list_days", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening"], "window": False},
         {"id": "prev_limit_up", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": False},
+        {"id": "prev_limit_down", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening"], "window": False},
         {"id": "prev_consecutive_count", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening"], "window": False},
         {"id": "is_st", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": False},
         {"id": "board", "value_type": "board", "ops": ["in", "eq", "neq"], "domains": ["screening", "trade_trigger"], "window": False},
@@ -37,6 +38,7 @@ FIELD_CONTRACT = {
         {"id": "window_amplitude_pct", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening"], "window": True},
         {"id": "close_vs_ma_pct", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening", "trade_trigger"], "window": True, "windows": [5, 10, 20, 60, 120, 250]},
         {"id": "ma_compare_pct", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening", "trade_trigger"], "window": True, "window2": True, "windows": [5, 10, 20, 60, 120, 250]},
+        {"id": "ma_vs_prev_ma_pct", "value_type": "number", "ops": ["gt", "gte", "lt", "lte", "eq", "neq", "in", "between"], "domains": ["screening", "trade_trigger"], "window": True, "windows": [5, 10, 20, 60, 120, 250]},
         {"id": "price_cross_up_ma", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "windows": [5, 10, 20, 60, 120, 250]},
         {"id": "price_cross_down_ma", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "windows": [5, 10, 20, 60, 120, 250]},
         {"id": "ma_cross_up", "value_type": "bool", "ops": ["eq", "neq"], "domains": ["screening", "trade_trigger"], "window": True, "window2": True, "windows": [5, 10, 20, 60, 120, 250]},
@@ -183,6 +185,12 @@ class EngineTest(unittest.TestCase):
             ("股价大于等于20日均线", [{"field": "close_vs_ma_pct", "op": "gte", "value": 0, "window": 20}]),
             ("股价上穿20日均线", [{"field": "price_cross_up_ma", "op": "eq", "value": True, "window": 20}]),
             ("股价下穿5日线", [{"field": "price_cross_down_ma", "op": "eq", "value": True, "window": 5}]),
+            ("5日均线低于昨日5日均线", [{"field": "ma_vs_prev_ma_pct", "op": "lt", "value": 0, "window": 5}]),
+            ("5日线高于昨日5日线", [{"field": "ma_vs_prev_ma_pct", "op": "gt", "value": 0, "window": 5}]),
+            ("MA10大于等于昨日MA10", [{"field": "ma_vs_prev_ma_pct", "op": "gte", "value": 0, "window": 10}]),
+            ("月线低于昨日月线", [{"field": "ma_vs_prev_ma_pct", "op": "lt", "value": 0, "window": 20}]),
+            ("5日线低于昨日均线", [{"field": "ma_vs_prev_ma_pct", "op": "lt", "value": 0, "window": 5}]),
+            ("今日20日均线高于昨日20日均线", [{"field": "ma_vs_prev_ma_pct", "op": "gt", "value": 0, "window": 20}]),
             ("5日线高于10日线", [{"field": "ma_compare_pct", "op": "gt", "value": 0, "window": 5, "window2": 10}]),
             ("10日线低于月线", [{"field": "ma_compare_pct", "op": "lt", "value": 0, "window": 10, "window2": 20}]),
             ("MA20小于MA10小于MA5", [
@@ -212,6 +220,30 @@ class EngineTest(unittest.TestCase):
         self.assertIn("5日线 > 10日线", g.parse("5日线高于10日线")["explanation"])
         self.assertIn("20日线 < 10日线", g.parse("MA20小于MA10小于MA5")["explanation"])
         self.assertIn("5日线上穿10日线", g.parse("5日线上穿10日线")["explanation"])
+        self.assertIn("5日均线 < 昨日5日均线", g.parse("5日均线低于昨日5日均线")["explanation"])
+        self.assertIn("10日均线 ≥ 昨日10日均线", g.parse("MA10大于等于昨日MA10")["explanation"])
+        # Different periods on the two sides must not silently become one window.
+        bad = g.parse("5日均线低于昨日10日均线")
+        self.assertEqual(bad["ir"]["conditions"], [])
+        self.assertTrue(bad["warnings"])
+
+    def test_limit_down_templates_and_explanations(self) -> None:
+        g = self.g
+        cases = [
+            ("昨日跌停", [{"field": "prev_limit_down", "op": "eq", "value": True}]),
+            ("上个交易日未跌停", [{"field": "prev_limit_down", "op": "eq", "value": False}]),
+            ("昨天没跌停", [{"field": "prev_limit_down", "op": "eq", "value": False}]),
+            ("跌停", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 1}]),
+            ("今日跌停板", [{"field": "had_limit_down", "op": "eq", "value": True, "window": 1}]),
+            ("今天未跌停", [{"field": "had_limit_down", "op": "eq", "value": False, "window": 1}]),
+        ]
+        for text, want in cases:
+            res = g.parse(text)
+            self.assertEqual(res["warnings"], [], text)
+            self.assertEqual(res["ir"]["conditions"], want, text)
+        self.assertIn("昨日跌停", g.parse("昨日跌停")["explanation"])
+        self.assertIn("昨日未跌停", g.parse("昨日未跌停")["explanation"])
+        self.assertIn("近1日有跌停", g.parse("跌停")["explanation"])
 
     def test_window_events_total_mktcap_and_price_range(self) -> None:
         g = self.g

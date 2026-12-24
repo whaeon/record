@@ -158,6 +158,10 @@
       "to": "涨停"
     },
     {
+      "from": "跌停板",
+      "to": "跌停"
+    },
+    {
       "from": "封板",
       "to": "涨停"
     },
@@ -1335,6 +1339,122 @@
       ]
     },
     {
+      "id": "ma_vs_prev_ma",
+      "category": "均线",
+      "priority": 145,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "values": [
+            "今日"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "capture",
+          "name": "p",
+          "type": "period"
+        },
+        {
+          "kind": "op",
+          "ops": [
+            "gt",
+            "gte",
+            "lt",
+            "lte"
+          ],
+          "capture": "op"
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "昨日"
+          ]
+        },
+        {
+          "kind": "capture",
+          "name": "q",
+          "type": "period"
+        }
+      ],
+      "same_period": [
+        [
+          "p",
+          "q"
+        ]
+      ],
+      "emit": [
+        {
+          "field": "ma_vs_prev_ma_pct",
+          "op": "op",
+          "value": 0,
+          "window": "p"
+        }
+      ],
+      "examples": [
+        "5日均线低于昨日5日均线",
+        "5日线高于昨日5日线",
+        "MA10大于等于昨日MA10"
+      ]
+    },
+    {
+      "id": "ma_vs_prev_ma_short",
+      "category": "均线",
+      "priority": 144,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "values": [
+            "今日"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "capture",
+          "name": "p",
+          "type": "period"
+        },
+        {
+          "kind": "op",
+          "ops": [
+            "gt",
+            "gte",
+            "lt",
+            "lte"
+          ],
+          "capture": "op"
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "昨日"
+          ]
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "均线",
+            "日线",
+            "线"
+          ]
+        }
+      ],
+      "emit": [
+        {
+          "field": "ma_vs_prev_ma_pct",
+          "op": "op",
+          "value": 0,
+          "window": "p"
+        }
+      ],
+      "examples": [
+        "5日均线低于昨日均线",
+        "月线高于昨日均线"
+      ]
+    },
+    {
       "id": "ma_compare",
       "category": "均线",
       "priority": 140,
@@ -1692,6 +1812,119 @@
       "examples": [
         "股价在25元以下2元以上",
         "股价在2元以上25元以下"
+      ]
+    },
+    {
+      "id": "prev_limit_down",
+      "category": "开盘与涨跌停",
+      "priority": 130,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "values": [
+            "上一交易日",
+            "上个交易日",
+            "上交易日",
+            "昨日",
+            "昨天"
+          ]
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "的",
+            "是",
+            "有"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "capture",
+          "name": "neg",
+          "type": "text",
+          "optional": true,
+          "values": [
+            "没有",
+            "未",
+            "没",
+            "不"
+          ]
+        },
+        {
+          "kind": "literal",
+          "text": "跌停"
+        }
+      ],
+      "emit": [
+        {
+          "field": "prev_limit_down",
+          "op": "eq",
+          "value": "neg",
+          "value_transform": "bool_absent"
+        }
+      ],
+      "examples": [
+        "昨日跌停",
+        "上个交易日未跌停",
+        "昨天没跌停"
+      ]
+    },
+    {
+      "id": "limit_down_today",
+      "category": "涨跌停",
+      "priority": 115,
+      "enabled": true,
+      "pattern": [
+        {
+          "kind": "literal",
+          "values": [
+            "今日",
+            "今天",
+            "当日",
+            "当天"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "literal",
+          "values": [
+            "的",
+            "是",
+            "有"
+          ],
+          "optional": true
+        },
+        {
+          "kind": "capture",
+          "name": "neg",
+          "type": "text",
+          "optional": true,
+          "values": [
+            "没有",
+            "未",
+            "没",
+            "不"
+          ]
+        },
+        {
+          "kind": "literal",
+          "text": "跌停"
+        }
+      ],
+      "emit": [
+        {
+          "field": "had_limit_down",
+          "op": "eq",
+          "value": "neg",
+          "value_transform": "bool_absent",
+          "window": 1
+        }
+      ],
+      "examples": [
+        "跌停",
+        "今日跌停",
+        "今天未跌停"
       ]
     },
     {

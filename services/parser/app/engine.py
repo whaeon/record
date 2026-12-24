@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 ALLOWED_OPS = ("gt", "gte", "lt", "lte", "eq", "neq", "in", "between")
@@ -116,6 +116,7 @@ class CompiledTemplate:
     emit: list[dict[str, Any]]
     examples: list[str]
     pattern_text: str
+    same_period: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _literal_pattern(values: list[str]) -> str:
@@ -258,6 +259,17 @@ def compile_template(
         else:
             raise GrammarError(f"template {tid}: unknown token kind {kind!r}")
 
+    same_period_raw = template.get("same_period") or []
+    if not isinstance(same_period_raw, list):
+        raise GrammarError(f"template {tid}: same_period must be an array")
+    same_period: list[tuple[str, str]] = []
+    for pair in same_period_raw:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise GrammarError(f"template {tid}: same_period entries must be two capture names")
+        left, right = str(pair[0]), str(pair[1])
+        if captures.get(left) != "period" or captures.get(right) != "period":
+            raise GrammarError(f"template {tid}: same_period requires two period captures")
+        same_period.append((left, right))
     pattern_text = "".join(parts)
     try:
         regex = re.compile(pattern_text)
@@ -274,7 +286,20 @@ def compile_template(
         emit=emit,
         examples=[str(x) for x in examples],
         pattern_text=pattern_text,
+        same_period=same_period,
     )
+
+
+def _same_period_ok(tpl: CompiledTemplate, match: re.Match[str]) -> bool:
+    for left, right in tpl.same_period:
+        raw_left = match.groupdict().get(left) or ""
+        raw_right = match.groupdict().get(right) or ""
+        try:
+            if _period_to_window(raw_left, tpl.id) != _period_to_window(raw_right, tpl.id):
+                return False
+        except GrammarError:
+            return False
+    return True
 
 
 class Grammar:
@@ -416,6 +441,8 @@ class Grammar:
                     if not tpl.enabled:
                         continue
                     m = tpl.regex.search(piece)
+                    if m is not None and not _same_period_ok(tpl, m):
+                        m = None
                     if m is not None:
                         matched_tpl = tpl
                         match = m
@@ -641,6 +668,7 @@ _FIELD_LABELS = {
     "consecutive_count": "连板数",
     "list_days": "上市天数",
     "prev_limit_up": "昨日涨停",
+    "prev_limit_down": "昨日跌停",
     "prev_consecutive_count": "昨日连板数",
     "is_st": "ST",
     "board": "板块",
@@ -649,6 +677,7 @@ _FIELD_LABELS = {
     "window_amplitude_pct": "区间振幅(%)",
     "close_vs_ma_pct": "股价相对均线(%)",
     "ma_compare_pct": "均线相对均线(%)",
+    "ma_vs_prev_ma_pct": "均线相对昨日均线(%)",
     "price_cross_up_ma": "股价上穿均线",
     "price_cross_down_ma": "股价下穿均线",
     "ma_cross_up": "均线上穿（金叉）",
@@ -685,6 +714,8 @@ def explain_condition(cond: dict[str, Any]) -> str:
         name = f"股价相对{window}日均线(%)"
     elif field == "ma_compare_pct" and isinstance(window, int) and isinstance(window2, int) and window > 0 and window2 > 0:
         name = f"{window}日线相对{window2}日线(%)"
+    elif field == "ma_vs_prev_ma_pct" and isinstance(window, int) and window > 0:
+        name = f"{window}日均线相对昨日{window}日均线(%)"
     elif field == "price_cross_up_ma" and isinstance(window, int) and window > 0:
         name = f"股价上穿{window}日均线"
     elif field == "price_cross_down_ma" and isinstance(window, int) and window > 0:
@@ -713,6 +744,12 @@ def explain_condition(cond: dict[str, Any]) -> str:
         and op in _DIRECT_OPS and isinstance(value, (int, float)) and value == 0
     ):
         return f"股价 {_OP_TEXT[op]} {window}日均线"
+    if (
+        field == "ma_vs_prev_ma_pct"
+        and isinstance(window, int) and window > 0
+        and op in _DIRECT_OPS and isinstance(value, (int, float)) and value == 0
+    ):
+        return f"{window}日均线 {_OP_TEXT[op]} 昨日{window}日均线"
     if op == "between" and isinstance(value, list) and len(value) == 2:
         return f"{name} {_fmt_num(value[0])} ~ {_fmt_num(value[1])}"
     if op == "in":
@@ -729,6 +766,8 @@ def explain_condition(cond: dict[str, Any]) -> str:
                 return "开盘价 = 涨停价" if value else "开盘价 ≠ 涨停价"
             if field == "prev_limit_up":
                 return "昨日涨停" if value else "昨日未涨停"
+            if field == "prev_limit_down":
+                return "昨日跌停" if value else "昨日未跌停"
             if field in ("price_cross_up_ma", "price_cross_down_ma", "ma_cross_up", "ma_cross_down"):
                 want = value if op == "eq" else (not value)
                 if want:

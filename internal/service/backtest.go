@@ -109,6 +109,9 @@ func (s *BacktestService) CreateRun(ctx context.Context, userID int64, req Backt
 	}
 	cfg := defaultBacktestConfig()
 	if req.Config != nil {
+		if req.Config.WalkForward != nil {
+			return nil, fmt.Errorf("%w: walk_forward config must use POST /api/backtests/:id/walk-forward", ErrInvalidBacktest)
+		}
 		cfg = normalizeBacktestConfig(*req.Config)
 	}
 	if err := validateBacktestConfig(cfg); err != nil {
@@ -239,6 +242,14 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 	if run.StrategyID != strategyID {
 		return fmt.Errorf("run strategy mismatch")
 	}
+	var priceAdj *priceAdjust
+	if activeAdjustMode(run.Config.Adjust) {
+		actions, aerr := s.ds.CorporateActionsUpTo(ctx, run.To)
+		if aerr != nil {
+			return fmt.Errorf("读取复权公司行为失败: %w", aerr)
+		}
+		priceAdj = newPriceAdjust(run.Config.Adjust, run.To, actions)
+	}
 	plan, err := s.planWindows(ctx, run)
 	if err != nil {
 		return err
@@ -257,7 +268,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		_ = s.runs.UpdateDataVersions(ctx, runID, run.DataVersions)
 		return s.runs.Finalize(ctx, runID, "success", summary, "", nowISO(), 0, 0)
 	}
-	hitPools, snapshotWarnings, err := s.resolveHitPools(ctx, run, plan, runID)
+	hitPools, snapshotWarnings, err := s.resolveHitPools(ctx, run, plan, runID, priceAdj)
 	if err != nil {
 		return err
 	}
@@ -279,7 +290,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		if cached, ok := sealCache[date]; ok {
 			return cached
 		}
-		prevInput, perr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows, plan.eventWindows)
+		prevInput, perr := s.selection.loadInputAdjusted(ctx, date, plan.windows, plan.maWindows, plan.eventWindows, priceAdj)
 		if perr != nil {
 			sealCache[date] = strategySealRateResult{}
 			return strategySealRateResult{}
@@ -318,13 +329,13 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			if prevDate != "" {
 				if prevDate == lastLoadedDate {
 					prevDay = lastLoadedInput
-				} else if loaded, perr := s.selection.loadInput(ctx, prevDate, nil, nil, nil); perr == nil {
+				} else if loaded, perr := s.selection.loadInputAdjusted(ctx, prevDate, nil, nil, nil, priceAdj); perr == nil {
 					prevDay = loaded
 				}
 			}
 			engine.setPreviousDayInput(prevDay, prevDate)
 		}
-		input, ierr := s.selection.loadInput(ctx, date, plan.windows, plan.maWindows, plan.eventWindows)
+		input, ierr := s.selection.loadInputAdjusted(ctx, date, plan.windows, plan.maWindows, plan.eventWindows, priceAdj)
 		if ierr != nil {
 			if errors.Is(ierr, ErrNoSelectionData) {
 				if usesPrevSeal {
@@ -350,7 +361,9 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			if period <= 0 {
 				period = 14
 			}
-			s.attachATR(ctx, date, input, period)
+			if aerr := s.attachATR(ctx, date, input, period, priceAdj); aerr != nil {
+				return aerr
+			}
 		}
 		if usesPrevSeal {
 			sealCache[date] = computeStrategySealRate(run.IR, input)
@@ -369,7 +382,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 		engine.signalStarts = nil
 		engine.replayMissingDay = false
 		if eligible && modeMinuteReplay {
-			replayedPool, starts, minutes, missingDay, rerr := s.replayDaySignals(ctx, date, run.IR, plan, input)
+			replayedPool, starts, minutes, missingDay, rerr := s.replayDaySignals(ctx, date, run.IR, plan, input, priceAdj)
 			if rerr != nil {
 				return rerr
 			}
@@ -381,7 +394,7 @@ func (s *BacktestService) runBacktest(ctx context.Context, strategyID, runID int
 			engine.signalStarts = starts
 			engine.MinuteLoader = replayMinuteLoader(minutes)
 		} else if engine.MinuteLevel != "daily" {
-			s.installMinuteLoader(ctx, date, engine, pool)
+			s.installMinuteLoader(ctx, date, engine, pool, priceAdj)
 		}
 		if eligible {
 			engine.processDay(date, i, input, true, pool)
@@ -464,17 +477,23 @@ func applyDataSummary(
 	}
 }
 
-func (s *BacktestService) attachATR(ctx context.Context, date string, input *SelectionInput, period int) {
+func (s *BacktestService) attachATR(ctx context.Context, date string, input *SelectionInput, period int, adj *priceAdjust) error {
 	if input == nil || period <= 0 || s.ds == nil {
-		return
+		return nil
 	}
 	asOf := previousTradingDay(date)
 	if asOf == "" {
-		return
+		return nil
 	}
 	atr, err := s.ds.ATRValues(ctx, asOf, period)
 	if err != nil {
-		return
+		return nil
+	}
+	if adj != nil {
+		atr, err = adj.adjustATR(ctx, s.ds, asOf, period, atr)
+		if err != nil {
+			return err
+		}
 	}
 	for code, v := range atr {
 		if bar, ok := input.Bars[code]; ok {
@@ -482,6 +501,7 @@ func (s *BacktestService) attachATR(ctx context.Context, date string, input *Sel
 			input.Bars[code] = bar
 		}
 	}
+	return nil
 }
 
 // resolveHitPools resolves the strategy's daily hit pool for every eligible
@@ -490,7 +510,7 @@ func (s *BacktestService) attachATR(ctx context.Context, date string, input *Sel
 // older revisions are screened independently so the tracking snapshot is never
 // overwritten.
 func (s *BacktestService) resolveHitPools(
-	ctx context.Context, run *model.BacktestRun, plan *backtestPlan, runID int64,
+	ctx context.Context, run *model.BacktestRun, plan *backtestPlan, runID int64, adj *priceAdjust,
 ) (map[string]map[string]bool, []string, error) {
 	pools := make(map[string]map[string]bool)
 	warnings := []string{}
@@ -502,7 +522,7 @@ func (s *BacktestService) resolveHitPools(
 	}
 	// next_day: each execution day uses the hit pool produced by the prior
 	// trading day's close. The first day of the run has no in-range signal.
-	signalForTrade, signalDates := mapNextDaySignalDates(plan)
+	signalForTrade, signalDates := mapNextDaySignalDatesDelay(plan, run.Config.Execution.SignalDelayDays)
 	for _, date := range plan.dates {
 		if plan.eligible[date] {
 			if _, ok := signalForTrade[date]; !ok {
@@ -533,7 +553,34 @@ func (s *BacktestService) resolveHitPools(
 		selectedHash != "" && selectedHash == latestHash
 	resolved := make(map[string]map[string]bool, len(signalDates))
 
-	if currentRevision {
+	if adj != nil {
+		// Adjusted runs cannot reuse unadjusted screening snapshots: re-screen
+		// each signal date through the same adjusted input path as execution.
+		for i, date := range signalDates {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+			if reason := plan.daySkip[date]; reason != "" {
+				resolved[date] = map[string]bool{}
+				warnings = append(warnings, fmt.Sprintf("%s 因日线覆盖不足（%s）已跳过信号筛选", date, reason))
+				continue
+			}
+			step := fmt.Sprintf("按复权口径 %s 筛选命中池 %s (%d/%d)", adj.mode, date, i+1, len(signalDates))
+			_ = s.runs.UpdateProgress(ctx, runID, 0, len(plan.eligible), step)
+			codes, serr := s.screenRevisionDate(ctx, run, st, date, adj)
+			if serr != nil {
+				if isSelectionDataUnavailable(serr) {
+					warnings = append(warnings, fmt.Sprintf("%s 缺少筛选所需日线行情，已跳过对应信号/建仓：%v", date, serr))
+					resolved[date] = map[string]bool{}
+					continue
+				}
+				return nil, nil, serr
+			}
+			resolved[date] = codes
+		}
+		warnings = append(warnings, fmt.Sprintf(
+			"已按复权口径（%s，锚定 %s）重新筛选命中池，未使用未复权筛选快照", adj.mode, adj.anchor))
+	} else if currentRevision {
 		need := make([]string, 0)
 		for _, date := range signalDates {
 			if reason := plan.daySkip[date]; reason != "" {
@@ -588,7 +635,7 @@ func (s *BacktestService) resolveHitPools(
 			}
 			step := fmt.Sprintf("按修订 #%d 重新筛选命中池 %s (%d/%d)", run.RevisionID, date, i+1, len(signalDates))
 			_ = s.runs.UpdateProgress(ctx, runID, 0, len(plan.eligible), step)
-			codes, serr := s.screenRevisionDate(ctx, run, st, date)
+			codes, serr := s.screenRevisionDate(ctx, run, st, date, nil)
 			if serr != nil {
 				if isSelectionDataUnavailable(serr) {
 					warnings = append(warnings, fmt.Sprintf("%s 缺少筛选所需日线行情，已跳过对应信号/建仓：%v", date, serr))
@@ -616,21 +663,31 @@ func (s *BacktestService) resolveHitPools(
 
 // mapNextDaySignalDates maps each eligible execution day to the previous
 // trading day within the run range. The first day has no in-range signal.
-// mapNextDaySignalDates maps each eligible execution day to the previous
-// trading day within the run range. The first day has no in-range signal.
 func mapNextDaySignalDates(plan *backtestPlan) (map[string]string, []string) {
+	return mapNextDaySignalDatesDelay(plan, 0)
+}
+
+func mapNextDaySignalDatesDelay(plan *backtestPlan, delayDays int) (map[string]string, []string) {
 	signalForTrade := map[string]string{}
 	order := make([]string, 0, len(plan.dates))
 	seen := map[string]bool{}
 	if plan == nil || len(plan.dates) == 0 {
 		return signalForTrade, order
 	}
+	if delayDays < 0 {
+		delayDays = 0
+	}
 	first := plan.dates[0]
 	for _, date := range plan.dates {
 		if !plan.eligible[date] {
 			continue
 		}
-		sig := previousTradingDay(date)
+		var sig string
+		if delayDays == 0 {
+			sig = previousTradingDay(date)
+		} else {
+			sig = nthTradingDayBack(date, delayDays+1)
+		}
 		if sig == "" || sig < first {
 			continue
 		}
@@ -706,15 +763,14 @@ func (s *BacktestService) screenCurrentDate(ctx context.Context, date string, st
 // screenRevisionDate screens one date with the run's selected revision IR
 // without persisting to selection_picks/selection_funnels.
 func (s *BacktestService) screenRevisionDate(
-	ctx context.Context, run *model.BacktestRun, st *model.Strategy, date string,
+	ctx context.Context, run *model.BacktestRun, st *model.Strategy, date string, adj *priceAdjust,
 ) (map[string]bool, error) {
 	screen := func() (model.SelectionResult, error) {
+		strategy := model.Strategy{ID: run.StrategyID, Name: run.StrategyName, IR: run.IR}
 		if st != nil {
-			return s.selection.ScreenForRevision(ctx, date, *st, run.IR)
+			strategy = *st
 		}
-		return s.selection.ScreenForRevision(ctx, date, model.Strategy{
-			ID: run.StrategyID, Name: run.StrategyName, IR: run.IR,
-		}, run.IR)
+		return s.selection.screenForRevisionWithAdjust(ctx, date, strategy, run.IR, adj)
 	}
 	res, err := screen()
 	if errors.Is(err, ErrNoSelectionData) {
@@ -733,7 +789,7 @@ func (s *BacktestService) screenRevisionDate(
 // one chunk-pruned query. If the batch query fails it falls back to lazy
 // per-code loading so a transient error still degrades to daily bars safely.
 func (s *BacktestService) installMinuteLoader(
-	ctx context.Context, date string, engine *backtestEngine, pool map[string]bool,
+	ctx context.Context, date string, engine *backtestEngine, pool map[string]bool, adj *priceAdjust,
 ) {
 	codeSet := make(map[string]bool, len(pool)+len(engine.Positions))
 	for code := range pool {
@@ -751,7 +807,7 @@ func (s *BacktestService) installMinuteLoader(
 		if batch, err := s.ds.MinuteBarsForCodes(ctx, date, codes); err == nil {
 			cache := make(map[string][]model.MinuteBar, len(codes))
 			for _, code := range codes {
-				cache[code] = batch[code]
+				cache[code] = adj.adjustMinuteBars(batch[code], code, date)
 			}
 			engine.MinuteLoader = func(code string) ([]model.MinuteBar, bool) {
 				bars, ok := cache[code]
@@ -773,8 +829,8 @@ func (s *BacktestService) installMinuteLoader(
 			cache[code] = nil
 			return nil, false
 		}
-		cache[code] = bars
-		return bars, len(bars) > 0
+		cache[code] = adj.adjustMinuteBars(bars, code, date)
+		return cache[code], len(cache[code]) > 0
 	}
 }
 
@@ -860,22 +916,50 @@ type coverageClassification struct {
 }
 
 func classifyDailyCoverage(dates []string, counts map[string]int, active int, data model.BacktestData) coverageClassification {
+	return classifyDailyCoverageAsOf(dates, counts, func(string) int { return active }, active, data)
+}
+
+func classifyDailyCoverageAsOf(
+	dates []string, counts map[string]int, reference func(string) int, fallback int, data model.BacktestData,
+) coverageClassification {
 	out := coverageClassification{
 		daySkip: map[string]string{}, dataSkippedReasons: map[string]int{},
 	}
-	warnThreshold := int(math.Ceil(float64(active) * data.CompletenessRatio))
-	if warnThreshold < 1 {
-		warnThreshold = 1
-	}
-	minThreshold := 0
-	if data.MinCoverageRatio > 0 {
-		minThreshold = int(math.Ceil(float64(active) * data.MinCoverageRatio))
-		if minThreshold < 1 {
-			minThreshold = 1
+	thresholds := func(date string) (int, int) {
+		ref := fallback
+		if reference != nil {
+			if v := reference(date); v > 0 {
+				ref = v
+			}
 		}
+		warn := int(math.Ceil(float64(ref) * data.CompletenessRatio))
+		if warn < 1 {
+			warn = 1
+		}
+		min := 0
+		if data.MinCoverageRatio > 0 {
+			min = int(math.Ceil(float64(ref) * data.MinCoverageRatio))
+			if min < 1 {
+				min = 1
+			}
+		}
+		return warn, min
 	}
-	out.warnThreshold, out.minThreshold = warnThreshold, minThreshold
+	firstWarn, firstMin := 0, 0
+	if len(dates) > 0 {
+		firstWarn, firstMin = thresholds(dates[0])
+	}
+	out.warnThreshold, out.minThreshold = firstWarn, firstMin
+	variedReference := false
+	firstRef := 0
+	if reference != nil && len(dates) > 0 {
+		firstRef = reference(dates[0])
+	}
 	for _, date := range dates {
+		warnThreshold, minThreshold := thresholds(date)
+		if reference != nil && reference(date) != firstRef {
+			variedReference = true
+		}
 		c := counts[date]
 		if c < warnThreshold || (minThreshold > 0 && c < minThreshold) {
 			out.lowCoverageDays++
@@ -892,15 +976,19 @@ func classifyDailyCoverage(dates []string, counts map[string]int, active int, da
 		}
 	}
 	if out.lowCoverageDays > 0 {
-		if minThreshold > 0 {
+		scope := ""
+		if variedReference {
+			scope = "（按当日 as-of 股票池阈值判定）"
+		}
+		if firstMin > 0 {
 			out.warnings = append(out.warnings, fmt.Sprintf(
-				"%d 个交易日全市场日线覆盖不足（告警阈值 %d%%=%d 行，最低覆盖 %d%%=%d 行）；低于最低覆盖的交易日已跳过",
-				out.lowCoverageDays, int(math.Round(data.CompletenessRatio*100)), warnThreshold,
-				int(math.Round(data.MinCoverageRatio*100)), minThreshold))
+				"%d 个交易日全市场日线覆盖不足%s（告警阈值 %d%%=%d 行，最低覆盖 %d%%=%d 行）；低于最低覆盖的交易日已跳过",
+				out.lowCoverageDays, scope, int(math.Round(data.CompletenessRatio*100)), firstWarn,
+				int(math.Round(data.MinCoverageRatio*100)), firstMin))
 		} else {
 			out.warnings = append(out.warnings, fmt.Sprintf(
-				"%d 个交易日的全市场日线覆盖低于告警阈值 %d%%（%d 行），已按现有数据回测（min_coverage_ratio=0 不跳过）",
-				out.lowCoverageDays, int(math.Round(data.CompletenessRatio*100)), warnThreshold))
+				"%d 个交易日的全市场日线覆盖低于告警阈值 %d%%（%d 行）%s，已按现有数据回测（min_coverage_ratio=0 不跳过）",
+				out.lowCoverageDays, int(math.Round(data.CompletenessRatio*100)), firstWarn, scope))
 		}
 	}
 	if skipped := len(out.daySkip); skipped > 0 {
@@ -954,7 +1042,13 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 			return nil, err
 		}
 	}
-	cov := classifyDailyCoverage(dates, counts, active, run.Config.Data)
+	refCounts, rerr := s.ds.MembershipCountsAsOf(ctx, dates)
+	if rerr != nil {
+		return nil, rerr
+	}
+	cov := classifyDailyCoverageAsOf(dates, counts, func(date string) int {
+		return refCounts[date]
+	}, active, run.Config.Data)
 	plan.daySkip = cov.daySkip
 	plan.dataSkippedReasons = cov.dataSkippedReasons
 	plan.lowCoverageDays = cov.lowCoverageDays
@@ -984,12 +1078,14 @@ func (s *BacktestService) planWindows(ctx context.Context, run *model.BacktestRu
 	}
 	run.DataVersions = map[string]any{
 		"active_securities":  active,
+		"coverage_as_of":     true,
 		"daily_bars_min":     backtestMinDailyBars,
 		"completeness":       run.Config.Data.CompletenessRatio,
 		"min_coverage_ratio": run.Config.Data.MinCoverageRatio,
 		"minute_fallback":    run.Config.Data.MinuteFallback,
 		"candidate_order":    "random",
 		"signal_mode":        run.Config.Execution.SignalMode,
+		"adjust":             run.Config.Adjust,
 		"from":               run.From,
 		"to":                 run.To,
 	}
@@ -1025,6 +1121,7 @@ func tradingDaysBetween(from, to string) []string {
 func defaultBacktestConfig() model.BacktestConfig {
 	return model.BacktestConfig{
 		Version:   2,
+		Adjust:    model.AdjustQfq,
 		Benchmark: "hs300",
 		Fill: model.BacktestFill{
 			Mode: model.FillModeProbability, FillProbability: 1,
@@ -1141,6 +1238,9 @@ func normalizeLegacyConditionFields(rules []model.TradeActionRule) []model.Trade
 
 func normalizeBacktestConfig(c model.BacktestConfig) model.BacktestConfig {
 	def := defaultBacktestConfig()
+	if c.Adjust == "" {
+		c.Adjust = def.Adjust
+	}
 	if c.Benchmark == "" {
 		c.Benchmark = def.Benchmark
 	}
@@ -1255,6 +1355,11 @@ func validateBacktestConfig(c model.BacktestConfig) error {
 	if err := validateRiskConfig(c.RiskConfig); err != nil {
 		return fmt.Errorf("%w: risk_config: %v", ErrInvalidBacktest, err)
 	}
+	switch c.Adjust {
+	case model.AdjustNone, model.AdjustQfq, model.AdjustHfq:
+	default:
+		return fmt.Errorf("%w: adjust must be none, qfq or hfq", ErrInvalidBacktest)
+	}
 	switch c.Benchmark {
 	case "none", "hs300", "zz500", "zz1000", "equal_weight":
 	default:
@@ -1315,6 +1420,12 @@ func validateBacktestConfig(c model.BacktestConfig) error {
 	}
 	if c.Execution.SignalMode == model.SignalModeMinuteReplay && c.Execution.Level == "daily" {
 		return fmt.Errorf("%w: minute_replay requires execution.level minute or auto", ErrInvalidBacktest)
+	}
+	if c.Execution.SignalDelayDays < 0 || c.Execution.SignalDelayDays > 10 {
+		return fmt.Errorf("%w: execution.signal_delay_days must be in [0,10]", ErrInvalidBacktest)
+	}
+	if c.Execution.SignalMode == model.SignalModeMinuteReplay && c.Execution.SignalDelayDays > 0 {
+		return fmt.Errorf("%w: signal_delay_days is only supported with next_day signal_mode", ErrInvalidBacktest)
 	}
 	if c.Execution.MaxVolumeParticipationPct < 0 || c.Execution.MaxVolumeParticipationPct > 1 {
 		return fmt.Errorf("%w: execution.max_volume_participation_pct must be in [0,1]", ErrInvalidBacktest)

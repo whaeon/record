@@ -103,5 +103,83 @@ class IndexMarketProviderTest(unittest.TestCase):
                 self.provider.fetch("index_quotes", {"date": "2026-12-22"})
 
 
+    def test_daily_bars_fill_lagging_symbols_from_minute_aggregation(self) -> None:
+        # Simulate two indices whose Sina daily endpoint still stops at 12-23
+        # while the requested 12-24 single-day fetch is due.
+        def load(symbol: str):
+            rows = [
+                {"date": "2026-12-23", "open": 100, "high": 104, "low": 99, "close": 102, "volume": 1000},
+            ]
+            if symbol not in ("sz399001", "sz399006"):
+                rows.append({"date": "2026-12-24", "open": 102, "high": 106, "low": 101, "close": 105, "volume": 1100})
+            return rows
+
+        def minute(symbol: str, start: str, end: str):
+            if symbol in ("sz399001", "sz399006") and start <= "2026-12-24" <= end:
+                return {
+                    "2026-12-24": {
+                        "open": 102.0, "high": 105.5, "low": 101.5, "close": 104.0, "volume": 1200.0,
+                    }
+                }
+            return {}
+
+        with patch("app.provider.index_market._market_today", return_value="2026-12-24"), \
+                patch("app.provider.index_market._load_daily_frame", side_effect=load), \
+                patch.object(self.provider, "_minute_daily_bars", side_effect=minute), \
+                patch("app.provider.index_market.time.sleep", return_value=None):
+            result = self.provider.fetch("index_daily_bars", {"date": "2026-12-24"})
+        self.assertEqual(result.schema_version, 2)
+        self.assertEqual(len(result.rows), 9)
+        self.assertEqual({r["symbol"] for r in result.rows}, {row[0] for row in CORE_INDICES})
+        fallback = [r for r in result.rows if r["symbol"] == "sz399001"][0]
+        self.assertEqual(fallback["date"], "2026-12-24")
+        self.assertAlmostEqual(fallback["open"], 102.0)
+        self.assertAlmostEqual(fallback["high"], 105.5)
+        self.assertAlmostEqual(fallback["low"], 101.5)
+        self.assertAlmostEqual(fallback["close"], 104.0)
+        self.assertAlmostEqual(fallback["pre_close"], 102.0)
+        self.assertAlmostEqual(fallback["pct_chg"], (104.0 - 102.0) / 102.0 * 100.0)
+        self.assertEqual(fallback["volume"], 1200.0)
+        self.assertIsNone(fallback["amount"])
+        self.assertEqual(fallback["schema_version"], 2)
+        self.assertIn("minute fallback", result.raw)
+
+    def test_daily_bars_single_date_rejects_incomplete_symbols(self) -> None:
+        def load(symbol: str):
+            if symbol == "sh000001":
+                return [
+                    {"date": "2026-12-23", "open": 100, "high": 104, "low": 99, "close": 102, "volume": 1000},
+                    {"date": "2026-12-24", "open": 102, "high": 106, "low": 101, "close": 105, "volume": 1100},
+                ]
+            return [
+                {"date": "2026-12-23", "open": 100, "high": 104, "low": 99, "close": 102, "volume": 1000},
+            ]
+
+        with patch("app.provider.index_market._market_today", return_value="2026-12-24"), \
+                patch("app.provider.index_market._load_daily_frame", side_effect=load), \
+                patch.object(self.provider, "_minute_daily_bars", return_value={}), \
+                patch("app.provider.index_market.time.sleep", return_value=None):
+            with self.assertRaises(OutOfRange) as ctx:
+                self.provider.fetch("index_daily_bars", {"date": "2026-12-24"})
+        self.assertIn("incomplete index daily bars", ctx.exception.message)
+        self.assertIn("sh000300", ctx.exception.message)
+
+    def test_minute_fallback_ignores_partial_day_bars(self) -> None:
+        payload = [
+            {
+                "day": f"2026-12-24 09:{30 + i:02d}:00",
+                "open": "10", "high": "10.2", "low": "9.9", "close": "10.1", "volume": "100",
+            }
+            for i in range(10)
+        ]
+        payload.append({
+            "day": "2026-12-23 15:00:00",
+            "open": "10", "high": "10.2", "low": "9.9", "close": "10.1", "volume": "100",
+        })
+        with patch("app.provider.index_market._http_json", return_value=payload):
+            got = self.provider._minute_daily_bars("sh000300", "2026-12-23", "2026-12-24")
+        self.assertEqual(got, {})
+
+
 if __name__ == "__main__":
     unittest.main()

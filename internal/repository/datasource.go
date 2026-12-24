@@ -113,6 +113,7 @@ type SecurityRow struct {
 
 // BarRow is a daily_bars row needed for screening.
 type BarRow struct {
+	Date     string
 	Code     string
 	Open     float64
 	High     float64
@@ -123,6 +124,86 @@ type BarRow struct {
 	Volume   float64
 	Amount   float64
 	Turnover *float64
+}
+
+// CorporateActionRow is one ex-rights/ex-dividend event plus the raw close of
+// the trading day immediately before it (needed to derive its adjustment ratio).
+type CorporateActionRow struct {
+	Date           string
+	Code           string
+	CashDividend   float64
+	BonusShares    float64
+	TransferShares float64
+	PrevClose      *float64
+}
+
+// CorporateActionsUpTo returns corporate-action events whose ex-date is on or
+// before “to“, ordered by code/date. PrevClose is read from the prior raw
+// daily bar; when absent the event cannot produce a valid adjustment ratio.
+func (r *DatasourceRepository) CorporateActionsUpTo(ctx context.Context, to string) ([]CorporateActionRow, error) {
+	if to == "" {
+		to = "9999-12-31"
+	}
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT ca.date, ca.code, ca.cash_dividend, ca.bonus_shares, ca.transfer_shares, pc.close
+		 FROM datasource.corporate_actions ca
+		 LEFT JOIN LATERAL (
+		   SELECT close FROM datasource.daily_bars b
+		   WHERE b.code = ca.code AND b.date < ca.date
+		   ORDER BY b.date DESC LIMIT 1
+		 ) pc ON TRUE
+		 WHERE ca.date <= $1
+		 ORDER BY ca.code, ca.date`, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]CorporateActionRow, 0, 256)
+	for rows.Next() {
+		var a CorporateActionRow
+		var prev sql.NullFloat64
+		if err := rows.Scan(&a.Date, &a.Code, &a.CashDividend, &a.BonusShares, &a.TransferShares, &prev); err != nil {
+			return nil, err
+		}
+		if prev.Valid {
+			v := prev.Float64
+			a.PrevClose = &v
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// DailyBarsRangeForCodes returns raw daily bars for selected codes in an
+// inclusive date range grouped by code (ascending date).
+func (r *DatasourceRepository) DailyBarsRangeForCodes(ctx context.Context, codes []string, from, to string) (map[string][]BarRow, error) {
+	out := make(map[string][]BarRow, len(codes))
+	if len(codes) == 0 {
+		return out, nil
+	}
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT code, date, open, high, low, close, pre_close, pct_chg, volume, amount, turnover
+		 FROM datasource.daily_bars
+		 WHERE code = ANY($1) AND date >= $2 AND date <= $3
+		 ORDER BY code, date`, codes, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b BarRow
+		var turnover sql.NullFloat64
+		if err := rows.Scan(&b.Code, &b.Date, &b.Open, &b.High, &b.Low, &b.Close,
+			&b.PreClose, &b.PctChg, &b.Volume, &b.Amount, &turnover); err != nil {
+			return nil, err
+		}
+		if turnover.Valid {
+			v := turnover.Float64
+			b.Turnover = &v
+		}
+		out[b.Code] = append(out[b.Code], b)
+	}
+	return out, rows.Err()
 }
 
 // LimitRow is a limit_pool row.
@@ -175,6 +256,35 @@ func (r *DatasourceRepository) Securities(ctx context.Context) ([]SecurityRow, e
 		list = append(list, s)
 	}
 	return list, rows.Err()
+}
+
+// MembershipCountsAsOf returns the number of stocks in the as-of universe for
+// each requested date. Dates before the interval table's coverage naturally
+// yield 0; callers fall back to the active count in that case.
+func (r *DatasourceRepository) MembershipCountsAsOf(ctx context.Context, dates []string) (map[string]int, error) {
+	out := make(map[string]int, len(dates))
+	if len(dates) == 0 {
+		return out, nil
+	}
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT d, COUNT(m.code)
+		 FROM unnest($1::text[]) AS d
+		 LEFT JOIN datasource.securities_memberships m
+		   ON m.valid_from <= d AND (m.valid_to IS NULL OR m.valid_to > d)
+		 GROUP BY d`, dates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var date string
+		var n int
+		if err := rows.Scan(&date, &n); err != nil {
+			return nil, err
+		}
+		out[date] = n
+	}
+	return out, rows.Err()
 }
 
 // SecuritiesAsOf returns the universe as it stood on “date“, with the
@@ -428,6 +538,7 @@ func (r *DatasourceRepository) DailyBars(ctx context.Context, date string) ([]Ba
 		if err := rows.Scan(&b.Code, &b.Open, &b.High, &b.Low, &b.Close, &b.PreClose, &b.PctChg, &b.Volume, &b.Amount, &b.Turnover); err != nil {
 			return nil, err
 		}
+		b.Date = date
 		list = append(list, b)
 	}
 	return list, rows.Err()
@@ -1058,6 +1169,25 @@ func (r *DatasourceRepository) LimitUpStreaks(ctx context.Context, date string) 
 		}
 	}
 	return streaks, rows.Err()
+}
+
+// LimitDownCodes returns the day's limit-down pool codes.
+func (r *DatasourceRepository) LimitDownCodes(ctx context.Context, date string) (map[string]bool, error) {
+	rows, err := q(ctx, r.db).QueryContext(ctx,
+		`SELECT code FROM datasource.limit_pool WHERE date = $1 AND status = 'limit_down'`, date)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]bool, 64)
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		out[code] = true
+	}
+	return out, rows.Err()
 }
 
 // LimitPoolEvents returns limit-up/limit-down pool rows across a date range

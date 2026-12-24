@@ -153,11 +153,13 @@ var (
 		{ID: "close", Label: "股价(元)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownIntraday, Missing: missingExclude, Explain: "收盘价（元）"},
 		{ID: "list_days", Label: "上市天数", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "上市自然日数"},
 		{ID: "prev_limit_up", Label: "昨日涨停", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "上一交易日是否涨停"},
+		{ID: "prev_limit_down", Label: "昨日跌停", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "上一交易日是否跌停"},
 		{ID: "prev_consecutive_count", Label: "昨日连板数", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownOpen, Missing: missingExclude, Explain: "上一交易日涨停时的连板数（仅上一交易日涨停股有值）"},
 		{ID: "window_range_pct", Label: "区间高低差(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 日区间高低差（%）"},
 		{ID: "window_amplitude_pct", Label: "区间振幅(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening}, KnownAt: KnownClose, Window: true, Missing: missingExclude, Explain: "近 N 日区间振幅（同花顺口径，%）"},
 		{ID: "close_vs_ma_pct", Label: "股价相对均线(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "当前价格相对 N 日简单均线（含当前价）的偏离百分比"},
 		{ID: "ma_compare_pct", Label: "均线相对均线(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线相对长周期均线的差值百分比"},
+		{ID: "ma_vs_prev_ma_pct", Label: "均线相对昨日均线(%)", ValueType: TypeNumber, Ops: numberOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "今日 N 日简单均线（含当前价）相对昨日完整 N 日均线的变化百分比；历史不足或缺失按缺失处理", Help: "今日 N 日均线=(前 N-1 日收盘和+当前价)/N；昨日 N 日均线=昨日完整 N 日均线；公式 (今日 MA - 昨日 MA)/昨日 MA × 100；历史不足按缺失不触发"},
 		{ID: "price_cross_up_ma", Label: "股价上穿均线", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "今日价格上穿 N 日均线（昨日收盘不高于昨日 N 日均线）"},
 		{ID: "price_cross_down_ma", Label: "股价下穿均线", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "今日价格下穿 N 日均线（昨日收盘不低于昨日 N 日均线）"},
 		{ID: "ma_cross_up", Label: "均线上穿（金叉）", ValueType: TypeBool, Ops: boolOps, Domains: []string{DomainScreening, DomainTradeTrigger}, KnownAt: KnownIntraday, Window: true, Window2: true, Windows: maWindowPresets, Missing: missingExclude, Explain: "短周期均线上穿长周期均线（昨日短周期不高于长周期）"},
@@ -741,6 +743,10 @@ func ExplainCondition(c Condition) string {
 		if c.Window > 0 && c.Window2 > 0 {
 			name = fmt.Sprintf("%d日线相对%d日线(%%)", c.Window, c.Window2)
 		}
+	case "ma_vs_prev_ma_pct":
+		if c.Window > 0 {
+			name = fmt.Sprintf("%d日均线相对昨日%d日均线(%%)", c.Window, c.Window)
+		}
 	case "price_cross_up_ma":
 		if c.Window > 0 {
 			name = fmt.Sprintf("股价上穿%d日均线", c.Window)
@@ -777,6 +783,9 @@ func ExplainCondition(c Condition) string {
 			}
 			if c.Field == "close_vs_ma_pct" && c.Window > 0 {
 				return fmt.Sprintf("股价 %s %d日均线", sym, c.Window)
+			}
+			if c.Field == "ma_vs_prev_ma_pct" && c.Window > 0 {
+				return fmt.Sprintf("%d日均线 %s 昨日%d日均线", c.Window, sym, c.Window)
 			}
 		}
 	}
@@ -846,6 +855,12 @@ func ExplainCondition(c Condition) string {
 					return "昨日涨停"
 				}
 				return "昨日未涨停"
+			}
+			if c.Field == "prev_limit_down" {
+				if v {
+					return "昨日跌停"
+				}
+				return "昨日未跌停"
 			}
 			if v {
 				return name

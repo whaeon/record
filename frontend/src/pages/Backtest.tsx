@@ -27,6 +27,8 @@ import {
 import {
   cancelBacktest,
   createBacktest,
+  createBacktestVariants,
+  createBacktestWalkForward,
   deleteBacktest,
   getBacktest,
   getBacktestDaily,
@@ -57,6 +59,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -670,11 +680,20 @@ function describeTrigger(trigger: TradeRule | undefined, schema?: IRSchema | nul
     let label = meta.label
     if (c.field === "close_vs_ma_pct" && c.window) label = `股价相对${c.window}日均线(%)`
     else if (c.field === "ma_compare_pct" && c.window && c.window2) label = `${c.window}日线相对${c.window2}日线(%)`
+    else if (c.field === "ma_vs_prev_ma_pct" && c.window) label = `${c.window}日均线相对昨日${c.window}日均线(%)`
     else if (c.field === "price_cross_up_ma" && c.window) label = `股价上穿${c.window}日均线`
     else if (c.field === "price_cross_down_ma" && c.window) label = `股价下穿${c.window}日均线`
     else if (c.field === "ma_cross_up" && c.window && c.window2) label = `${c.window}日线上穿${c.window2}日线`
     else if (c.field === "ma_cross_down" && c.window && c.window2) label = `${c.window}日线下穿${c.window2}日线`
     const op = OPS_SHORT[c.op] ?? TRADE_OP_LABELS[c.op] ?? c.op
+    if (
+      c.field === "ma_vs_prev_ma_pct" &&
+      c.window &&
+      ["gt", "gte", "lt", "lte"].includes(c.op) &&
+      c.value === 0
+    ) {
+      return `${c.window}日均线 ${op} 昨日${c.window}日均线`
+    }
     if (c.op === "between" && Array.isArray(c.value)) {
       return `${label} ${op} ${c.value[0]}~${c.value[1]}`
     }
@@ -708,6 +727,20 @@ function describeOrderReason(reason: string, rules: TradeActionRule[], schema?: 
   const mode = m[2] === "minute" ? "（分钟）" : m[2] === "daily" ? "（日线）" : ""
   const at = rule.at ? ` · ${AT_LABEL[rule.at] ?? rule.at}` : ""
   return `${ACTION_LABEL[rule.action] ?? rule.action}${at}：${describeTrigger(rule.trigger, schema)}${mode}`
+}
+
+const VARIANT_LABEL: Record<string, string> = {
+  fees_x2: "费用 ×2",
+  slippage_x2: "滑点 ×2",
+  delay_1d: "信号延迟 1 日",
+  probability_discount: "成交概率 ×0.5",
+  walk_forward: "滚动验证",
+}
+
+const WF_OBJECTIVE_LABEL: Record<string, string> = {
+  total_return: "总收益",
+  sharpe_ratio: "夏普比率",
+  calmar_ratio: "卡玛比率",
 }
 
 const STATUS_LABEL: Record<BacktestRun["status"], string> = {
@@ -782,6 +815,7 @@ function defaultDateRange() {
 
 function buildConfig(
   form: {
+    adjust: "none" | "qfq" | "hfq"
     benchmark: "none" | "hs300" | "zz500" | "zz1000" | "equal_weight"
     fillMode: string
     fillProbability: number
@@ -848,6 +882,7 @@ function buildConfig(
   const trigger = (r: RuleDraft) => ({ logic: r.logic, conditions: r.conditions })
   return {
     version: 2,
+    adjust: form.adjust,
     benchmark: form.benchmark,
     fill: {
       mode: form.fillMode,
@@ -1040,6 +1075,14 @@ export default function BacktestPage() {
   const [mobileOrderLimit, setMobileOrderLimit] = useState(12)
   const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null)
   const [run, setRun] = useState<BacktestRun | null>(null)
+  const [variantBase, setVariantBase] = useState<BacktestRun | null>(null)
+  const [creatingVariants, setCreatingVariants] = useState(false)
+  const [walkForwardOpen, setWalkForwardOpen] = useState(false)
+  const [wfTrainDays, setWfTrainDays] = useState(60)
+  const [wfTestDays, setWfTestDays] = useState(20)
+  const [wfStepDays, setWfStepDays] = useState(20)
+  const [wfObjective, setWfObjective] = useState<"total_return" | "sharpe_ratio" | "calmar_ratio">("total_return")
+  const [creatingWalkForward, setCreatingWalkForward] = useState(false)
   const [orders, setOrders] = useState<BacktestOrder[]>([])
   const [daily, setDaily] = useState<BacktestDaily[]>([])
   const [chartMode, setChartMode] = useState<"return" | "equity">("return")
@@ -1058,6 +1101,7 @@ export default function BacktestPage() {
   const [maxTranches, setMaxTranches] = useState(2)
   const [maxPositions, setMaxPositions] = useState(3)
   const [maxHoldingDays, setMaxHoldingDays] = useState(5)
+  const [adjustMode, setAdjustMode] = useState<"none" | "qfq" | "hfq">("qfq")
   const [benchmark, setBenchmark] = useState<"none" | "hs300" | "zz500" | "zz1000" | "equal_weight">("hs300")
   const [fillMode, setFillMode] = useState("probability")
   const [fillProbability, setFillProbability] = useState(70)
@@ -1140,6 +1184,7 @@ export default function BacktestPage() {
     () =>
       buildConfig(
         {
+          adjust: adjustMode,
           benchmark,
           fillMode,
           fillProbability,
@@ -1230,6 +1275,7 @@ export default function BacktestPage() {
       transfer,
       failedBoardStop,
       minBoardFills,
+      adjustMode,
       benchmark,
       riskMaxTotal,
       riskMaxPosition,
@@ -1277,6 +1323,14 @@ export default function BacktestPage() {
       setLoadingRun(true)
       try {
         const next = await getBacktest(id)
+        let nextBase: BacktestRun | null = null
+        if (next.parent_run_id && next.variant_kind !== "walk_forward") {
+          try {
+            nextBase = await getBacktest(next.parent_run_id)
+          } catch {
+            nextBase = null
+          }
+        }
         if (seq !== loadSeq.current) return
         let nextOrders: BacktestOrder[] = []
         let nextDaily: BacktestDaily[] = []
@@ -1288,6 +1342,7 @@ export default function BacktestPage() {
           if (seq !== loadSeq.current) return
         }
         setRun(next)
+        setVariantBase(nextBase)
         setOrders(nextOrders)
         setDaily(nextDaily)
       } catch (err) {
@@ -1354,6 +1409,7 @@ export default function BacktestPage() {
     if (selectedID == null) {
       loadedRunID.current = null
       setRun(null)
+      setVariantBase(null)
       setOrders([])
       setDaily([])
       return
@@ -1521,6 +1577,54 @@ export default function BacktestPage() {
       toastApiError(err, "创建回测失败")
     } finally {
       setRunning(false)
+    }
+  }
+
+  async function createVariants() {
+    if (!run || run.status !== "success" || creatingVariants) return
+    setCreatingVariants(true)
+    try {
+      const res = await createBacktestVariants(run.id)
+      const list = await listBacktests(50)
+      setRuns(list)
+      toast.success(`已创建 ${res.items.length} 个压力变体，后台顺序执行`)
+    } catch (err) {
+      toastApiError(err, "创建压力变体失败")
+    } finally {
+      setCreatingVariants(false)
+    }
+  }
+
+  async function createWalkForward() {
+    if (!run || run.status !== "success" || creatingWalkForward) return
+    if (
+      !Number.isInteger(wfTrainDays) || wfTrainDays < 1 ||
+      !Number.isInteger(wfTestDays) || wfTestDays < 1 ||
+      !Number.isInteger(wfStepDays) || wfStepDays < 1
+    ) {
+      toast.error("训练、测试与步长必须为正整数交易日")
+      return
+    }
+    if (wfStepDays < wfTestDays) {
+      toast.error("步长不能小于测试窗口（避免样本外窗口重叠）")
+      return
+    }
+    setCreatingWalkForward(true)
+    try {
+      const next = await createBacktestWalkForward(run.id, {
+        train_days: wfTrainDays,
+        test_days: wfTestDays,
+        step_days: wfStepDays,
+        objective: wfObjective,
+      })
+      setRuns((prev) => sortRuns([next, ...prev.filter((r) => r.id !== next.id)]))
+      setSelectedID(next.id)
+      setWalkForwardOpen(false)
+      toast.success("滚动验证已创建，正在后台执行")
+    } catch (err) {
+      toastApiError(err, "创建滚动验证失败")
+    } finally {
+      setCreatingWalkForward(false)
     }
   }
 
@@ -1968,6 +2072,22 @@ export default function BacktestPage() {
                       onChange={(e) => setMaxHoldingDays(Number(e.target.value))}
                       className="h-8"
                     />
+                  </div>
+                  <div className="col-span-2 grid gap-1.5">
+                    <Label htmlFor="bt-adjust" className="text-xs">复权口径</Label>
+                    <Select
+                      id="bt-adjust"
+                      value={adjustMode}
+                      onChange={(v) => setAdjustMode(v as "none" | "qfq" | "hfq")}
+                      options={[
+                        { value: "qfq", label: "前复权（以回测结束日为锚点）" },
+                        { value: "hfq", label: "后复权" },
+                        { value: "none", label: "不复权（原始价）" },
+                      ]}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      复权按公司行为（分红送转）调整价格、均线、区间与成交；缺失的公司行为不推断、不伪造。历史运行记录未记录复权口径时按原结果展示。
+                    </p>
                   </div>
                   <div className="col-span-2 grid gap-1.5">
                     <Label htmlFor="bt-benchmark" className="text-xs">业绩基准</Label>
@@ -2470,9 +2590,19 @@ export default function BacktestPage() {
                           {STATUS_LABEL[item.status]}
                         </span>
                         <span className="truncate font-medium">{item.strategy_name}</span>
+                        {item.variant_kind === "walk_forward" ? (
+                          <span className="shrink-0 rounded bg-info/10 px-1 py-0.5 text-[9px] text-info">
+                            滚动验证
+                          </span>
+                        ) : item.variant_kind ? (
+                          <span className="shrink-0 rounded bg-info/10 px-1 py-0.5 text-[9px] text-info">
+                            变体·{VARIANT_LABEL[item.variant_kind] ?? item.variant_kind}
+                          </span>
+                        ) : null}
                       </div>
                       <div className="mt-0.5 text-[10px] tabular-nums text-muted-foreground">
                         {item.from} ~ {item.to} · #{item.id}
+                        {item.parent_run_id ? ` · 基准 #${item.parent_run_id}` : ""}
                       </div>
                     </button>
                     <button
@@ -2528,6 +2658,15 @@ export default function BacktestPage() {
                       <span className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
                         回测 · 模拟
                       </span>
+                      {run.variant_kind === "walk_forward" ? (
+                        <span className="rounded bg-info/10 px-1.5 py-0.5 text-[10px] text-info">
+                          滚动验证 · 样本外{summary?.walk_forward?.unstable ? " · 不稳定" : ""}
+                        </span>
+                      ) : run.variant_kind ? (
+                        <span className="rounded bg-info/10 px-1.5 py-0.5 text-[10px] text-info">
+                          压力变体 · {VARIANT_LABEL[run.variant_kind] ?? run.variant_kind}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="mt-1 text-[11px] tabular-nums text-muted-foreground">
                       {run.from} ~ {run.to} · 修订 #{run.revision_id || "当前"} · 记录于{" "}
@@ -2553,6 +2692,31 @@ export default function BacktestPage() {
                       <Star className={cn("size-3.5", run.starred && "fill-current")} />
                       {run.starred ? "已收藏" : "收藏"}
                     </Button>
+                    {run.status === "success" && !run.parent_run_id ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void createVariants()}
+                        disabled={creatingVariants}
+                        title="费用×2、滑点×2、信号延迟1日、成交概率×0.5 各生成一条独立回测"
+                      >
+                        {creatingVariants ? <Loader2 className="animate-spin" /> : <ChartNoAxesCombined />}
+                        生成压力变体
+                      </Button>
+                    ) : null}
+                    {run.status === "success" && run.variant_kind !== "walk_forward" ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setWalkForwardOpen(true)}
+                        title="按训练窗口选择参数，再在紧邻未参与选择的测试窗口验证"
+                      >
+                        <ChartNoAxesCombined />
+                        滚动验证
+                      </Button>
+                    ) : null}
                     <Button
                       type="button"
                       variant="outline"
@@ -2595,6 +2759,56 @@ export default function BacktestPage() {
                     ) : null}
                   </div>
                 ) : null}
+                {run.parent_run_id && run.variant_kind !== "walk_forward" && variantBase && summary ? (() => {
+                  const rows: Array<[string, number, number, "pct" | "ratio" | "int" | "num"]> = [
+                    ["总收益", variantBase.summary.total_return ?? 0, summary.total_return ?? 0, "pct"],
+                    ["年化收益", variantBase.summary.annualized_return ?? 0, summary.annualized_return ?? 0, "pct"],
+                    ["最大回撤", variantBase.summary.max_drawdown ?? 0, summary.max_drawdown ?? 0, "pct"],
+                    ["胜率", variantBase.summary.win_rate ?? 0, summary.win_rate ?? 0, "pct"],
+                    ["盈亏比", variantBase.summary.profit_factor ?? 0, summary.profit_factor ?? 0, "ratio"],
+                    ["交易数", variantBase.summary.trade_count ?? 0, summary.trade_count ?? 0, "int"],
+                    ["夏普", variantBase.summary.sharpe_ratio ?? 0, summary.sharpe_ratio ?? 0, "ratio"],
+                    ["基准收益", variantBase.summary.benchmark_return ?? 0, summary.benchmark_return ?? 0, "pct"],
+                    ["超额收益", variantBase.summary.excess_return ?? 0, summary.excess_return ?? 0, "pct"],
+                    ["未成交股数", variantBase.summary.unfilled_shares ?? 0, summary.unfilled_shares ?? 0, "int"],
+                    ["费用拖累", variantBase.summary.fee_drag_pct ?? 0, summary.fee_drag_pct ?? 0, "num"],
+                  ]
+                  const fmtVal = (v: number, kind: string) =>
+                    kind === "pct" ? fmtPct(v * 100) : kind === "ratio" ? v.toFixed(2) : kind === "int" ? String(Math.round(v)) : `${v.toFixed(2)}%`
+                  const fmtDiff = (d: number, kind: string) =>
+                    kind === "pct" ? `${d >= 0 ? "+" : ""}${(d * 100).toFixed(2)}%` : kind === "int" ? `${d >= 0 ? "+" : ""}${Math.round(d)}` : `${d >= 0 ? "+" : ""}${d.toFixed(2)}`
+                  return (
+                    <div className="mt-3 rounded-[16px] border border-info/30 bg-info/5 px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+                        压力变体对照
+                        <span className="text-[10px] font-normal text-muted-foreground">
+                          基准 #{variantBase.id} vs 变体 #{run.id} · {VARIANT_LABEL[run.variant_kind ?? ""] ?? run.variant_kind}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 overflow-x-auto">
+                        <table className="w-full min-w-[420px] text-[11px]">
+                          <thead className="text-left text-[10px] text-muted-foreground">
+                            <tr><th className="py-0.5 pr-2 font-medium">指标</th><th className="py-0.5 pr-2 text-right font-medium">基准</th><th className="py-0.5 pr-2 text-right font-medium">变体</th><th className="py-0.5 text-right font-medium">差异</th></tr>
+                          </thead>
+                          <tbody>
+                            {rows.map(([label, baseVal, varVal, kind]) => {
+                              const diff = varVal - baseVal
+                              return (
+                                <tr key={label} className="border-t border-border/40">
+                                  <td className="py-0.5 pr-2 text-muted-foreground">{label}</td>
+                                  <td className="py-0.5 pr-2 text-right tabular-nums">{fmtVal(baseVal, kind)}</td>
+                                  <td className="py-0.5 pr-2 text-right tabular-nums">{fmtVal(varVal, kind)}</td>
+                                  <td className={cn("py-0.5 text-right tabular-nums", diff > 0 ? "text-error" : diff < 0 ? "text-success" : "text-muted-foreground")}>{fmtDiff(diff, kind)}</td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )
+                })() : null}
+
                 {summary?.warnings?.length ? (
                   <>
                     <div className="mt-3 hidden rounded-lg border border-warning/25 bg-warning/10 px-3 py-2 text-xs text-warning md:block">
@@ -2614,6 +2828,106 @@ export default function BacktestPage() {
                     </details>
                   </>
                 ) : null}
+
+                {summary?.walk_forward ? (() => {
+                  const wf = summary.walk_forward
+                  const windows = wf.windows ?? []
+                  return (
+                    <div className="mt-2 rounded-[16px] border border-border bg-[var(--ui-surface-subtle)] px-3 py-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+                          <span>滚动验证（Walk-forward）</span>
+                          <span className="rounded bg-info/10 px-1.5 py-0.5 text-[10px] text-info">样本外</span>
+                          {wf.unstable ? (
+                            <span className="rounded bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning">不稳定</span>
+                          ) : (
+                            <span className="rounded bg-success/10 px-1.5 py-0.5 text-[10px] text-success">稳定</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] tabular-nums text-muted-foreground">
+                          {wf.oos_window_count} 窗口 · 训练 {wf.train_days} / 测试 {wf.test_days} / 步长 {wf.step_days} 日 · 选择目标 {WF_OBJECTIVE_LABEL[wf.objective] ?? wf.objective}
+                        </div>
+                      </div>
+                      {wf.unstable && wf.stability_note ? (
+                        <div className="mt-1.5 rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
+                          {wf.stability_note}
+                        </div>
+                      ) : null}
+                      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] sm:grid-cols-4 lg:grid-cols-6">
+                        {[
+                          ["样本外累计收益", fmtPct(wf.oos_compounded_return * 100), toneClass(wf.oos_compounded_return)],
+                          ["平均窗口收益", fmtPct(wf.oos_average_window_return * 100), toneClass(wf.oos_average_window_return)],
+                          ["样本外最大回撤", `${(wf.oos_max_drawdown * 100).toFixed(2)}%`, "text-warning"],
+                          ["样本外夏普", wf.oos_sharpe_ratio.toFixed(2), "text-foreground"],
+                          ["正收益窗口", `${wf.oos_positive_windows}/${wf.oos_window_count} (${(wf.oos_positive_rate * 100).toFixed(0)}%)`, "text-foreground"],
+                          ["窗口收益标准差", `${(wf.oos_return_std_dev * 100).toFixed(2)}%`, "text-foreground"],
+                          ["最差窗口", fmtPct(wf.oos_worst_window_return * 100), toneClass(wf.oos_worst_window_return)],
+                          ["最好窗口", fmtPct(wf.oos_best_window_return * 100), toneClass(wf.oos_best_window_return)],
+                        ].map(([label, value, tone]) => (
+                          <div key={label} className="min-w-0">
+                            <div className="truncate text-[10px] text-muted-foreground">{label}</div>
+                            <div className={`mt-0.5 truncate font-medium tabular-nums ${tone}`}>{value}</div>
+                          </div>
+                        ))}
+                      </div>
+                      {windows.length > 0 ? (
+                        <>
+                          <div className="mt-2 overflow-x-auto">
+                            <table className="w-full min-w-[780px] text-[11px]">
+                              <thead className="text-left text-[10px] text-muted-foreground">
+                                <tr>
+                                  <th className="py-1 pr-2 font-medium">窗口</th>
+                                  <th className="py-1 pr-2 font-medium">训练区间</th>
+                                  <th className="py-1 pr-2 font-medium">测试区间（样本外）</th>
+                                  <th className="py-1 pr-2 font-medium">选中参数</th>
+                                  <th className="py-1 pr-2 text-right font-medium">训练收益</th>
+                                  <th className="py-1 pr-2 text-right font-medium">测试收益</th>
+                                  <th className="py-1 pr-2 text-right font-medium">测试回撤</th>
+                                  <th className="py-1 pr-2 text-right font-medium">测试夏普</th>
+                                  <th className="py-1 pr-2 text-right font-medium">交易数</th>
+                                  <th className="py-1 text-right font-medium">测试胜率</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {windows.map((w) => (
+                                  <tr key={w.index} className="border-t border-border/40">
+                                    <td className="py-1 pr-2 tabular-nums text-muted-foreground">#{w.index}</td>
+                                    <td className="py-1 pr-2 whitespace-nowrap tabular-nums">{w.train_from} ~ {w.train_to}</td>
+                                    <td className="py-1 pr-2 whitespace-nowrap tabular-nums">{w.test_from} ~ {w.test_to}</td>
+                                    <td className="py-1 pr-2">{w.best_candidate}</td>
+                                    <td className={`py-1 pr-2 text-right tabular-nums ${toneClass(w.train_return)}`}>{fmtPct(w.train_return * 100)}</td>
+                                    <td className={`py-1 pr-2 text-right tabular-nums ${toneClass(w.test_return)}`}>{fmtPct(w.test_return * 100)}</td>
+                                    <td className="py-1 pr-2 text-right tabular-nums">{(w.test_max_drawdown * 100).toFixed(2)}%</td>
+                                    <td className="py-1 pr-2 text-right tabular-nums">{w.test_sharpe.toFixed(2)}</td>
+                                    <td className="py-1 pr-2 text-right tabular-nums">{w.test_trade_count}</td>
+                                    <td className="py-1 text-right tabular-nums">{w.test_win_rate.toFixed(1)}%</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                          {windows.some((w) => w.candidates?.length) ? (
+                            <details className="mt-1.5">
+                              <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground">各窗口候选训练得分</summary>
+                              <div className="mt-1 space-y-1 text-[11px]">
+                                {windows.map((w) => (
+                                  <div key={`cand-${w.index}`} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    <span className="text-muted-foreground">窗口 #{w.index}</span>
+                                    {(w.candidates ?? []).map((c) => (
+                                      <span key={c.name} className={c.selected ? "text-info" : "text-muted-foreground"}>
+                                        {c.name}{c.selected ? "（选中）" : ""} 收益 {fmtPct(c.train_return * 100)} / 夏普 {c.train_sharpe.toFixed(2)}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </div>
+                  )
+                })() : null}
 
                 {summary &&
                 (summary.benchmark_name ||
@@ -2774,6 +3088,15 @@ export default function BacktestPage() {
                         {({ next_day: "收盘信号，次日执行", minute_replay: "分钟逐分钟重放" } as Record<string, string>)[
                           run.config?.execution?.signal_mode ?? "next_day"
                         ] ?? run.config?.execution?.signal_mode}{" "}
+                        {run.config?.execution?.signal_delay_days
+                          ? `（额外延迟 ${run.config.execution.signal_delay_days} 个交易日）`
+                          : ""}
+                        · 复权{" "}
+                        {run.config?.adjust
+                          ? ({ none: "不复权", qfq: "前复权（锚定结束日）", hfq: "后复权" } as Record<string, string>)[
+                              run.config.adjust
+                            ] ?? run.config.adjust
+                          : "未记录（旧口径不复权）"}{" "}
                         · 基准{" "}
                         {({ none: "不比较", hs300: "沪深300", zz500: "中证500", zz1000: "中证1000", equal_weight: "等权市场" } as Record<string, string>)[
                           run.config?.benchmark ?? "hs300"
@@ -3211,6 +3534,83 @@ export default function BacktestPage() {
         markers={stockMarkers}
         onClose={() => setStock(null)}
       />
+      <Dialog open={walkForwardOpen} onOpenChange={(open) => !creatingWalkForward && setWalkForwardOpen(open)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>滚动验证（Walk-forward）</DialogTitle>
+            <DialogDescription>
+              每个训练窗口只用训练区间生成并选择参数，再在紧邻的测试窗口验证；测试数据不会参与参数选择。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">
+            <div className="grid gap-2 sm:grid-cols-3">
+              <div className="grid gap-1.5">
+                <Label htmlFor="bt-wf-train" className="text-xs text-muted-foreground">训练窗口（交易日）</Label>
+                <Input
+                  id="bt-wf-train"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={wfTrainDays}
+                  onChange={(e) => setWfTrainDays(Number(e.target.value))}
+                  className="h-8"
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="bt-wf-test" className="text-xs text-muted-foreground">测试窗口（交易日）</Label>
+                <Input
+                  id="bt-wf-test"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={wfTestDays}
+                  onChange={(e) => setWfTestDays(Number(e.target.value))}
+                  className="h-8"
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="bt-wf-step" className="text-xs text-muted-foreground">滚动步长（交易日）</Label>
+                <Input
+                  id="bt-wf-step"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={wfStepDays}
+                  onChange={(e) => setWfStepDays(Number(e.target.value))}
+                  className="h-8"
+                />
+              </div>
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="bt-wf-objective" className="text-xs text-muted-foreground">参数选择目标</Label>
+              <Select
+                id="bt-wf-objective"
+                value={wfObjective}
+                onChange={(v) => setWfObjective(v as "total_return" | "sharpe_ratio" | "calmar_ratio")}
+                options={[
+                  { value: "total_return", label: "总收益" },
+                  { value: "sharpe_ratio", label: "夏普比率" },
+                  { value: "calmar_ratio", label: "卡玛比率" },
+                ]}
+                aria-label="滚动验证参数选择目标"
+              />
+            </div>
+            <p className="rounded-lg border border-border bg-[var(--ui-surface-subtle)] px-2.5 py-2 text-[11px] leading-5 text-muted-foreground">
+              候选参数自动沿基准配置首个已启用的风险/仓位轴生成 0.5× / 1.0× / 1.5× 三档（优先止损、止盈、单笔风险、波动率目标，否则每次权益仓位）。
+              步长必须不小于测试窗口；每窗口结果标记为样本外，窗口不足 2 个、正收益窗口占比低于 60% 或样本外累计收益不为正时标记为不稳定。
+            </p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setWalkForwardOpen(false)} disabled={creatingWalkForward}>
+              取消
+            </Button>
+            <Button type="button" onClick={() => void createWalkForward()} disabled={creatingWalkForward}>
+              {creatingWalkForward ? <Loader2 className="animate-spin" /> : <ChartNoAxesCombined />}
+              开始滚动验证
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <AlertDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => !open && !deletingRun && setDeleteTarget(null)}

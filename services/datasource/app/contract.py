@@ -101,6 +101,19 @@ DATASET_CONTRACTS: dict[str, DatasetContract] = {
         close_check=True,
         backfill_unit="code_batch",
     ),
+    "corporate_actions": DatasetContract(
+        name="corporate_actions",
+        # Sparse ex-dividend/ex-rights events, fetched per code batch and
+        # filtered by ex-date in the requested range.
+        default_scheduled=False,
+        min_rows=0,
+        empty_ok=True,
+        supports_range=True,
+        backfillable=True,
+        accept_empty_rows=True,
+        backfill_unit="code_batch",
+        auto_backfill=False,
+    ),
     "minute_bars": DatasetContract(
         name="minute_bars",
         # Collected by the datasource service's intraday loop, not the

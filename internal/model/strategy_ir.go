@@ -27,6 +27,7 @@ const (
 	FieldConsecutive     = "consecutive_count"      // 连板数（当日涨停/跌停时）
 	FieldListDays        = "list_days"              // 上市天数（自然日）
 	FieldPrevLimitUp     = "prev_limit_up"          // 上一交易日是否涨停
+	FieldPrevLimitDown   = "prev_limit_down"        // 上一交易日是否跌停
 	FieldPrevConsecutive = "prev_consecutive_count" // 上一交易日涨停时的连板数
 	FieldPrevDayStatus   = "prev_day_status"        // 前一交易日收盘状态（回测交易触发域）
 	FieldIsST            = "is_st"                  // 是否 ST
@@ -34,6 +35,7 @@ const (
 	FieldOpenLimit       = "open_limit"             // 开盘价是否等于涨停价
 	FieldCloseVsMA       = "close_vs_ma_pct"        // 当前价格相对 N 日均线(%)
 	FieldMACompare       = "ma_compare_pct"         // 短周期均线相对长周期均线(%)
+	FieldMAVsPrevMA      = "ma_vs_prev_ma_pct"      // 今日 N 日均线相对昨日 N 日均线(%)
 	FieldPriceCrossUpMA  = "price_cross_up_ma"      // 股价上穿 N 日均线
 	FieldPriceCrossDnMA  = "price_cross_down_ma"    // 股价下穿 N 日均线
 	FieldMACrossUp       = "ma_cross_up"            // 短期均线上穿长期均线（金叉）

@@ -112,6 +112,7 @@ type TradeActionRule struct {
 type BacktestExecution struct {
 	Level                     string  `json:"level"`
 	SignalMode                string  `json:"signal_mode,omitempty"`
+	SignalDelayDays           int     `json:"signal_delay_days,omitempty"`
 	MaxVolumeParticipationPct float64 `json:"max_volume_participation_pct"`
 	MaxOrderAmount            float64 `json:"max_order_amount"`
 	MaxOrderShares            int64   `json:"max_order_shares"`
@@ -122,6 +123,12 @@ const (
 	PartialFillAllow  = "allow"
 	PartialFillRetry  = "retry"
 	PartialFillCancel = "cancel"
+)
+
+const (
+	AdjustNone = "none"
+	AdjustQfq  = "qfq"
+	AdjustHfq  = "hfq"
 )
 
 const (
@@ -160,6 +167,66 @@ type BacktestIntradayGuard struct {
 	MinBoardFills   int  `json:"min_board_fills"`
 }
 
+// WalkForwardConfig describes rolling train/test validation and the
+// parameter candidates evaluated only on each training window.
+type WalkForwardConfig struct {
+	TrainDays  int              `json:"train_days"`
+	TestDays   int              `json:"test_days"`
+	StepDays   int              `json:"step_days,omitempty"`
+	Objective  string           `json:"objective,omitempty"`
+	Candidates []BacktestConfig `json:"candidates,omitempty"`
+}
+
+type WalkForwardCandidateScore struct {
+	Name        string  `json:"name"`
+	TrainReturn float64 `json:"train_return"`
+	TrainSharpe float64 `json:"train_sharpe"`
+	TrainCalmar float64 `json:"train_calmar"`
+	Selected    bool    `json:"selected"`
+}
+
+type WalkForwardWindow struct {
+	Index             int                         `json:"index"`
+	TrainFrom         string                      `json:"train_from"`
+	TrainTo           string                      `json:"train_to"`
+	TestFrom          string                      `json:"test_from"`
+	TestTo            string                      `json:"test_to"`
+	BestCandidate     string                      `json:"best_candidate"`
+	TrainReturn       float64                     `json:"train_return"`
+	TrainSharpe       float64                     `json:"train_sharpe"`
+	TrainCalmar       float64                     `json:"train_calmar"`
+	TestIsOutOfSample bool                        `json:"test_is_out_of_sample"`
+	TestReturn        float64                     `json:"test_return"`
+	TestMaxDrawdown   float64                     `json:"test_max_drawdown"`
+	TestSharpe        float64                     `json:"test_sharpe"`
+	TestTradeCount    int                         `json:"test_trade_count"`
+	TestWinCount      int                         `json:"test_win_count"`
+	TestLossCount     int                         `json:"test_loss_count"`
+	TestWinRate       float64                     `json:"test_win_rate"`
+	Candidates        []WalkForwardCandidateScore `json:"candidates,omitempty"`
+}
+
+type WalkForwardResult struct {
+	OutOfSample            bool                `json:"out_of_sample"`
+	TrainDays              int                 `json:"train_days"`
+	TestDays               int                 `json:"test_days"`
+	StepDays               int                 `json:"step_days"`
+	Objective              string              `json:"objective"`
+	Windows                []WalkForwardWindow `json:"windows"`
+	OOSCompoundedReturn    float64             `json:"oos_compounded_return"`
+	OOSAverageWindowReturn float64             `json:"oos_average_window_return"`
+	OOSMaxDrawdown         float64             `json:"oos_max_drawdown"`
+	OOSSharpeRatio         float64             `json:"oos_sharpe_ratio"`
+	OOSPositiveWindows     int                 `json:"oos_positive_windows"`
+	OOSWindowCount         int                 `json:"oos_window_count"`
+	OOSPositiveRate        float64             `json:"oos_positive_rate"`
+	OOSReturnStdDev        float64             `json:"oos_return_std_dev"`
+	OOSWorstWindowReturn   float64             `json:"oos_worst_window_return"`
+	OOSBestWindowReturn    float64             `json:"oos_best_window_return"`
+	Unstable               bool                `json:"unstable"`
+	StabilityNote          string              `json:"stability_note,omitempty"`
+}
+
 type BacktestConfig struct {
 	Version       int                   `json:"version"`
 	Execution     BacktestExecution     `json:"execution"`
@@ -168,10 +235,12 @@ type BacktestConfig struct {
 	Size          BacktestSize          `json:"size"`
 	Fees          BacktestFees          `json:"fees"`
 	Data          BacktestData          `json:"data"`
+	Adjust        string                `json:"adjust,omitempty"`
 	Benchmark     string                `json:"benchmark,omitempty"`
 	RiskConfig    LiveRiskConfig        `json:"risk_config,omitempty"`
 	PositionRisk  PositionRiskConfig    `json:"position_risk,omitempty"`
 	IntradayGuard BacktestIntradayGuard `json:"intraday_guard,omitempty"`
+	WalkForward   *WalkForwardConfig    `json:"walk_forward,omitempty"`
 	Entry         TradeRule             `json:"entry,omitempty"`
 	Add           TradeRule             `json:"add,omitempty"`
 	Exit          []TradeRule           `json:"exit,omitempty"`
@@ -224,25 +293,26 @@ type BacktestSummary struct {
 	TotalFee       float64 `json:"total_fee"`
 	FeeDragPct     float64 `json:"fee_drag_pct"`
 	// Benchmark and performance metrics (T-148).
-	BenchmarkName       string         `json:"benchmark_name,omitempty"`
-	BenchmarkReturn     float64        `json:"benchmark_return,omitempty"`
-	BenchmarkAnnualized float64        `json:"benchmark_annualized_return,omitempty"`
-	ExcessReturn        float64        `json:"excess_return,omitempty"`
-	AnnualizedExcess    float64        `json:"annualized_excess_return,omitempty"`
-	Alpha               float64        `json:"alpha,omitempty"`
-	Beta                float64        `json:"beta,omitempty"`
-	SharpeRatio         float64        `json:"sharpe_ratio,omitempty"`
-	SortinoRatio        float64        `json:"sortino_ratio,omitempty"`
-	CalmarRatio         float64        `json:"calmar_ratio,omitempty"`
-	MaxDrawdownDays     int            `json:"max_drawdown_days,omitempty"`
-	MonthlyReturns      []PeriodReturn `json:"monthly_returns,omitempty"`
-	YearlyReturns       []PeriodReturn `json:"yearly_returns,omitempty"`
-	TurnoverRate        float64        `json:"turnover_rate,omitempty"`
-	CashUtilizationPct  float64        `json:"cash_utilization_pct,omitempty"`
-	SampleSufficient    bool           `json:"sample_sufficient,omitempty"`
-	SampleNote          string         `json:"sample_note,omitempty"`
-	AvgReturnCi95Low    float64        `json:"avg_return_ci95_low,omitempty"`
-	AvgReturnCi95High   float64        `json:"avg_return_ci95_high,omitempty"`
+	BenchmarkName       string             `json:"benchmark_name,omitempty"`
+	BenchmarkReturn     float64            `json:"benchmark_return,omitempty"`
+	BenchmarkAnnualized float64            `json:"benchmark_annualized_return,omitempty"`
+	ExcessReturn        float64            `json:"excess_return,omitempty"`
+	AnnualizedExcess    float64            `json:"annualized_excess_return,omitempty"`
+	Alpha               float64            `json:"alpha,omitempty"`
+	Beta                float64            `json:"beta,omitempty"`
+	SharpeRatio         float64            `json:"sharpe_ratio,omitempty"`
+	SortinoRatio        float64            `json:"sortino_ratio,omitempty"`
+	CalmarRatio         float64            `json:"calmar_ratio,omitempty"`
+	MaxDrawdownDays     int                `json:"max_drawdown_days,omitempty"`
+	MonthlyReturns      []PeriodReturn     `json:"monthly_returns,omitempty"`
+	YearlyReturns       []PeriodReturn     `json:"yearly_returns,omitempty"`
+	TurnoverRate        float64            `json:"turnover_rate,omitempty"`
+	CashUtilizationPct  float64            `json:"cash_utilization_pct,omitempty"`
+	SampleSufficient    bool               `json:"sample_sufficient,omitempty"`
+	SampleNote          string             `json:"sample_note,omitempty"`
+	AvgReturnCi95Low    float64            `json:"avg_return_ci95_low,omitempty"`
+	AvgReturnCi95High   float64            `json:"avg_return_ci95_high,omitempty"`
+	WalkForward         *WalkForwardResult `json:"walk_forward,omitempty"`
 }
 
 // BacktestRun is one saved backtest execution.
@@ -263,6 +333,8 @@ type BacktestRun struct {
 	CurrentStep   string          `json:"current_step"`
 	Error         string          `json:"error"`
 	Starred       bool            `json:"starred"`
+	ParentRunID   int64           `json:"parent_run_id,omitempty"`
+	VariantKind   string          `json:"variant_kind,omitempty"`
 	CreatedAt     string          `json:"created_at"`
 	StartedAt     string          `json:"started_at"`
 	FinishedAt    string          `json:"finished_at"`
